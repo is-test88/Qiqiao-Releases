@@ -1,4 +1,5 @@
 import { getStore } from '@netlify/blobs'
+import jpeg from 'jpeg-js'
 import { createHash } from 'node:crypto'
 
 export const config = {
@@ -36,19 +37,42 @@ export async function reserve(store) {
   return false
 }
 
+function cleanImage(text) {
+  if (typeof text !== 'string' || text.length > 1_066_668) throw Error()
+  const raw = Buffer.from(text, 'base64')
+  if (raw.length > 800000 || raw.toString('base64') !== text ||
+      raw[0] !== 255 || raw[1] !== 216) throw Error()
+  const {width, height, data} = jpeg.decode(raw, {
+    maxResolutionInMP:4.2, maxMemoryUsageInMB:128, tolerantDecoding:false
+  })
+  if (width > 2048 || height > 2048) throw Error()
+  // Only the decoded pixels are published, never user-supplied image metadata.
+  return jpeg.encode({width,height,data}, 85).data
+}
+
 export async function submit(req, store, github) {
   if (req.method !== 'POST') return reply(405)
   if (req.headers.get('content-type')?.split(';')[0] !== 'application/json') return reply(415)
-  if (+req.headers.get('content-length') > 24576) return reply(413)
+  if (+req.headers.get('content-length') > 3300000) return reply(413)
   let input
   try {
     const raw = await req.text()
-    if (Buffer.byteLength(raw) > 24576) return reply(413)
+    if (Buffer.byteLength(raw) > 3300000) return reply(413)
     input = JSON.parse(raw)
+    if (!input?.images?.length && Buffer.byteLength(raw) > 24576) return reply(413)
   } catch { return reply(400) }
   const issue = issueFor(input)
   if (!issue) return reply(400)
-  const key = createHash('sha256').update(JSON.stringify([input.id, issue])).digest('hex')
+  const images = input.images === undefined ? [] : input.images
+  if (!Array.isArray(images) || images.length > 3) return reply(400)
+  if (!images.length && +req.headers.get('content-length') > 24576) return reply(413)
+  const hash = createHash('sha256').update(JSON.stringify([input.id, issue]))
+  if (images.length) hash.update(JSON.stringify(images))
+  const key = hash.digest('hex')
+  const names = images.map((_,i)=>key+'-'+i+'.jpg')
+  names.forEach((name, i) => {
+    issue.body += '\n\n![截图 ' + (i+1) + '](https://qiqiao-feedback.netlify.app/v1/images/' + name + ')'
+  })
   const marker = '<!-- qiqiao:' + key + ' -->'
   issue.body += '\n\n' + marker
   try {
@@ -61,15 +85,27 @@ export async function submit(req, store, github) {
       number = recent.data?.find?.(item => !item.pull_request && item.body?.endsWith(marker))?.number
       if (!number) return reply(409)
     } else {
+      let files
+      try { files = images.map(cleanImage) } catch { return reply(400) }
       const lock = await store.setJSON(key, {pending:true}, {onlyIfNew:true})
       if (!lock.modified) return reply(409)
       if (!await reserve(store)) {
         await store.delete(key)
         return reply(429)
       }
+      const discard = async () => {
+        await Promise.all(names.map(name => store.delete(name)))
+        await store.delete(key)
+      }
+      try {
+        for (const [i, file] of files.entries()) await store.set(names[i], file)
+      } catch {
+        await discard()
+        return reply(503)
+      }
       const result = await github('POST', '', issue)
       if (result.status !== 201) {
-        if ([400,401,403,404,422,429].includes(result.status)) await store.delete(key)
+        if ([400,401,403,404,422,429].includes(result.status)) await discard()
         return reply(result.status === 429 ? 429 : 502)
       }
       number = result.data?.number

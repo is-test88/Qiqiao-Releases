@@ -54,3 +54,38 @@ test('daily quota is shared and bounded',async()=>{
   assert.equal((await Promise.all([reserve(store),reserve(store)])).filter(Boolean).length,1)
   assert.equal(await reserve(store),false)
 })
+
+import jpeg from 'jpeg-js'
+import {readImage} from '../netlify/functions/image.mjs'
+const jpg = jpeg.encode({width:4,height:4,data:Buffer.alloc(64,128)},80).data.toString('base64')
+test('screenshots are visible only after a receipt, in order', async()=>{
+  const store=fakeStore()
+  store.set=store.setJSON
+  let names
+  const response=await submit(req({...draft,images:[jpg,jpg,jpg]}),store,async(m,q,issue)=>{
+    names=[...issue.body.matchAll(/images\/([a-f0-9]+-\d\.jpg)/g)].map(x=>x[1])
+    assert.equal((await readImage(names[0],store)).status,404)
+    return {status:201,data:{number:18}}
+  })
+  assert.equal(response.status,200)
+  assert.equal(names.length,3)
+  for (const name of names) {
+    const result=await readImage(name,store)
+    assert.equal(result.headers.get('Content-Type'),'image/jpeg')
+    assert.equal(jpeg.decode(Buffer.from(await result.arrayBuffer())).width,4)
+  }
+})
+test('reject malformed or oversized screenshots before posting',async()=>{
+  for (const images of [[jpg,jpg,jpg,jpg], ['bm90IGFuIGltYWdl'],[null],['A'.repeat(1066670)],{}]) {
+    assert.equal((await submit(req({...draft,images}),fakeStore())).status,400)
+  }
+})
+test('failed posts discard uploaded files',async()=>{
+  const store=fakeStore()
+  let name
+  store.set=async(k,v)=>{name=k;return store.setJSON(k,v)}
+  const result=await submit(req({...draft,images:[jpg]}),store,async()=>({status:403}))
+  assert.equal(result.status,502)
+  assert.ok(name)
+  assert.equal(await store.get(name),undefined)
+})

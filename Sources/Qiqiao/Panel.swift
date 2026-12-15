@@ -298,7 +298,6 @@ struct Panel: View {
     model.query = ""
     if !model.issueComposer.sending {
       model.issueComposer.receipt = nil
-      model.issueComposer.draft.publish = false
     }
     feedbackOpen = true
   }
@@ -818,7 +817,7 @@ struct Panel: View {
         }
         if IssueService.endpoint != nil {
           WorkspaceGroup("关于七巧") {
-            StudioRow("问题反馈", "提交问题或建议，无需 GitHub 账号") {
+            StudioRow("问题反馈", "向开发者反馈问题或提出建议") {
               Button("填写反馈…") { openFeedback() }
             }
           }

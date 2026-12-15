@@ -7,11 +7,12 @@ struct IssueDraft: Codable, Equatable {
   var kind = kinds[0]
   var title = ""
   var detail = ""
-  var environment: String?
-  var publish = false
+  var environment: String? = IssueDraft.system
+  var images: [Data] = []
 
   var valid: Bool {
-    publish && Self.kinds.contains(kind) && title.utf16.count <= 80 && detail.utf16.count <= 3000
+    images.count <= FeedbackImage.limit && images.allSatisfy { !$0.isEmpty && $0.count <= FeedbackImage.maxBytes }
+      && Self.kinds.contains(kind) && title.utf16.count <= 80 && detail.utf16.count <= 3000
       && !title.contains(where: \.isNewline)
       && [title, detail].allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
   }
@@ -70,13 +71,27 @@ enum IssueService {
     }
   }
 
+  static func submissionBody(_ draft: IssueDraft) throws -> Data {
+    guard draft.valid else { throw Failure.invalid }
+    // The publish action belongs to the request, never to a saved draft.
+    struct Submission: Encodable {
+      let id: UUID
+      let kind, title, detail: String
+      let environment: String?
+      let images: [Data]
+      let publish = true
+    }
+    return try JSONEncoder().encode(Submission(id: draft.id, kind: draft.kind, title: draft.title,
+      detail: draft.detail, environment: draft.environment, images: draft.images))
+  }
+
   static func send(_ draft: IssueDraft) async throws -> IssueReceipt {
     guard draft.valid else { throw Failure.invalid }
     guard let endpoint else { throw Failure.unavailable }
-    var request = URLRequest(url: endpoint, timeoutInterval: 20)
+    var request = URLRequest(url: endpoint, timeoutInterval: 40)
     request.httpMethod = "POST"
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    request.httpBody = try JSONEncoder().encode(draft)
+    request.httpBody = try submissionBody(draft)
     let session = URLSession(configuration: .ephemeral)
     defer { session.finishTasksAndInvalidate() }
     let (data, response) = try await session.data(for: request, delegate: FeedbackTransport())
@@ -87,11 +102,12 @@ enum IssueService {
 @MainActor @Observable final class IssueComposer {
   var draft = IssueDraft()
   var sending = false
+  var loadingImages = false
   var receipt: IssueReceipt?
   var error: String?
 
   func submit() async {
-    guard !sending, draft.valid, receipt == nil else { return }
+    guard !sending, !loadingImages, draft.valid, receipt == nil else { return }
     sending = true
     error = nil
     defer { sending = false }
@@ -114,11 +130,11 @@ struct IssueFeedbackSheet: View {
   @Bindable var composer: IssueComposer
   @Environment(\.dismiss) private var dismiss
   var body: some View {
-    VStack(alignment: .leading, spacing: 14) {
+    VStack(alignment: .leading, spacing: 12) {
       Label("问题反馈", systemImage: "bubble.left.and.text.bubble.right")
         .font(.title2.bold())
       if let receipt = composer.receipt {
-        Text("已公开提交到 GitHub · #\(receipt.number)").font(.headline)
+        Text("已向开发者提交 · #\(receipt.number)").font(.headline)
         HStack {
           Link("查看反馈进度", destination: receipt.url)
           Spacer()
@@ -141,13 +157,13 @@ struct IssueFeedbackSheet: View {
             .font(.body).padding(6).scrollContentBackground(.hidden)
             .background(.background, in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
-            .frame(height: 136).accessibilityLabel("反馈正文")
+            .frame(height: 112).accessibilityLabel("反馈正文")
+          FeedbackImages(composer: composer)
           Toggle("附上运行环境  ·  " + IssueDraft.system, isOn: Binding(
             get: { composer.draft.environment != nil },
             set: { composer.draft.environment = $0 ? IssueDraft.system : nil }))
           Divider()
-          Toggle("我同意通过 Netlify 将以上内容公开发布到 GitHub", isOn: $composer.draft.publish)
-          Text("请勿填写个人信息、密码或其他敏感内容。不会附加截图、日志或剪贴板内容。")
+          Text("反馈和截图公开可见，请先遮挡个人信息、密码等敏感内容。")
             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }.disabled(composer.sending)
         if let message = composer.error {
@@ -157,13 +173,13 @@ struct IssueFeedbackSheet: View {
           Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
           Spacer()
           if composer.sending { ProgressView().controlSize(.small) }
-          Button(composer.sending ? "提交中…" : "提交反馈") {
+          Button(composer.sending ? "提交中…" : "向开发者提交") {
             Task { await composer.submit() }
-          }.buttonStyle(.borderedProminent).disabled(!composer.draft.valid || composer.sending)
-        }.disabled(composer.sending)
+          }.buttonStyle(.borderedProminent).disabled(!composer.draft.valid || composer.sending || composer.loadingImages)
+        }.disabled(composer.sending || composer.loadingImages)
       }
     }
     .padding(24).frame(width: 510)
-    .interactiveDismissDisabled(composer.sending)
+    .interactiveDismissDisabled(composer.sending || composer.loadingImages)
   }
 }
