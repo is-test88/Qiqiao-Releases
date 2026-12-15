@@ -78,7 +78,7 @@
 
 ![把音乐图标拖进收起组，其余图标自动补位](assets/bar.gif?v=pulse)
 
-也可以按名称搜索图标。使用 1.0.0（构建 293）时，macOS 15 和 26 需要先选择「在菜单栏展开」，再按住 ⌘ 把要收起的图标拖到分隔符左侧。macOS 27 可按应用收起图标。
+在「始终显示」和「收起」里左右拖动图标就能排序，松手后自动应用。把七巧拖到「始终显示」最左边，展开时，收起的图标就会排在七巧左侧。应用退出后，图标会自动隐藏，下次启动时恢复原来的位置。
 
 <sub>短片　00:24　／　[查看七巧界面原图 ↗](assets/bar-glass.png)</sub>
 
@@ -207,7 +207,7 @@
 
 </details>
 
-**[查看安装包与更新说明 →](https://github.com/is-test88/Qiqiao-Releases/releases)**　·　[反馈问题或建议](https://github.com/is-test88/Qiqiao-Releases/issues)
+**[查看安装包与更新说明 →](https://github.com/is-test88/Qiqiao-Releases/releases)**　·　[提交 Bug](https://github.com/is-test88/Qiqiao-Releases/issues/new?template=bug_report.md)　·　[查看问题与建议](https://github.com/is-test88/Qiqiao-Releases/issues)
 
 ## 从源码构建
 
