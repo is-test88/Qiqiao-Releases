@@ -183,7 +183,7 @@ struct UpdateControls: View {
           }
           .buttonStyle(ClayButton(primary: true))
         } else {
-          Button("在访达显示") {
+          Button("保存到下载") {
             if !preview { updater.revealStagedPackage() }
           }
           .buttonStyle(ClayButton(primary: true))

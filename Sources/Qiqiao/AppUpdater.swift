@@ -257,6 +257,26 @@ struct StagedUpdate: Equatable, Sendable {
   let signatureChanged: Bool
   let installable: Bool
   let installNote: String?
+
+  // The updater removes its staging directory on quit. Keep the user's copy outside it.
+  func saveManualCopy(in downloads: URL) throws -> URL {
+    let fm = FileManager.default
+    let folder = downloads.appendingPathComponent("七巧更新-" + UUID().uuidString.prefix(8), isDirectory: true)
+    try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+    let destination = folder.appendingPathComponent("七巧.app")
+    do {
+      try fm.copyItem(at: stagedAppURL, to: destination)
+      let guide = stagedAppURL.deletingLastPathComponent().appendingPathComponent("安装说明.pdf")
+      if (try? guide.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]))?.isRegularFile == true,
+        (try? guide.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == false {
+        try fm.copyItem(at: guide, to: folder.appendingPathComponent("安装说明.pdf"))
+      }
+      return destination
+    } catch {
+      try? fm.removeItem(at: folder)
+      throw error
+    }
+  }
 }
 
 enum UpdateAssetMatcher {
@@ -973,7 +993,7 @@ enum UpdateState: Equatable, Sendable {
         installNote = "当前以开发二进制运行，无法直接原地替换。可在访达中打开下载好的应用包手动安装。"
       } else if signatureChanged {
         canReplace = false
-        installNote = "无法确认新版本与当前应用的签名一致，请从官方发布页核对版本。"
+        installNote = "无法确认新旧签名一致。请先核对来源，点「保存到下载」后退出七巧，再将新版拖入「应用程序」替换。"
       } else if currentApp.path.contains("/AppTranslocation/") {
         canReplace = false
         installNote = "当前应用正运行在系统隔离路径，请先将七巧移至「应用程序」文件夹后再自动更新。"
@@ -1260,6 +1280,7 @@ struct DisabledUpdateService: UpdateService {
           service.cleanupStaging(at: staged.stagingRootURL)
           return
         }
+        self.savedManualUpdate = nil
         self.state = .readyToInstall(staged)
       } catch is CancellationError {
         if let self, !Task.isCancelled { self.state = .available(candidate) }
@@ -1306,9 +1327,30 @@ struct DisabledUpdateService: UpdateService {
     }
   }
 
+  private var savedManualUpdate: URL?
+
   func revealStagedPackage() {
     guard case .readyToInstall(let staged) = state else { return }
-    NSWorkspace.shared.activateFileViewerSelecting([staged.stagedAppURL])
+    if staged.installable {
+      NSWorkspace.shared.activateFileViewerSelecting([staged.stagedAppURL])
+      return
+    }
+    do {
+      if let savedManualUpdate, FileManager.default.fileExists(atPath: savedManualUpdate.path) {
+        NSWorkspace.shared.activateFileViewerSelecting([savedManualUpdate])
+        return
+      }
+      let downloads = try FileManager.default.url(for: .downloadsDirectory, in: .userDomainMask,
+        appropriateFor: nil, create: true)
+      let saved = try staged.saveManualCopy(in: downloads)
+      savedManualUpdate = saved
+      NSWorkspace.shared.activateFileViewerSelecting([saved])
+    } catch {
+      let alert = NSAlert()
+      alert.messageText = "无法保存更新"
+      alert.informativeText = "请检查「下载」文件夹的写入权限和剩余空间，然后重试。"
+      alert.runModal()
+    }
   }
 
   func disarmPendingInstall() {

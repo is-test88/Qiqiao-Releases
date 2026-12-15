@@ -381,3 +381,27 @@ struct AppUpdaterTests {
   }
 }
 #endif
+
+@Test func manualUpdateRemainsAvailableAfterQuit() throws {
+  let fm = FileManager.default
+  let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? fm.removeItem(at: root) }
+  let staging = root.appendingPathComponent("staging")
+  let source = staging.appendingPathComponent("七巧.app")
+  let downloads = root.appendingPathComponent("downloads")
+  for dir in [source, downloads] { try fm.createDirectory(at: dir, withIntermediateDirectories: true) }
+  let data = Data("verified".utf8)
+  try data.write(to: source.appendingPathComponent("test"))
+  try data.write(to: staging.appendingPathComponent("安装说明.pdf"))
+  let candidate = UpdateCandidate(version: AppVersion("1.0.0+299")!, title: "", notes: "",
+    publishedAt: nil, releaseURL: URL(string: "https://example.org")!, isPrerelease: false,
+    asset: nil, archiveKind: nil, expectedSHA256: nil, checksumAsset: nil)
+  let staged = StagedUpdate(candidate: candidate, stagedAppURL: source, stagingRootURL: staging,
+    targetAppURL: source, signatureChanged: true, installable: false, installNote: nil)
+  let first = try staged.saveManualCopy(in: downloads)
+  let second = try staged.saveManualCopy(in: downloads)
+  #expect(first != second)
+  try fm.removeItem(at: staging)
+  #expect(try Data(contentsOf: first.appendingPathComponent("test")) == data)
+  #expect(try Data(contentsOf: first.deletingLastPathComponent().appendingPathComponent("安装说明.pdf")) == data)
+}
