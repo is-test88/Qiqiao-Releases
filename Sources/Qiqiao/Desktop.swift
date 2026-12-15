@@ -255,7 +255,24 @@ actor Desktop {
 
   // macOS 27 hosts other apps' buttons alongside system controls. Only accept
   // identified Apple extras here. Never infer the owner from position or title.
-  private func systemControls(_ root: AXUIElement, extras: [AXUIElement]) -> [(AXUIElement, BarSystemItem)] {
+  private func visibleControl(_ element: AXUIElement, pid: pid_t) -> Bool {
+    guard let frame = bounds(element), BarSystemItem.validFrame(frame),
+      attribute(element, "AXHidden") as? Bool != true else { return false }
+    var hit: AXUIElement?
+    var owner: pid_t = 0
+    guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(),
+        Float(frame.midX), Float(frame.midY), &hit) == .success, let hit,
+      AXUIElementGetPid(hit, &owner) == .success, owner == pid else { return false }
+    if CFEqual(hit, element) { return true }
+    if let id = attribute(element, kAXIdentifierAttribute) as? String, !id.isEmpty,
+      let actual = attribute(hit, kAXIdentifierAttribute) as? String, !actual.isEmpty {
+      return id == actual
+    }
+    guard let actual = bounds(hit) else { return false }
+    return abs(actual.midX - frame.midX) < 3 && abs(actual.midY - frame.midY) < 4
+  }
+
+  private func systemControls(_ root: AXUIElement, pid: pid_t, extras: [AXUIElement]) -> [(AXUIElement, BarSystemItem)] {
     let windows = attribute(root, kAXWindowsAttribute) as? [AXUIElement] ?? []
     var seen = Set<String>()
     var output: [(AXUIElement, BarSystemItem)] = []
@@ -264,7 +281,7 @@ actor Desktop {
       let id = attribute(element, kAXIdentifierAttribute) as? String ?? ""
       if id.lowercased().hasPrefix("com.apple.menuextra.") {
         guard let item = BarSystemItem.resolve(id, description: attribute(element, kAXDescriptionAttribute) as? String ?? ""),
-          seen.insert(id.lowercased()).inserted else { return }
+          visibleControl(element, pid: pid), seen.insert(id.lowercased()).inserted else { return }
         output.append((element, item))
       } else if depth > 0 {
         let children = attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
@@ -296,9 +313,9 @@ actor Desktop {
           elements = attribute(extras as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement] ?? []
         } else { elements = [] }
         if app.bundle.lowercased() == "com.apple.menubaragent" {
-          for (control, item) in systemControls(root, extras: elements) {
+          for (control, item) in systemControls(root, pid: app.pid, extras: elements) {
             let row = Target(pid: app.pid, name: item.title, detail: "系统菜单栏", appOnly: false,
-              bundle: app.bundle, launched: app.launched, systemSymbol: item.symbol)
+              bundle: app.bundle, bounds: bounds(control), launched: app.launched, systemSymbol: item.symbol)
             handles[row.id] = control
             result.append(row)
           }
@@ -316,6 +333,7 @@ actor Desktop {
         if elements.isEmpty { result.append(app) }
       }
       for (index, e) in elements.enumerated() {
+        if bar && app.bundle.lowercased().hasPrefix("com.apple.") && !visibleControl(e, pid: app.pid) { continue }
         let title = attribute(e, bar ? kAXDescriptionAttribute : kAXTitleAttribute) as? String ?? ""
         let minimized = bar ? nil : attribute(e, kAXMinimizedAttribute) as? Bool
         let inputMenu = bar && app.bundle.lowercased() == "com.apple.textinputmenuagent"
@@ -324,7 +342,7 @@ actor Desktop {
           detail: inputMenu ? "系统菜单栏" : title.isEmpty ? (bar ? "图标 " : "窗口 ") + String(index + 1) : title, appOnly: false,
           bundle: app.bundle,
           minimized: minimized == true, minimizedKnown: minimized != nil,
-          bounds: geometry ? bounds(e) : nil, hidden: app.hidden, hasWindowTitle: !bar && !title.isEmpty,
+          bounds: (geometry || bar) ? bounds(e) : nil, hidden: app.hidden, hasWindowTitle: !bar && !title.isEmpty,
           launched: app.launched, systemSymbol: inputMenu ? "keyboard" : nil,
           fullScreen: actions && !bar ? attribute(e, "AXFullScreen") as? Bool : nil)
         handles[row.id] = e
@@ -397,6 +415,9 @@ actor Desktop {
   }
 }
 @MainActor @Observable final class Catalog {
+  let barAnchor = Target(pid: getpid(), name: "七巧", detail: "菜单栏入口", appOnly: false,
+    bundle: Bundle.main.bundleIdentifier ?? "io.github.is-test88.Qiqiao",
+    launched: NSRunningApplication.current.processStartDate)
   var collectionPlan: BarCollectPlan?
   let nameIndex = TargetNameIndex()
   var rows: [Target] = [] {
@@ -629,7 +650,7 @@ actor Desktop {
   private static func currentAccess() -> DesktopAccess {
     DesktopAccess.resolve(sandboxed: AppEnvironment.sandboxed, authorized: AXIsProcessTrusted())
   }
-  private static func running(_ bar: Bool) -> [Target] {
+  static func running(_ bar: Bool) -> [Target] {
     NSWorkspace.shared.runningApplications.filter {
       !$0.isTerminated && $0.processIdentifier != ProcessInfo.processInfo.processIdentifier
         && ($0.activationPolicy == .regular || (bar && $0.activationPolicy == .accessory))

@@ -1657,7 +1657,8 @@ struct Panel: View {
       }
       catalog.barQuery = ""
       catalog.reloadLayout(section: .ordinary)
-      model.say("已移动 \(plan.rows.count) 个应用，可在「分组」中撤销")
+      model.arrangeStatusItems()
+      model.say("已移动 \(plan.rows.count) 个应用")
     } catch {
       model.say("分组容量不足或应用标识无效，原方案已保留")
     }

@@ -91,7 +91,7 @@ struct BarRowDrop: ViewModifier {
                 model.say("未调整顺序，请在最新列表中重新拖动")
                 return false
               }
-              model.say("已调整七巧列表，可在「分组」中撤销")
+              model.arrangeStatusItems()
               return true
             } catch {
               model.say("无法调整顺序，已保留原方案")

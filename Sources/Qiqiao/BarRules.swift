@@ -400,3 +400,47 @@ extension BarProfiles {
       }
   }
 }
+
+extension BarRules {
+  func hasPlacementOrder(owner: String) -> Bool {
+    if contains(owner) { return true }
+    return entries[Self.orderKey, default: []].contains {
+      guard let entry = Self.parse($0) else { return false }
+      return section(entry.bundle) == .ordinary
+    }
+  }
+
+  // Default-visible applications have no order slot until the first explicit sort.
+  // Keep linked labels and the membership of unobserved applications intact.
+  func placing(_ row: Target, in destination: BarSection, before neighbor: String?,
+               visible: [Target]) throws -> BarRules {
+    let key = row.bundle.lowercased()
+    let next = try moving(bundle: row.bundle, name: row.name, to: destination)
+    var seen = Set<String>()
+    var ids = [String]()
+    var additions = [String]()
+    for item in visible where next.section(item.bundle) == destination {
+      let id = item.bundle.lowercased()
+      guard !id.hasPrefix("com.apple."), id != key, seen.insert(id).inserted else { continue }
+      ids.append(id)
+      if !next.contains(id) {
+        try Self.validateBundle(item.bundle)
+        additions.append(item.name + " >>> " + item.bundle)
+      }
+    }
+    let slot = neighbor.flatMap { ids.firstIndex(of: $0.lowercased()) } ?? ids.endIndex
+    ids.insert(key, at: slot)
+    var updated = next.entries
+    let existing = Dictionary(grouping: updated[Self.orderKey, default: []] + additions) {
+      Self.parse($0)?.bundle.lowercased() ?? ""
+    }
+    let all = next.ordered.map { $0.lowercased() } + ids.filter { !next.contains($0) }
+    let members = Set(ids)
+    var order = ids.makeIterator()
+    updated[Self.orderKey] = all.flatMap { old -> [String] in
+      let id = members.contains(old) ? order.next() ?? old : old
+      return existing[id] ?? [(next.labels[id] ?? id) + " >>> " + id]
+    }
+    return try Self.checked(updated)
+  }
+}

@@ -1,40 +1,26 @@
 import SwiftUI
 
 extension Model {
-  // Only a direct edit can start controlling the system bar. Never activate
-  // a restored/imported layout just because the catalog finished loading.
-  func applyBarGroups() {
-    guard divider.compact, !AppEnvironment.sandboxed,
-      ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 27,
-      divider.mode != .collapsed, !catalog.loading, !catalog.barStorage.blocksList,
-      let rules = catalog.barLibrary.layouts.selected?.rules,
-      BarVisibilityPlan(running: [], hidden: rules.normal + rules.hidden,
-        owner: Bundle.main.bundleIdentifier ?? "", always: rules.always) != nil else { return }
-    if !divider.applicationMode { divider.applicationMode = true }
-    if divider.mode == .off { divider.start() }
-    guard divider.mode == .expanded else { return }
-    divider.collapseIfExpanded()
-    if divider.mode == .collapsed && statusClick == .menu {
-      useBarPopover = false
-      clickForBar = true
-    }
-  }
-
   func loadBarArrangement(force: Bool = false) {
     guard configuring, tab == .bar, query.isEmpty, !catalog.barStorage.blocksList,
       force || !catalog.isBar
     else { return }
     #if PREVIEW_FIXTURES
       if CommandLine.arguments.contains("--snapshot") {
+        let overflow = CommandLine.arguments.contains("--bar-overflow")
+        let more = overflow ? (1...16).map { "应用\($0) >>> test.\($0)" } : []
         let rules = BarRules([
-          "arrOfAlwaysDisplay": ["日历 >>> calendar", "设计工具 >>> demo"],
+          "arrOfAlwaysDisplay": ["日历 >>> calendar", "设计工具 >>> demo"] + more,
           "arrOfNormalHidden": ["音乐 >>> music", "云盘 >>> drive", "邮件 >>> mail"],
           "arrOfForEverHidden": ["专注 >>> quiet"],
         ])
-        let rows = ["日历", "设计工具", "音乐", "云盘", "邮件", "专注"].enumerated().map { i, name in
+        var rows = ["日历", "设计工具", "音乐", "云盘", "邮件", "专注"].enumerated().map { i, name in
           Target(
             pid: getpid(), name: name, detail: "", appOnly: true,
             bundle: ["calendar", "demo", "music", "drive", "mail", "quiet"][i])
+        }
+        if overflow {
+          rows += (1...16).map { Target(pid: getpid(), name: "应用\($0)", detail: "", appOnly: true, bundle: "test.\($0)") }
         }
         if catalog.barLibrary.layouts.selected == nil {
           catalog.barLibrary.change { _ = $0.add(name: "工作", rules: rules) }
@@ -71,6 +57,7 @@ enum BarGroupAction: String {
 struct BarArrangement: View {
   let model: Model
   @State private var lanes: [BarSection: CGRect] = [:]
+  @State private var chips: [UUID: CGRect] = [:]
   @State private var drag: Drag?
   @State private var choosing: UUID?
   private struct Drag {
@@ -97,6 +84,22 @@ struct BarArrangement: View {
   // A collapsed app can lose its AX item. Keep its saved rule editable without
   // treating a running process as evidence that a menu extra exists.
   private var entries: [Target] {
+    var anchor = c.barAnchor
+    anchor.bounds = model.divider.anchor?.button?.window?.frame
+    let live = scanned.filter {
+      $0.bundle.lowercased() != anchor.bundle.lowercased()
+        && !($0.appOnly && $0.bundle.lowercased().hasPrefix("com.apple."))
+    }
+    return c.rules.sortedLive((live + [anchor]).sorted {
+      ($0.bounds?.midX ?? .infinity) < ($1.bounds?.midX ?? .infinity)
+    })
+  }
+
+  private func sectionOf(_ row: Target) -> BarSection {
+    row.id == c.barAnchor.id || row.bundle.lowercased().hasPrefix("com.apple.") ? .always : c.rules.section(row.bundle)
+  }
+
+  private var scanned: [Target] {
     guard c.isBar else { return [] }
     #if PREVIEW_FIXTURES
       if CommandLine.arguments.contains("--snapshot") {
@@ -118,10 +121,12 @@ struct BarArrangement: View {
 
   private var summary: String {
     let divider = model.divider
-    if !divider.compact { return "系统栏按分隔符位置收展 · ⌘ 拖动系统图标" }
+    if divider.arranging { return "松开鼠标后自动排列，移动指针可中止" }
+    if AppEnvironment.sandboxed { return "分组仅用于七巧浮条和列表，系统栏不变" }
+    if !divider.compact { return "松开鼠标后自动排列图标和分隔符" }
     if !supportsGroups { return "分组仅用于七巧浮条和列表，系统栏不变" }
     if !hasTargets && (!c.rules.normal.isEmpty || !c.rules.hidden.isEmpty) {
-      return "系统图标和七巧自身仅能在列表中分组"
+      return "七巧和系统图标始终显示"
     }
     if !divider.applicationMode || divider.mode == .off {
       return hasTargets ? "系统栏未收起 · 拖动第三方图标即可生效" : "拖入「收起」或「始终隐藏」即可生效"
@@ -157,6 +162,7 @@ struct BarArrangement: View {
               let label = action == .reveal && divider.seconds > 0 ? "展开收起组 \(divider.seconds) 秒"
                 : action == .restore && divider.willAutoCollapse && !divider.hidingPrivate ? "保持展开" : action.rawValue
               Button(label) {
+                divider.cancelArrangement()
                 if action == .restore { model.recoverBar() }
                 else if action == .collapse { divider.collapseIfExpanded() }
                 else if divider.mode == .collapsed { divider.expand() }
@@ -170,22 +176,15 @@ struct BarArrangement: View {
           }
         }
         ForEach(BarSection.allCases, id: \.self) { section in
-          lane(section, items: items.filter { c.rules.section($0.bundle) == section })
+          lane(section, items: items.filter { sectionOf($0) == section })
         }
         HStack {
           if c.loading { ProgressView().controlSize(.small) }
-          Text(c.trusted ? "拖动或点按换组 · 系统图标不会移动" : "仅显示已保存的分组规则")
+          Text(c.trusted ? "同组拖动排序，跨组拖动换组 · 系统图标固定" : "仅显示七巧和已保存的规则")
             .font(.callout).foregroundStyle(Color.studioDetail)
           Spacer()
-          if c.barLibrary.canUndo {
-            Button("撤销上次修改") {
-              c.barLibrary.undo()
-              c.reloadLayout()
-              c.barQuery = ""
-            }.disabled(c.loading || c.barStorage.busy)
-          }
           BarSaveMenu(catalog: c)
-          BarLibraryMenu(model: model, filter: $catalog.barQuery)
+          if model.divider.arranging { ProgressView().controlSize(.small).accessibilityLabel("正在排列图标") }
         }
       }
       .coordinateSpace(name: "bar-lanes")
@@ -259,7 +258,7 @@ struct BarArrangement: View {
       }
       model.useBarPopover = popup
       model.clickForBar = true
-      if !popup && !active { model.applyBarGroups() }
+      if !popup && !active && hasTargets { model.arrangeStatusItems() }
     } label: {
       Label(title, systemImage: active ? "checkmark.circle.fill" : symbol)
         .font(.body.weight(.medium)).padding(.horizontal, 14).frame(height: 32)
@@ -267,7 +266,7 @@ struct BarArrangement: View {
         .background((active ? Color.foldOrange : Color.studioDetail).opacity(active ? 0.12 : 0.07), in: Capsule())
         .contentShape(Capsule())
     }.buttonStyle(.plain)
-      .panelHint(menu ? "左击打开唤醒与设置菜单，保留图标分组" : popup ? "在菜单栏下方显示收起的图标，再点一次关闭浮条" : (supportsGroups ? "在菜单栏展开收起的图标，再点一次收起。⌥ 点七巧可找回全部图标" : "添加分隔符，按住 ⌘ 拖动图标分组"))
+      .panelHint(menu ? "左击打开唤醒与设置菜单，保留图标分组" : popup ? "在菜单栏下方显示收起的图标，再点一次关闭浮条" : (supportsGroups ? "在菜单栏展开收起的图标，再点一次收起。⌥ 点七巧可找回全部图标" : "拖动换组后自动排列图标和分隔符"))
       .accessibilityAddTraits(active ? .isSelected : [])
   }
 
@@ -292,15 +291,19 @@ struct BarArrangement: View {
         Text(c.loading ? "正在查找…" : "暂无应用").foregroundStyle(Color.studioDetail)
         Spacer()
       } else {
-        ScrollView(.horizontal) {
-          LazyHStack(spacing: 7) {
+        ClayScroll(.horizontal, mapsVerticalWheel: true) {
+          HStack(spacing: 7) {
             ForEach(rows) { row in
+              let own = row.id == c.barAnchor.id
+              let fixed = row.bundle.lowercased().hasPrefix("com.apple.")
               let count = grouped[row.bundle.lowercased()]?.count ?? 1
               let choices = BarEntryChoices(model: model, row: row,
                 filter: Binding(get: { c.barQuery }, set: { c.barQuery = $0 }), allowRemoval: true)
               Group {
                 HStack(spacing: 4) {
-                  if let symbol = row.systemSymbol {
+                  if own {
+                    Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 20, height: 20)
+                  } else if let symbol = row.systemSymbol {
                     ForEach((grouped[row.bundle.lowercased()] ?? []).prefix(4)) { entry in
                       Image(systemName: entry.systemSymbol ?? symbol).help(entry.name)
                     }
@@ -319,6 +322,10 @@ struct BarArrangement: View {
                   .contentShape(Rectangle())
               }
               .fixedSize()
+              .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("bar-lanes")) } action: {
+                chips[row.id] = $0
+              }
+              .onDisappear { chips.removeValue(forKey: row.id) }
               .opacity(drag?.id == row.id ? 0.45 : 1)
               .accessibilityElement(children: .combine)
               .accessibilityAddTraits(.isButton)
@@ -334,10 +341,21 @@ struct BarArrangement: View {
                     }
                     defer { drag = nil }
                     guard drag?.id == row.id, revision == c.barLibrary.revision,
-                      let target = destination(location), target != section,
+                      let target = destination(location), !own || target == .always,
                       !c.loading, !c.barStorage.busy else { return }
+                    let peers = entries.filter { sectionOf($0) == target && $0.bundle.lowercased() != row.bundle.lowercased()
+                      && !$0.bundle.lowercased().hasPrefix("com.apple.") }
+                    let next = peers.first { peer in
+                      guard let x = chips[peer.id]?.midX else { return false }
+                      return location.x < x || (origin.x > x && location.x == x)
+                    }
+                    if target == section {
+                      let following = rows.drop(while: { $0.id != row.id }).dropFirst()
+                        .first { !$0.bundle.lowercased().hasPrefix("com.apple.") }
+                      if following?.id == next?.id { return }
+                    }
                     choices.edit(target, revision: revision) {
-                      try $0.moving(bundle: row.bundle, name: row.name, to: target)
+                      try $0.placing(row, in: target, before: next?.bundle, visible: peers)
                     }
                   }, cancel: { if drag?.id == row.id { drag = nil } })
                 }
@@ -345,24 +363,34 @@ struct BarArrangement: View {
               .popover(isPresented: Binding(get: { choosing == row.id }, set: { if !$0 { choosing = nil } })) {
                 VStack(alignment: .leading, spacing: 6) {
                   Text(row.name).font(.headline)
-                  ForEach(BarSection.allCases, id: \.self) { target in
+                  let movable = rows.filter { !$0.bundle.lowercased().hasPrefix("com.apple.") }
+                  if movable.first?.id != row.id {
+                    Button("移到最左侧") {
+                      choosing = nil
+                      choices.edit(section, revision: revision) {
+                        try $0.placing(row, in: section, before: movable.first?.bundle, visible: movable)
+                      }
+                    }
+                  }
+                  if own { Text("七巧始终显示，可在本行拖动排序。") }
+                  else { ForEach(BarSection.allCases, id: \.self) { target in
                     Button(target.rawValue) {
                       choosing = nil
                       choices.edit(target, revision: revision) {
                         try $0.moving(bundle: row.bundle, name: row.name, to: target)
                       }
                     }.disabled(target == section && c.rules.contains(row.bundle))
-                  }
+                  } }
                 }.padding(12)
               }
-              .contextMenu { choices }
-              .disabled(c.loading).allowsHitTesting(!c.loading)
-              .panelHint(row.name + (row.appOnly ? " · 已保存规则，图标未确认" : " · 同一应用的图标一起换组"))
+              .contextMenu { if !own && !fixed { choices } }
+              .disabled(c.loading || fixed).allowsHitTesting(!c.loading && !fixed)
+              .panelHint(own ? "七巧 · 始终显示，可在本行排序" : fixed ? "系统图标 · 由 macOS 管理" : row.name + (row.appOnly ? " · 已保存规则，图标未确认" : " · 同一应用的图标一起换组"))
             }
           }
-        }.frame(height: 44)
+        }.frame(height: 50)
       }
-    }.padding(.horizontal, 12).frame(height: 54)
+    }.padding(.horizontal, 12).frame(height: 58)
       .background(
         (hover == section ? Color.foldOrange : Color.studioDetail)
           .opacity(hover == section ? 0.16 : 0.065), in: RoundedRectangle(cornerRadius: 9)
@@ -435,21 +463,46 @@ private struct BarChipInput: NSViewRepresentable {
       }
       panel.makeKeyAndOrderFront(nil)
       try? await Task.sleep(for: .milliseconds(450))
-      guard let view = panel.contentView, let start = center(view, "calendar"),
+      guard let view = panel.contentView else { return false }
+      func drag(_ start: CGPoint, _ end: CGPoint) async -> Bool {
+        for i in 0...16 {
+          let t = CGFloat(i) / 16
+          let point = CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)
+          guard let event = NSEvent.mouseEvent(
+            with: i == 0 ? .leftMouseDown : i == 16 ? .leftMouseUp : .leftMouseDragged,
+            location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: panel.windowNumber, context: nil, eventNumber: i, clickCount: 1, pressure: 1)
+          else { return false }
+          panel.sendEvent(event)
+          try? await Task.sleep(for: .milliseconds(25))
+        }
+        return true
+      }
+      let owner = model.catalog.barAnchor.bundle
+      guard let own = center(view, owner), var first = center(view, "calendar") else { return false }
+      first.x -= 12
+      guard await drag(own, first), model.catalog.rules.always.first == owner else { return false }
+      print("workspace bar-drag owner=first")
+      guard let app = center(view, "demo"), var calendar = center(view, "calendar") else { return false }
+      calendar.x -= 12
+      guard await drag(app, calendar),
+        model.catalog.rules.always == [owner, "demo", "calendar"],
+        let left = center(view, owner), let middle = center(view, "demo"),
+        let right = center(view, "calendar"), left.x < middle.x, middle.x < right.x
+      else { return false }
+      print("workspace bar-drag always=owner,demo,calendar")
+      guard let drive = center(view, "drive"), var music = center(view, "music") else { return false }
+      music.x -= 12
+      guard await drag(drive, music), model.catalog.rules.position(of: "drive")?.index == 0,
+        model.catalog.rules.position(of: "music")?.index == 1,
+        let cloud = center(view, "drive"), let player = center(view, "music"), cloud.x < player.x
+      else { return false }
+      print("workspace bar-drag ordinary=drive,music,mail")
+      guard let start = center(view, "calendar"),
         let end = center(view, "music"), model.catalog.rules.section("calendar") == .always
       else { return false }
       let ids = model.catalog.rows.map(\.id)
-      for i in 0...16 {
-        let t = CGFloat(i) / 16
-        let point = CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)
-        guard let event = NSEvent.mouseEvent(
-          with: i == 0 ? .leftMouseDown : i == 16 ? .leftMouseUp : .leftMouseDragged,
-          location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-          windowNumber: panel.windowNumber, context: nil, eventNumber: i, clickCount: 1, pressure: 1)
-        else { return false }
-        panel.sendEvent(event)
-        try? await Task.sleep(for: .milliseconds(25))
-      }
+      guard await drag(start, end) else { return false }
       guard model.catalog.rules.section("calendar") == .ordinary,
         model.catalog.barLibrary.layouts.selected?.rules.section("calendar") == .ordinary,
         model.catalog.rows.map(\.id) == ids, ids.count == 6 else { return false }

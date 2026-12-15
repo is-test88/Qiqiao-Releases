@@ -15,7 +15,7 @@ private enum BarSaveAction: String, Identifiable {
     case .discard:
       "删除后无法撤销或从这份存档恢复。请先检查是否有备份。"
     case .reload:
-      "将替换本次列表并清除撤销记录。未保存的修改会丢失，请先导出需要保留的分组。"
+      "将替换本次列表。未保存的修改会丢失，请先导出需要保留的分组。"
     }
   }
 }

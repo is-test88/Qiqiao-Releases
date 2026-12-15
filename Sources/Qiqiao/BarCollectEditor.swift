@@ -35,14 +35,14 @@ struct BarCollectEditor: View {
         Image(systemName: "info.circle").accessibilityHidden(true)
       }.font(.system(size: 12))
       HStack(spacing: 10) {
-        Text("可在「分组」菜单中选「撤销上次修改」。")
+        Text("请确认上方应用后再移动。")
           .font(.system(size: 12))
         Spacer()
         Button("取消", action: onCancel).keyboardShortcut(.cancelAction)
         Button("移入 \(plan.rows.count) 个应用", action: onConfirm)
           .buttonStyle(ClayButton(primary: true))
           .disabled(plan.rows.isEmpty)
-          .accessibilityHint("移入七巧列表的收起组，系统菜单栏位置不变")
+          .accessibilityHint("移入收起组")
       }
     }
     .padding(20).frame(width: 616, height: 388)

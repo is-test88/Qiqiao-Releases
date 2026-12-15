@@ -115,11 +115,34 @@ struct DividerSchedule {
 @MainActor @Observable final class BarDivider: NSObject {
   private var item: NSStatusItem?
   weak var anchor: NSStatusItem?
+  private var placementID = UUID()
+  private(set) var arrangementTask: Task<Void, Never>?
+  var arranging: Bool { arrangementTask != nil }
+  func cancelArrangement() { arrangementTask?.cancel() }
+  func scheduleArrangement(delay: Duration = .milliseconds(400), action: @escaping @MainActor () async -> Void) {
+    cancelArrangement()
+    let token = UUID()
+    placementID = token
+    arrangementTask = Task { [weak self] in
+      defer { if self?.placementID == token { self?.arrangementTask = nil } }
+      do { try await Task.sleep(for: delay) } catch { return }
+      guard !Task.isCancelled, self?.placementID == token else { return }
+      await action()
+    }
+  }
+  var placementItems: [(String, NSStatusItem?)] {
+    [(BarPlacement.lock, lockItem.item), (BarPlacement.arrow, item),
+      (Bundle.main.bundleIdentifier ?? "", anchor)]
+  }
+  func placementReady(orderOnly: Bool) -> Bool {
+    mode == (orderOnly ? .off : .expanded) && !schedule.trackingMenu && anchorBound?() == true
+      && !InputConflict.menuBar.isRunning
+  }
   private var check: Task<Void, Never>?
   private var timeout: Task<Void, Never>?
   private var schedule = DividerSchedule()
   var automaticExpansion: Bool { mode == .expanded && schedule.automatic }
-  var canAlignBoundary: Bool { compact && automaticExpansion && applicationMode && !schedule.trackingMenu }
+  var canAlignBoundary: Bool { !arranging && compact && automaticExpansion && applicationMode && !schedule.trackingMenu }
   var willAutoCollapse: Bool { mode == .expanded && schedule.automatic && seconds > 0 }
   private var tracking: [(NSView, NSTrackingArea)] = []
   private var attachments: [DividerAttachment] = []
@@ -700,8 +723,8 @@ struct DividerSchedule {
         self, selector: #selector(menuChanged(_:)), name: name, object: nil)
     }
     expand(automatic: !compact)
-    if compact { notice?("在七巧的「菜单栏」页展开或收起图标") }
-    if !compact && !collapseAtLaunch { notice?("按住 ⌘ 将要收起的图标拖到分隔符左边") }
+    if compact && !arranging { notice?("在七巧的「菜单栏」页展开或收起图标") }
+    if !compact && !collapseAtLaunch && !arranging { notice?("按住 ⌘ 将要收起的图标拖到分隔符左边") }
   }
 
   @objc private func click() {
@@ -974,7 +997,7 @@ struct DividerSchedule {
       if self.compact {
         guard self.schedule.ready, let screen = self.anchor?.button?.window?.screen else { return false }
         let pointer = NSEvent.mouseLocation
-        if NSEvent.pressedMouseButtons != 0 || (screen.frame.contains(pointer)
+        if self.arranging || NSEvent.pressedMouseButtons != 0 || (screen.frame.contains(pointer)
           && pointer.y >= screen.frame.maxY - NSStatusBar.system.thickness) { return waited < 30 }
         if waited == 0 { self.collapseIfExpanded() } else { self.arm() }
         return false
@@ -1085,6 +1108,7 @@ struct DividerSchedule {
   }
 
   func shutdown() {
+    cancelArrangement()
     pendingLaunch = false
     speed = .system
     tiled = false

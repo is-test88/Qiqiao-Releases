@@ -47,7 +47,7 @@ extension Catalog {
     alert.alertStyle = .warning
     alert.messageText = "备份并清空「\(request.profile.name)」的全部分组？"
     alert.informativeText =
-      "仅清空七巧列表内的分组和排序，包括“始终隐藏”组。保留当前方案名称、其他方案和系统图标位置。备份包含应用名称和标识，保存并校验成功后才会清空。可在「分组」中撤销。"
+      "仅清空七巧列表内的分组和排序，包括“始终隐藏”组。保留当前方案名称、其他方案和系统图标位置。备份包含应用名称和标识，保存并校验成功后才会清空。"
     alert.addButton(withTitle: "取消").keyEquivalent = "\r"
     alert.addButton(withTitle: "备份并清空…").hasDestructiveAction = true
     guard alert.runModal() == .alertSecondButtonReturn else {
@@ -75,7 +75,7 @@ extension Catalog {
     do {
       try barLibrary.clear(request, backup: url)
       reloadLayout()
-      model.say("已校验备份并清空当前列表分组，可在「分组」中撤销")
+      model.say("已校验备份并清空当前列表分组")
       return true
     } catch BarLibrary.ClearError.stale {
       model.say(expired)
@@ -120,97 +120,6 @@ struct BarSpacingMenu: View {
   }
 }
 
-struct BarLibraryMenu: View {
-  let model: Model
-  @Binding var filter: String
-  @State private var removing: BarProfiles.Profile?
-  var body: some View {
-    let c = model.catalog
-    let layouts = c.barLibrary.layouts
-    Menu {
-      if model.configuring {
-        if model.divider.compact && model.divider.applicationMode && model.divider.mode != .off {
-          Button("停止收起并显示全部图标") { model.divider.stop() }
-        }
-        Button("重新查找菜单栏图标") { model.loadBarArrangement(force: true) }.disabled(c.loading)
-        Divider()
-      }
-      Button(model.barStrip.visible ? "关闭聚合工具条" : "显示聚合工具条") { model.toggleBarStrip() }
-      BarSpacingMenu(strip: model.barStrip)
-      Divider()
-      Button("收起尚未设置规则的新图标…") {
-        guard c.barLibrary.canEditSelection else {
-          model.say("分组方案已满，请先选择一个已有方案")
-          return
-        }
-        guard let plan = BarCollectPlan(c) else {
-          model.say("没有可移动的运行中应用，或分组正在更新")
-          return
-        }
-        c.collectionPlan = plan
-      }.disabled(c.loading || c.barStorage.busy || c.barStorage.blocksList || !c.listedBarRows.contains {
-        !$0.appOnly && !c.rules.contains($0.bundle)
-      })
-      let unavailable = c.unavailableBarRules
-      Menu("本组未检测到的图标（\(unavailable.count)）") {
-        ForEach(unavailable) { app in
-          Menu(app.name + " · " + app.bundle) {
-            BarEntryChoices(model: model, row: app, filter: $filter, allowRemoval: true)
-          }
-        }
-      }.disabled(unavailable.isEmpty)
-      Button("导入分组…") { if c.importLayouts(model) { filter = "" } }
-        .disabled(layouts.profiles.count >= 32)
-      if let selected = layouts.selected {
-        Button("导出当前分组…") { c.exportLayout(selected, model: model) }
-          .disabled(!selected.rules.hasRules)
-        Button("复制当前方案") {
-          c.barLibrary.change { _ = $0.add(name: selected.name, rules: selected.rules) }
-          c.reloadLayout(section: c.section)
-        }.disabled(layouts.profiles.count >= 32)
-        if let request = c.barLibrary.pendingClear {
-          Button("备份并清空当前分组…", role: .destructive) {
-            if c.clearLayout(request, model: model) { filter = "" }
-          }
-        }
-        Button("移除当前方案…", role: .destructive) { removing = selected }
-      }
-      if !model.configuring {
-        Button("撤销上次修改") {
-          c.barLibrary.undo()
-          c.reloadLayout()
-          filter = ""
-        }.disabled(!c.barLibrary.canUndo)
-      }
-      Divider()
-      ForEach(layouts.profiles) { profile in
-        Button((profile.id == layouts.selected?.id ? "✓ " : "") + profile.name) {
-          guard profile.id != layouts.selected?.id else { return }
-          c.barLibrary.change { _ = $0.select(profile.id) }
-          c.reloadLayout()
-          filter = ""
-        }
-      }
-    } label: {
-      Label("管理分组", systemImage: "folder")
-    }.clayMenu().fixedSize().panelHint("分组可用于按应用收展，排序仅影响列表")
-      .confirmationDialog(
-        "移除当前方案？",
-        isPresented: Binding(
-          get: { removing != nil }, set: { if !$0 { removing = nil } }
-        ), presenting: removing
-      ) { profile in
-        Button("移除「\(profile.name)」", role: .destructive) {
-          c.barLibrary.change { $0.remove(profile.id) }
-          c.reloadLayout()
-          filter = ""
-        }
-      } message: { _ in
-        Text("导出的文件保持不变。")
-      }
-  }
-}
-
 struct BarEntryMenu: View {
   let model: Model
   let row: Target
@@ -250,7 +159,7 @@ struct BarEntryChoices: View {
     c.refreshBarAccessIfNeeded()
     guard model.tab == .bar, !model.settings, model.query.isEmpty, c.isBar, !c.loading,
       c.collectionPlan == nil, !c.barStorage.blocksList, c.barLibrary.revision == revision,
-      c.rows.contains(where: { $0.id == row.id })
+      (c.rows.contains(where: { $0.id == row.id }) || (row.id == c.barAnchor.id && destination == .always))
     else {
       model.say("列表已更新，请重新选择")
       return
@@ -261,16 +170,10 @@ struct BarEntryChoices: View {
         model.say("分组方案已满，请先选择一个已有方案")
         return
       }
-      let newGroup = destination != .always && c.rules.section(row.bundle) != destination
-      let eligible = BarVisibilityPlan(running: [], hidden: [row.bundle], owner: Bundle.main.bundleIdentifier ?? "") != nil
-      let wasCollapsed = model.divider.mode == .collapsed
       guard c.barLibrary.commit(rules, replacing: c.rules, revision: revision) else {
         model.say("分组未变更，请重新选择")
         return
       }
-      // The revision observer already refreshed a collapsed bar. Do not retry
-      // a failed safety check, or treat reordering a row as a collapse request.
-      if newGroup && eligible && !wasCollapsed { model.applyBarGroups() }
       if model.configuring {
         // Grouping changes membership, not the identity of the scanned AX items.
         // Keep the live rows and glyphs stable for the next drag.
@@ -280,6 +183,7 @@ struct BarEntryChoices: View {
       } else {
         c.reloadLayout(section: destination)
       }
+      model.arrangeStatusItems()
       filter = ""
     } catch { model.say("分组过大或名称无效，已保留原方案") }
   }

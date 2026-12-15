@@ -29,3 +29,10 @@ struct BarSystemItem: Equatable, Sendable {
     }
   }
 }
+
+extension BarSystemItem {
+  static func validFrame(_ frame: CGRect) -> Bool {
+    frame.width >= 4 && frame.width <= 480 && frame.height >= 8 && frame.height <= 64
+      && frame.midX.isFinite && frame.midY.isFinite
+  }
+}

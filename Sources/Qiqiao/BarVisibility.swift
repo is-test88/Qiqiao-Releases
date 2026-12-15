@@ -194,22 +194,26 @@ struct BarVisibilityPlan: Equatable {
       && CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown) > 0.20
   }
 
-  func perform() async -> Bool {
-    func owner(_ point: CGPoint) -> pid_t? {
-      var hit: AXUIElement?
-      var pid: pid_t = 0
-      guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(),
-        Float(point.x), Float(point.y), &hit) == .success, let hit,
-        AXUIElementGetPid(hit, &pid) == .success else { return nil }
-      return pid
-    }
-    guard Self.idle, owner(end) == neighbor, owner(start) == getpid(),
+  static func owner(_ point: CGPoint) -> pid_t? {
+    var hit: AXUIElement?
+    var pid: pid_t = 0
+    var role: CFTypeRef?
+    guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(),
+      Float(point.x), Float(point.y), &hit) == .success, let hit,
+      AXUIElementCopyAttributeValue(hit, kAXRoleAttribute as CFString, &role) == .success,
+      role as? String == kAXMenuBarItemRole,
+      AXUIElementGetPid(hit, &pid) == .success else { return nil }
+    return pid
+  }
+
+  func perform(source: pid_t = getpid()) async -> Bool {
+    guard Self.idle, Self.owner(end) == neighbor, Self.owner(start) == source,
       Self.idle, !Task.isCancelled, let original = CGEvent(source: nil)?.location,
       let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown,
                          mouseCursorPosition: start, mouseButton: .left),
       let up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp,
                        mouseCursorPosition: start, mouseButton: .left) else { return false }
-    let steps = min(24, max(6, Int((end.x - start.x) / 4)))
+    let steps = min(24, max(6, Int(abs(end.x - start.x) / 4)))
     var point = start
     func userTookOver() -> Bool {
       guard let cursor = CGEvent(source: nil)?.location,

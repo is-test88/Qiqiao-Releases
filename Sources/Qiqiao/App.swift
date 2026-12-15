@@ -298,11 +298,23 @@ final class Popup: NSPanel {
     model.toggleBarStrip = { [weak self] in self?.toggleBarStrip(collapsedOnly: self?.model.presentsBarStrip == true) }
     model.recoverBar = { [weak self] in self?.recoverMenuBar() }
     model.barStrip.showManagement = { [weak self] in self?.showBarArrangement() }
-    model.divider.alignBoundary = { [weak self] in self?.alignBoundary() }
+    model.divider.alignBoundary = { [weak self] in
+      guard let self else { return }
+      if let rules = model.divider.visibilityRules?(), !rules.normal.isEmpty,
+        rules.hasPlacementOrder(owner: Bundle.main.bundleIdentifier ?? "") {
+        placement?.cancel()
+        model.arrangeStatusItems(onReveal: true)
+      } else { alignBoundary() }
+    }
     model.divider.visibilityRules = { [weak self] in self?.model.catalog.barLibrary.layouts.selected?.rules }
     model.catalog.barLayoutChanged = { [weak self] in
       self?.model.barStrip.changed()
-      self?.model.divider.refreshVisibility()
+      // A direct edit schedules placement in the same turn. Avoid collapsing
+      // the intermediate groups before the last drag has settled.
+      Task { @MainActor [weak self] in
+        guard let self, !model.divider.arranging else { return }
+        model.divider.refreshVisibility()
+      }
     }
     switcher.workspaceTarget = { [weak self] in
       guard let self, panel.isVisible || panel.isMiniaturized else { return nil }
@@ -1322,6 +1334,7 @@ final class Popup: NSPanel {
   private var pendingRefresh: Task<Void, Never>?
   @objc func clearDesktopContent(_ notification: Notification) {
     placement?.cancel()
+    model.divider.cancelArrangement()
     if notification.name != NSWorkspace.activeSpaceDidChangeNotification { model.clipExchange.stop() }
     clipPicker.dismiss()
     clipStack.dismiss()
@@ -1531,7 +1544,8 @@ final class Popup: NSPanel {
     let divider = model.divider
     guard divider.canAlignBoundary, !AppEnvironment.sandboxed,
       AXIsProcessTrusted(), CGPreflightPostEventAccess(),
-      let rules = divider.visibilityRules?(), !rules.normal.isEmpty else { return }
+      let rules = divider.visibilityRules?(), !rules.normal.isEmpty,
+      !rules.hasPlacementOrder(owner: Bundle.main.bundleIdentifier ?? "") else { return }
     placement = Task { [weak self] in
       var check = BoundaryCheck()
       while !Task.isCancelled {
@@ -1757,6 +1771,7 @@ final class Popup: NSPanel {
     return true
   }
   private func recoverMenuBar() {
+    model.divider.cancelArrangement()
     repairStatus()
     model.divider.keepOpen(model.divider.compact ? "已显示全部图标" : "分隔符保持展开，按住 ⌘ 可调整图标位置")
   }
