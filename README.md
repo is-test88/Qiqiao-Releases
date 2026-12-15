@@ -1,20 +1,24 @@
-[![七巧 · 灵感来了，别停。点击下载 48 秒音乐短片（1080p，60 帧）](assets/pulse.jpg)](https://qiqiao.netlify.app/Qiqiao.mp4)
+[![七巧，灵感来了，别停。点击下载 48 秒音乐短片（1080p，60 帧）](assets/pulse.jpg)](https://qiqiao.netlify.app/Qiqiao.mp4)
 
-# 七巧 · 七件工具，一个入口。
+# 七巧
 
-**[下载七巧 1.0.0 · 通用 DMG](https://qiqiao.netlify.app/updates/300/Qiqiao-1.0.0-universal.dmg)**　·　[首次安装图解](#install-help)　·　[ZIP](https://qiqiao.netlify.app/updates/300/Qiqiao-1.0.0-universal.zip)　·　[下载《别停》高清版 · 1080p / 60 帧](https://qiqiao.netlify.app/Qiqiao.mp4)　·　[轻量版 · 720p](https://qiqiao.netlify.app/Qiqiao-720p.mp4)　·　[动图速览](assets/overview.gif?v=pulse)
+**七件工具，一个入口。**
+
+**[下载七巧 1.0.0 通用 DMG](https://qiqiao.netlify.app/updates/300/Qiqiao-1.0.0-universal.dmg)** / [首次安装图解](#install-help) / [ZIP](https://qiqiao.netlify.app/updates/300/Qiqiao-1.0.0-universal.zip) / [下载《别停》高清版 / 1080p / 60 帧](https://qiqiao.netlify.app/Qiqiao.mp4) / [轻量版 / 720p](https://qiqiao.netlify.app/Qiqiao-720p.mp4) / [动图速览](assets/overview.gif?v=pulse)
 
 一张海报，两份附件，五扇窗口。你只是想约朋友去海边。
 
 菜单栏里有只叫七巧的小鸟，带着七件 Mac 工具。框出集合点，晃出暂存架，切回刚才的窗口。写到一半的通知，接着写。
 
-[截图取色](#tool-1) · [暂存架](#tool-2) · [窗口切换](#tool-3) · [剪贴板](#tool-4) · [菜单栏](#tool-5) · [鼠标增强](#tool-6) · [保持唤醒 · Vibe Coding](#tool-7)
+[截图取色](#tool-1) / [暂存架](#tool-2) / [窗口切换](#tool-3) / [剪贴板](#tool-4) / [菜单栏](#tool-5) / [鼠标增强](#tool-6) / [保持唤醒](#tool-7)
 
 <sub>适用于 macOS 15 及以上版本。短片和动图用示例数据演示操作，每节都附有七巧的界面原图。</sub>
 
 <a name="tool-1" id="tool-1"></a>
 
-## 截图取色　·　一框，一指。
+## 截图取色
+
+**一框，一指。**
 
 「到了白塔湾，在哪儿碰头？」
 
@@ -24,11 +28,13 @@
 
 也能从图里提取文字、取色，或把长网页滚动截成一张图。
 
-<sub>短片　00:08　／　[查看七巧界面原图 ↗](assets/capture-region.png)</sub>
+<sub>短片 00:08 / [查看七巧界面原图 ↗](assets/capture-region.png)</sub>
 
 <a name="tool-2" id="tool-2"></a>
 
-## 暂存架　·　晃一晃，一次拖走。
+## 暂存架
+
+**晃一晃，一次拖走。**
 
 海报在下载文件夹，路线图在桌面，邮件还没写。
 
@@ -38,11 +44,13 @@
 
 清空架子，原文件还在原处。几张图片也能拼成长图或导出 PDF。
 
-<sub>短片　00:12　／　[查看七巧界面原图 ↗](assets/shelf-floating.png)</sub>
+<sub>短片 00:12 / [查看七巧界面原图 ↗](assets/shelf-floating.png)</sub>
 
 <a name="tool-3" id="tool-3"></a>
 
-## 窗口切换　·　就这扇。
+## 窗口切换
+
+**就这扇。**
 
 五个窗口，同一个应用。你要的是「周六徒步」。
 
@@ -52,11 +60,13 @@
 
 窗口太多时，可以直接搜标题。
 
-<sub>短片　00:16　／　[查看七巧界面原图 ↗](assets/window-preview.png)</sub>
+<sub>短片 00:16 / [查看七巧界面原图 ↗](assets/window-preview.png)</sub>
 
 <a name="tool-4" id="tool-4"></a>
 
-## 剪贴板　·　刚才那句，还在。
+## 剪贴板
+
+**刚才那句，还在。**
 
 先复制了集合时间，后来又复制了网址和色值。
 
@@ -66,11 +76,13 @@
 
 在卡片上滚动鼠标滚轮就能左右浏览。空格预览，常用内容可以加星、分组。要连续粘贴几条，按 **⇧⌘C** 打开粘贴队列。
 
-<sub>短片　00:20　／　[查看七巧界面原图 ↗](assets/clipboard-cards.png)</sub>
+<sub>短片 00:20 / [查看七巧界面原图 ↗](assets/clipboard-cards.png)</sub>
 
 <a name="tool-5" id="tool-5"></a>
 
-## 菜单栏　·　不常点的，先收起来。
+## 菜单栏
+
+**不常点的，先收起来。**
 
 音乐一直在放，图标倒不用一直看。
 
@@ -80,11 +92,13 @@
 
 在「始终显示」和「收起」里左右拖动图标就能排序，松手后自动应用。把七巧拖到「始终显示」最左边，展开时，收起的图标就会排在七巧左侧。应用退出后，图标会自动隐藏，下次启动时恢复原来的位置。
 
-<sub>短片　00:24　／　[查看七巧界面原图 ↗](assets/bar-glass.png)</sub>
+<sub>短片 00:24 / [查看七巧界面原图 ↗](assets/bar-glass.png)</sub>
 
 <a name="tool-6" id="tool-6"></a>
 
-## 鼠标增强　·　滚轮反向，触控板照旧。
+## 鼠标增强
+
+**滚轮反向，触控板照旧。**
 
 触控板用着正顺手，一换鼠标，页面怎么往反方向跑？
 
@@ -94,11 +108,13 @@
 
 点「试滚 10 秒」可以先试手感。滚动平滑度也能按应用分别调整。
 
-<sub>短片　00:28　／　[查看七巧界面原图 ↗](assets/mouse-scroll.png)</sub>
+<sub>短片 00:28 / [查看七巧界面原图 ↗](assets/mouse-scroll.png)</sub>
 
 <a name="tool-7" id="tool-7"></a>
 
-## 保持唤醒 · Vibe Coding
+## 保持唤醒
+
+**Vibe Coding**
 
 **你负责 Vibe，AI 负责 Coding，七巧负责让 Mac 别睡。**
 
@@ -110,13 +126,13 @@
 
 七巧按设定的时长保持唤醒。时间一到，Mac 恢复原来的节能设置。用 MacBook 的话，别合盖。
 
-<sub>短片　00:32　／　[查看七巧界面原图 ↗](assets/awake-menu.png)</sub>
+<sub>短片 00:32 / [查看七巧界面原图 ↗](assets/awake-menu.png)</sub>
 
 ---
 
 ## 开始使用
 
-[七巧官网](https://qiqiao.netlify.app/) · [构建 300 更新说明](https://qiqiao.netlify.app/updates/300/release.txt) · [公开源代码](https://qiqiao.netlify.app/updates/300/source.zip)
+[七巧官网](https://qiqiao.netlify.app/) / [构建 300 更新说明](https://qiqiao.netlify.app/updates/300/release.txt) / [公开源代码](https://qiqiao.netlify.app/updates/300/source.zip)
 
 ![把七巧拖到应用程序](assets/installer.png)
 
@@ -151,7 +167,7 @@
 3. 点左上角苹果菜单 → **系统设置 → 隐私与安全性**，向下滚动到「安全性」。找到「七巧」被阻止的提示，点旁边的 **「仍要打开」**，按提示认证并确认打开。无需更改全局安全设置。
 4. 没看到按钮？重新双击七巧，在一小时内回到这一页。若 Mac 由组织管理，请联系管理员。若系统提示应用已损坏、将损坏电脑或检测到恶意软件，请停止安装。
 
-[图解安装说明 PDF](安装说明.pdf) · [Apple 官方中文截图与说明](https://support.apple.com/zh-cn/102445) · [按钮的有效时间](https://support.apple.com/zh-cn/guide/mac-help/mh40616/mac)
+[图解安装说明 PDF](安装说明.pdf) / [Apple 官方中文截图与说明](https://support.apple.com/zh-cn/102445) / [按钮的有效时间](https://support.apple.com/zh-cn/guide/mac-help/mh40616/mac)
 
 ### 第一次使用，怎样开启权限？
 
@@ -217,7 +233,7 @@
 
 </details>
 
-**[查看安装包与更新说明 →](https://qiqiao.netlify.app/#download)**　·　[如何反馈问题](https://qiqiao.netlify.app/#feedback)
+**[查看安装包与更新说明 →](https://qiqiao.netlify.app/#download)** / [如何反馈问题](https://qiqiao.netlify.app/#feedback)
 
 ## 从源码构建
 
@@ -248,4 +264,4 @@ shasum -a 256 -c Qiqiao-1.0.0-universal.zip.sha256
 
 七巧源代码使用 [MIT 许可](LICENSE)。标题字体为经过子集化处理的字体，适用 [SIL Open Font License 1.1](Store/QiqiaoTitle-OFL.txt)。仓库中的演示视频、音乐和宣传图片不在代码许可范围内。
 
-[隐私说明](Store/Privacy.txt) · 文件拖入暂存架后不会自动上传。你确认云分享时，所选服务会接收文件。使用外部工具读取剪贴板前，请先确认授权范围。第三方硬件和服务名称仅用于说明兼容性，七巧与相关厂商没有隶属关系。
+[隐私说明](Store/Privacy.txt) / 文件拖入暂存架后不会自动上传。你确认云分享时，所选服务会接收文件。使用外部工具读取剪贴板前，请先确认授权范围。第三方硬件和服务名称仅用于说明兼容性，七巧与相关厂商没有隶属关系。
