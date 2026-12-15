@@ -366,3 +366,18 @@ struct AppUpdaterTests {
     #expect(activeCommands == ["自定义时长…", "有新版本 0.99.195…", "七巧设置…", "退出七巧"])
   }
 }
+
+#if !QIQIAO_STORE
+@Test func officialUpdateBuildTags() throws {
+  let old = try #require(AppVersion("1.0.0", fallbackBuild: 295))
+  let current = try #require(AppVersion("1.0.0", fallbackBuild: 298))
+  let latest = try #require(AppVersion("v1.0.0+298"))
+  #expect(latest > old)
+  #expect(latest == current)
+  #expect(latest.displayText == current.displayText)
+  #expect(latest.displayText == "1.0.0（构建 298）")
+  #expect(throws: UpdateError.invalidResponse) {
+    try LiveGitHubUpdateService.stableRelease(from: Data(#"{"payload":"W10=","signature":"AA=="}"#.utf8))
+  }
+}
+#endif

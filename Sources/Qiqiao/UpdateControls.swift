@@ -17,7 +17,7 @@ struct UpdateControls: View {
   }
 
   private var versionText: String {
-    "七巧 " + updater.currentVersion.raw
+    "七巧 " + updater.currentVersion.displayText
   }
 
   private var statusSummary: String {

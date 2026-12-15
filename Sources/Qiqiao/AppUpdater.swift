@@ -12,6 +12,10 @@ struct AppVersion: Comparable, Equatable, Hashable, Sendable, CustomStringConver
   let raw: String
 
   var description: String { raw }
+  var displayText: String {
+    guard let build else { return raw }
+    return String(raw.prefix { $0 != "+" }) + "（构建 \(build)）"
+  }
   var isPrerelease: Bool { !prerelease.isEmpty }
 
   init?(_ string: String, fallbackBuild: Int? = nil) {
@@ -241,7 +245,8 @@ struct UpdateCandidate: Equatable, Sendable {
   let expectedSHA256: String?
   let checksumAsset: GitHubAsset?
 
-  var displayVersion: String { version.raw }
+  var mirrorURL: URL? = nil
+  var displayVersion: String { version.displayText }
 }
 
 struct StagedUpdate: Equatable, Sendable {
@@ -635,9 +640,43 @@ enum UpdateState: Equatable, Sendable {
       "Qiqiao/\(AppVersion.current().raw)"
     }
 
+    static let mirrorRoot = URL(string: "https://qiqiao-feedback.netlify.app/updates/")!
+    private struct SignedFeed: Decodable {
+      let payload: Data
+      let signature: Data
+    }
+
+    static func stableRelease(from data: Data) throws -> UpdateCandidate {
+      guard data.count <= 256 * 1024,
+        let feed = try? JSONDecoder().decode(SignedFeed.self, from: data),
+        let keyData = Data(base64Encoded: "OuMzDXY7hPX43OVly2E8O6ugxyrJCVp2yNBNlGccvbA="),
+        let key = try? Curve25519.Signing.PublicKey(rawRepresentation: keyData),
+        key.isValidSignature(feed.signature, for: feed.payload),
+        var candidate = try release(from: feed.payload, includePrereleases: false),
+        let asset = candidate.asset, let build = candidate.version.build,
+        candidate.archiveKind == .zip, candidate.expectedSHA256 != nil,
+        asset.browserDownloadURL.host == "github.com",
+        asset.name == (asset.name as NSString).lastPathComponent
+      else { throw UpdateError.invalidResponse }
+      candidate.mirrorURL = mirrorRoot.appendingPathComponent(String(build)).appendingPathComponent(asset.name)
+      return candidate
+    }
+
+    private func fetchStableRelease() async throws -> UpdateCandidate {
+      let session = Self.makeSession(delegate: HTTPSOnlyDelegate(), timeout: 6)
+      defer { session.invalidateAndCancel() }
+      let (data, response) = try await session.data(from: Self.mirrorRoot.appendingPathComponent("stable.json"))
+      guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw UpdateError.invalidResponse }
+      return try Self.stableRelease(from: data)
+    }
+
     func fetchLatestRelease(
       repository: UpdateRepository, includePrereleases: Bool
     ) async throws -> UpdateCandidate? {
+      if repository.slug == UpdateRepository.defaultSlug && !includePrereleases {
+        do { return try await fetchStableRelease() }
+        catch { try Task.checkCancellation() }
+      }
       let url = repository.releasesListAPIURL
       var request = URLRequest(url: url)
       request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
@@ -711,7 +750,18 @@ enum UpdateState: Equatable, Sendable {
       do {
         let safeFilename = asset.name.replacingOccurrences(of: "/", with: "_")
         let archiveURL = root.appendingPathComponent(safeFilename)
-        try await downloadFile(from: asset.browserDownloadURL, to: archiveURL, progress: progress)
+        if let mirror = candidate.mirrorURL, let digest = candidate.expectedSHA256 {
+          do {
+            try await downloadFile(from: mirror, to: archiveURL, progress: progress)
+            guard try Self.sha256Hex(of: archiveURL) == digest else { throw UpdateError.checksumMismatch }
+          } catch {
+            try Task.checkCancellation()
+            try? FileManager.default.removeItem(at: archiveURL)
+            try await downloadFile(from: asset.browserDownloadURL, to: archiveURL, progress: progress)
+          }
+        } else {
+          try await downloadFile(from: asset.browserDownloadURL, to: archiveURL, progress: progress)
+        }
         try Task.checkCancellation()
 
         // Require GitHub’s SHA-256 digest or a matching checksum from the release.

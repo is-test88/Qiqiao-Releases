@@ -2,7 +2,7 @@
 
 # 七巧 · 七件工具，一个入口。
 
-**[下载七巧 1.0.0 · 通用 DMG](https://github.com/is-test88/Qiqiao-Releases/releases/download/v1.0.0/Qiqiao-1.0.0-universal.dmg)**　·　[首次安装图解](#install-help)　·　[ZIP](https://github.com/is-test88/Qiqiao-Releases/releases/download/v1.0.0/Qiqiao-1.0.0-universal.zip)　·　[下载《别停》高清版 · 1080p / 60 帧](https://raw.githubusercontent.com/is-test88/Qiqiao-Releases/refs/heads/main/Qiqiao.mp4)　·　[轻量版 · 720p](https://raw.githubusercontent.com/is-test88/Qiqiao-Releases/refs/heads/main/Qiqiao-720p.mp4)　·　[动图速览](assets/overview.gif?v=pulse)
+**[下载七巧 1.0.0 · 通用 DMG](https://github.com/is-test88/Qiqiao-Releases/releases/latest/download/Qiqiao-1.0.0-universal.dmg)**　·　[首次安装图解](#install-help)　·　[ZIP](https://github.com/is-test88/Qiqiao-Releases/releases/latest/download/Qiqiao-1.0.0-universal.zip)　·　[下载《别停》高清版 · 1080p / 60 帧](https://raw.githubusercontent.com/is-test88/Qiqiao-Releases/refs/heads/main/Qiqiao.mp4)　·　[轻量版 · 720p](https://raw.githubusercontent.com/is-test88/Qiqiao-Releases/refs/heads/main/Qiqiao-720p.mp4)　·　[动图速览](assets/overview.gif?v=pulse)
 
 一张海报，两份附件，五扇窗口。你只是想约朋友去海边。
 
@@ -118,6 +118,8 @@
 
 ![把七巧拖到应用程序](assets/installer.png)
 
+**检查更新**　从七巧菜单打开「软件更新」，点「检查更新」。构建 298 起，正式版优先使用独立下载线路，连接失败时尝试 GitHub。自动检查只提醒，下载由你决定。若提示无法确认签名一致，请核对发布页的 SHA-256，再退出七巧并手动替换。旧版若无法连接 GitHub，可先[直接下载通用 ZIP](https://qiqiao-feedback.netlify.app/updates/298/Qiqiao-1.0.0-universal.zip)。
+
 **签名与安装**　1.0.0 使用本地临时签名，未经 Apple Developer ID 签名或公证。macOS 可能阻止直接打开，更新后也可能需要重新授权。你可以从下方源码自行构建。请保留系统安全设置。
 
 **首次运行**　公开版使用独立的应用标识，不会自动读取开发版的数据。已有内部版本的用户请先导出剪贴板备份，退出旧版，再打开新版导入。暂存架请先保存需要的文件和内容。
@@ -143,7 +145,7 @@
 ### 首次打开只看到「完成」和「移到废纸篓」，怎么办？
 
 1. 打开 DMG，把左侧的七巧拖到右侧的「应用程序」（Applications）。如果下载的是 ZIP，先解压，再把七巧拖入「应用程序」。从「应用程序」双击七巧。
-2. 如果提示 Apple 无法验证七巧，**先点「完成」，不要点「移到废纸篓」**。请确认安装包来自[官方发布页](https://github.com/is-test88/Qiqiao-Releases/releases/tag/v1.0.0)，核对 SHA-256。只有确认来源可信、文件未被篡改时才继续。
+2. 如果提示 Apple 无法验证七巧，**先点「完成」，不要点「移到废纸篓」**。请确认安装包来自[官方发布页](https://github.com/is-test88/Qiqiao-Releases/releases/latest)，核对 SHA-256。只有确认来源可信、文件未被篡改时才继续。
 3. 点左上角苹果菜单 → **系统设置 → 隐私与安全性**，向下滚动到「安全性」。找到「七巧」被阻止的提示，点旁边的 **「仍要打开」**，按提示认证并确认打开。无需更改全局安全设置。
 4. 没看到按钮？重新双击七巧，在一小时内回到这一页。若 Mac 由组织管理，请联系管理员。若系统提示应用已损坏、将损坏电脑或检测到恶意软件，请停止安装。
 
