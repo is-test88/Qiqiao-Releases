@@ -32,7 +32,7 @@ import Testing
 
 @Test func issueRequiresRealReceipt() throws {
   let data = Data(#"{"number":42,"url":"https://example.invalid"}"#.utf8)
-  #expect(try IssueService.receipt(200, data).url.absoluteString == "https://github.com/is-test88/Qiqiao-Releases/issues/42")
+  #expect(try IssueService.receipt(200, data).number == 42)
   for status in [301,400,403,409,413,429,500] {
     #expect(throws: IssueService.Failure.self) { try IssueService.receipt(status,data) }
   }

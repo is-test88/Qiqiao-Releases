@@ -1,0 +1,19 @@
+*{box-sizing:border-box}
+html{background:#f8f9f6;color:#12363a;font:17px/1.8 system-ui,-apple-system,sans-serif;scroll-padding-top:16px}
+body{margin:0 auto;width:min(1100px,91%)}a{color:#056b69;text-underline-offset:5px}a:hover{color:#b24e22}
+header,.brand,.actions{display:flex;align-items:center;gap:clamp(12px,3vw,36px);flex-wrap:wrap}
+header{padding:22px 0;font-size:15px}header a,nav a,.pill{text-decoration:none}
+.brand{margin-right:auto;gap:8px;font-size:21px;font-weight:750}.brand img{width:38px;height:38px}
+.pill{border-radius:99px;display:inline-block;background:#056762;color:white;padding:12px 24px;font-weight:600}.pill:hover{background:#064844;color:white}header .pill{padding:6px 18px}
+.hero{text-align:center;padding:clamp(45px,7vw,96px) 0 46px}.hero .actions{justify-content:center;margin:28px 0 12px}
+b{font-size:14px;letter-spacing:.07em;color:#087372}h1,h2,h3{line-height:1.24;text-wrap:balance}
+h1{font-size:clamp(30px,6.5vw,76px);margin:20px 0;letter-spacing:-.045em}
+h2{font-size:clamp(26px,3.2vw,42px);margin:16px 0 25px}h3{font-size:23px;margin-top:45px}
+small,aside,sub{color:#506b6a;font-size:14px}video,section img{display:block;width:100%;border-radius:20px}aside{text-align:right;margin-top:10px}nav{text-align:center;padding:26px 0}
+section{border-top:1px solid #c4d6d1;padding:clamp(36px,6vw,78px) 0;max-width:820px;margin:auto;overflow-wrap:anywhere}
+.feature{max-width:none;display:grid;grid-template-columns:1fr 1.3fr;gap:6%;align-items:center}
+.feature:nth-of-type(even){grid-template-columns:1.3fr 1fr}.feature:nth-of-type(even)>div{order:2}
+#download{background:#e1f1ed;border:0;padding:5%;border-radius:24px;margin:32px auto 60px;max-width:none}
+summary{font-weight:650;cursor:pointer}details{padding:16px 0;border-bottom:1px solid #bbd5d0}
+pre,code{font-size:14px;white-space:pre-wrap}pre{background:#eef2ef;padding:18px}td,th{text-align:left;border-bottom:1px solid #dae5df;padding:10px}
+@media(max-width:760px){.feature{display:block}.brand img{width:26px;height:26px}.brand{font-size:17px;gap:4px}header{font-size:14px}header .pill{padding:5px 12px}body{font-size:16px}video,section img{border-radius:12px}.hero p{font-size:15px}.actions{gap:14px}}

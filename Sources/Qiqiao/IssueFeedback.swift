@@ -30,7 +30,6 @@ struct IssueDraft: Codable, Equatable {
 
 struct IssueReceipt: Decodable {
   let number: Int
-  var url: URL { URL(string: "https://github.com/\(UpdateRepository.defaultSlug)/issues/\(number)")! }
 }
 
 private final class FeedbackTransport: NSObject, URLSessionTaskDelegate {
@@ -136,7 +135,7 @@ struct IssueFeedbackSheet: View {
       if let receipt = composer.receipt {
         Text("已向开发者提交 · #\(receipt.number)").font(.headline)
         HStack {
-          Link("查看反馈进度", destination: receipt.url)
+          Text("请保留编号，方便后续联系。").foregroundStyle(.secondary)
           Spacer()
           Button("完成") { dismiss() }.keyboardShortcut(.defaultAction)
         }
@@ -163,7 +162,7 @@ struct IssueFeedbackSheet: View {
             get: { composer.draft.environment != nil },
             set: { composer.draft.environment = $0 ? IssueDraft.system : nil }))
           Divider()
-          Text("反馈和截图公开可见，请先遮挡个人信息、密码等敏感内容。")
+          Text("反馈和截图仅提交给开发者。请先遮挡个人信息、密码等敏感内容。")
             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }.disabled(composer.sending)
         if let message = composer.error {

@@ -1,8 +1,8 @@
-[![七巧 · 灵感来了，别停。点击下载 48 秒音乐短片（1080p，60 帧）](assets/pulse.jpg)](https://raw.githubusercontent.com/is-test88/Qiqiao-Releases/refs/heads/main/Qiqiao.mp4)
+[![七巧 · 灵感来了，别停。点击下载 48 秒音乐短片（1080p，60 帧）](assets/pulse.jpg)](https://qiqiao.netlify.app/Qiqiao.mp4)
 
 # 七巧 · 七件工具，一个入口。
 
-**[下载七巧 1.0.0 · 通用 DMG](https://github.com/is-test88/Qiqiao-Releases/releases/latest/download/Qiqiao-1.0.0-universal.dmg)**　·　[首次安装图解](#install-help)　·　[ZIP](https://github.com/is-test88/Qiqiao-Releases/releases/latest/download/Qiqiao-1.0.0-universal.zip)　·　[下载《别停》高清版 · 1080p / 60 帧](https://raw.githubusercontent.com/is-test88/Qiqiao-Releases/refs/heads/main/Qiqiao.mp4)　·　[轻量版 · 720p](https://raw.githubusercontent.com/is-test88/Qiqiao-Releases/refs/heads/main/Qiqiao-720p.mp4)　·　[动图速览](assets/overview.gif?v=pulse)
+**[下载七巧 1.0.0 · 通用 DMG](https://qiqiao.netlify.app/updates/300/Qiqiao-1.0.0-universal.dmg)**　·　[首次安装图解](#install-help)　·　[ZIP](https://qiqiao.netlify.app/updates/300/Qiqiao-1.0.0-universal.zip)　·　[下载《别停》高清版 · 1080p / 60 帧](https://qiqiao.netlify.app/Qiqiao.mp4)　·　[轻量版 · 720p](https://qiqiao.netlify.app/Qiqiao-720p.mp4)　·　[动图速览](assets/overview.gif?v=pulse)
 
 一张海报，两份附件，五扇窗口。你只是想约朋友去海边。
 
@@ -116,9 +116,11 @@
 
 ## 开始使用
 
+[七巧官网](https://qiqiao.netlify.app/) · [构建 300 更新说明](https://qiqiao.netlify.app/updates/300/release.txt) · [公开源代码](https://qiqiao.netlify.app/updates/300/source.zip)
+
 ![把七巧拖到应用程序](assets/installer.png)
 
-**检查更新**　从七巧菜单打开「软件更新」，点「检查更新」。构建 298 起，正式版优先使用独立下载线路，连接失败时尝试 GitHub。自动检查只提醒，下载由你决定。若提示无法确认签名一致，请核对来源和 SHA-256。点「保存到下载」后，再退出七巧并手动替换。构建 298 请在退出前先将新版复制到「下载」。旧版若无法连接 GitHub，可先[直接下载通用 ZIP](https://qiqiao-feedback.netlify.app/updates/299/Qiqiao-1.0.0-universal.zip)。
+**检查更新**　从七巧菜单打开「软件更新」，点「检查更新」。构建 298 起，正式版优先使用独立下载线路，连接失败时尝试 GitHub。自动检查只提醒，下载由你决定。若提示无法确认签名一致，请核对来源和 SHA-256。点「保存到下载」后，再退出七巧并手动替换。构建 298 请在退出前先将新版复制到「下载」。旧版若无法连接 GitHub，可先[直接下载通用 ZIP](https://qiqiao-feedback.netlify.app/updates/300/Qiqiao-1.0.0-universal.zip)。
 
 **签名与安装**　1.0.0 使用本地临时签名，未经 Apple Developer ID 签名或公证。macOS 可能阻止直接打开，更新后也可能需要重新授权。你可以从下方源码自行构建。请保留系统安全设置。
 
@@ -132,9 +134,9 @@
 
 ### 怎样向开发者反馈问题？
 
-打开「七巧设置」，在「关于七巧」中点「填写反馈」，也可以直接搜索「问题反馈」。填写标题和详情，点「向开发者提交」。收到编号后，可点「查看反馈进度」。提交失败时，草稿在本次运行期间保留。
+打开「七巧设置」，在「关于七巧」中点「填写反馈」，也可以直接搜索「问题反馈」。填写标题和详情，点「向开发者提交」。收到编号即表示反馈已保存，请保留编号。旧版中的「查看反馈进度」链接已停用。提交失败时，草稿在本次运行期间保留。
 
-反馈[公开可见](https://github.com/is-test88/Qiqiao-Releases/issues)，请勿填写个人信息或敏感内容。可以选择或粘贴最多 3 张截图，提交前请预览并遮挡敏感信息。默认附上七巧版本、macOS 版本和芯片架构，取消勾选即可去掉。七巧不会自动附加截图、日志或剪贴板内容。
+新反馈和截图仅向开发者提交，不会自动公开。请勿填写个人信息或敏感内容。可以选择或粘贴最多 3 张截图，提交前请预览并遮挡敏感信息。默认附上七巧版本、macOS 版本和芯片架构，取消勾选即可去掉。七巧不会自动附加截图、日志或剪贴板内容。
 
 ### 双击七巧后没看到窗口，怎么办？
 
@@ -145,7 +147,7 @@
 ### 首次打开只看到「完成」和「移到废纸篓」，怎么办？
 
 1. 打开 DMG，把左侧的七巧拖到右侧的「应用程序」（Applications）。如果下载的是 ZIP，先解压，再把七巧拖入「应用程序」。从「应用程序」双击七巧。
-2. 如果提示 Apple 无法验证七巧，**先点「完成」，不要点「移到废纸篓」**。请确认安装包来自[官方发布页](https://github.com/is-test88/Qiqiao-Releases/releases/latest)，核对 SHA-256。只有确认来源可信、文件未被篡改时才继续。
+2. 如果提示 Apple 无法验证七巧，**先点「完成」，不要点「移到废纸篓」**。请确认安装包来自[官方发布页](https://qiqiao.netlify.app/#download)，核对 SHA-256。只有确认来源可信、文件未被篡改时才继续。
 3. 点左上角苹果菜单 → **系统设置 → 隐私与安全性**，向下滚动到「安全性」。找到「七巧」被阻止的提示，点旁边的 **「仍要打开」**，按提示认证并确认打开。无需更改全局安全设置。
 4. 没看到按钮？重新双击七巧，在一小时内回到这一页。若 Mac 由组织管理，请联系管理员。若系统提示应用已损坏、将损坏电脑或检测到恶意软件，请停止安装。
 
@@ -189,7 +191,7 @@
 
 截图、取色和窗口预览需要屏幕录制权限。窗口切换和鼠标增强等操作可能需要辅助功能或输入监控权限。你可以在 macOS「系统设置 → 隐私与安全性」中管理。
 
-截图、文字识别和剪贴板搜索都能离线使用。七巧不收集使用统计。默认会向 GitHub 查询新版本，检查时会发送七巧的版本号，不包含剪贴板内容、截图或文件。你可以在设置里关闭自动检查。
+截图、文字识别和剪贴板搜索都能离线使用。七巧不收集使用统计。默认通过独立线路检查更新，连接失败时尝试 GitHub，检查时会发送七巧的版本号，不包含剪贴板内容、截图或文件。你可以在设置里关闭自动检查。
 
 </details>
 
@@ -215,7 +217,7 @@
 
 </details>
 
-**[查看安装包与更新说明 →](https://github.com/is-test88/Qiqiao-Releases/releases)**　·　[提交 Bug](https://github.com/is-test88/Qiqiao-Releases/issues/new?template=bug_report.md)　·　[查看问题与建议](https://github.com/is-test88/Qiqiao-Releases/issues)
+**[查看安装包与更新说明 →](https://qiqiao.netlify.app/#download)**　·　[如何反馈问题](https://qiqiao.netlify.app/#feedback)
 
 ## 从源码构建
 
