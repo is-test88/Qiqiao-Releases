@@ -61,6 +61,7 @@ def main():
             if path.is_symlink() or path.name == ".DS_Store":
                 raise ValueError(f"Unexpected bundle entry: {path.name}")
             archive.write(path, path.relative_to(app.parent))
+        archive.write(Path(__file__).resolve().parents[1] / "安装说明.pdf", "安装说明.pdf")
     digest = sha256_file(zip_path)
     sha_path.write_text(f"{digest}  {zip_name}\n", encoding="utf-8")
 

@@ -2,7 +2,7 @@
 
 # 七巧 · 七件工具，一个入口。
 
-**[下载七巧 1.0.0 · 通用版](https://github.com/is-test88/Qiqiao-Releases/releases/download/v1.0.0/Qiqiao-1.0.0-universal.zip)**　·　[下载《别停》高清版 · 1080p / 60 帧](https://raw.githubusercontent.com/is-test88/Qiqiao-Releases/refs/heads/main/Qiqiao.mp4)　·　[轻量版 · 720p](https://raw.githubusercontent.com/is-test88/Qiqiao-Releases/refs/heads/main/Qiqiao-720p.mp4)　·　[动图速览](assets/overview.gif?v=pulse)
+**[下载七巧 1.0.0 · 通用 DMG](https://github.com/is-test88/Qiqiao-Releases/releases/download/v1.0.0/Qiqiao-1.0.0-universal.dmg)**　·　[首次安装图解](#install-help)　·　[ZIP](https://github.com/is-test88/Qiqiao-Releases/releases/download/v1.0.0/Qiqiao-1.0.0-universal.zip)　·　[下载《别停》高清版 · 1080p / 60 帧](https://raw.githubusercontent.com/is-test88/Qiqiao-Releases/refs/heads/main/Qiqiao.mp4)　·　[轻量版 · 720p](https://raw.githubusercontent.com/is-test88/Qiqiao-Releases/refs/heads/main/Qiqiao-720p.mp4)　·　[动图速览](assets/overview.gif?v=pulse)
 
 一张海报，两份附件，五扇窗口。你只是想约朋友去海边。
 
@@ -116,11 +116,39 @@
 
 ## 开始使用
 
+![把七巧拖到应用程序](assets/installer.png)
+
 **签名与安装**　1.0.0 使用本地临时签名，未经 Apple Developer ID 签名或公证。macOS 可能阻止直接打开，更新后也可能需要重新授权。你可以从下方源码自行构建。请保留系统安全设置。
 
 **首次运行**　公开版使用独立的应用标识，不会自动读取开发版的数据。已有内部版本的用户请先导出剪贴板备份，退出旧版，再打开新版导入。暂存架请先保存需要的文件和内容。
 
 **兼容性**　菜单栏原位收展在部分系统上使用非公开 macOS 接口，系统更新可能影响这个功能。也可以使用分组和浮条查找图标。
+
+## 常见问题
+
+<a name="install-help" id="install-help"></a>
+
+### 首次打开只看到「完成」和「移到废纸篓」，怎么办？
+
+1. 打开 DMG，把左侧的七巧拖到右侧的「应用程序」（Applications）。如果下载的是 ZIP，先解压，再把七巧拖入「应用程序」。从「应用程序」双击七巧。
+2. 如果提示 Apple 无法验证七巧，**先点「完成」，不要点「移到废纸篓」**。请确认安装包来自[官方发布页](https://github.com/is-test88/Qiqiao-Releases/releases/tag/v1.0.0)，核对 SHA-256。只有确认来源可信、文件未被篡改时才继续。
+3. 点左上角苹果菜单 → **系统设置 → 隐私与安全性**，向下滚动到「安全性」。找到「七巧」被阻止的提示，点旁边的 **「仍要打开」**，按提示认证并确认打开。无需更改全局安全设置。
+4. 没看到按钮？重新双击七巧，在一小时内回到这一页。若 Mac 由组织管理，请联系管理员。若系统提示应用已损坏、将损坏电脑或检测到恶意软件，请停止安装。
+
+[图解安装说明 PDF](安装说明.pdf) · [Apple 官方中文截图与说明](https://support.apple.com/zh-cn/102445) · [按钮的有效时间](https://support.apple.com/zh-cn/guide/mac-help/mh40616/mac)
+
+### 第一次使用，怎样开启权限？
+
+首次正常启动时，如果还有权限未开启，七巧会显示「欢迎使用七巧」。两项权限可以按需开启，也可以选「稍后设置」。
+
+![七巧首次使用引导](assets/first-use.png)
+
+- **辅助功能**用于切换到具体窗口、操作菜单栏和自动粘贴。
+- **屏幕录制**用于截图、取色、屏幕文字识别和窗口预览。部分系统称为「屏幕与系统音频录制」。
+
+分别点「去设置」，打开列表中七巧旁的开关。列表里没有七巧时，可将悬浮窗中的七巧拖入列表，或点「＋」从「应用程序」添加。按系统提示退出并重新打开，回到引导页后可点「刷新状态」。
+
+以后可右键点菜单栏的七巧图标，进入「七巧设置」→「隐私与数据」→「查看权限与说明」→「首次使用引导」。部分鼠标功能还可能需要「输入监控」，按需开启即可。
 
 <details>
 <summary><strong>装好后，先从哪儿开始？</strong></summary>
@@ -148,7 +176,7 @@
 <details>
 <summary><strong>我的 Mac 该选哪个安装包？</strong></summary>
 
-打开苹果菜单的「关于本机」，确认系统为 macOS 15 或以上。1.0.0 提供一个通用 ZIP，包含 Apple 芯片和 Intel 两种架构。解压后把七巧拖进「应用程序」。首次打开前请阅读下方签名说明。
+打开苹果菜单的「关于本机」，确认系统为 macOS 15 或以上。推荐下载 DMG，打开后把七巧拖进「应用程序」。DMG 和 ZIP 都支持 Apple 芯片与 Intel，任选一个即可。
 
 </details>
 
@@ -180,9 +208,17 @@ python3 -B scripts/check-release.py dist/七巧.app
 python3 -B scripts/package-release.py dist/七巧.app
 ```
 
-下载 ZIP 和对应的 `.sha256` 文件，放在同一目录下，可以用以下命令核对文件完整性。
+如需生成带纸飞机背景的 DMG，请在独立 Python 环境安装 `dmgbuild==2.0.0`，在仓库根目录执行以下命令。
 
 ```sh
+dmgbuild -s scripts/dmg-settings.py "七巧 1.0.0" dist/Qiqiao-1.0.0-universal.dmg
+```
+
+下载 DMG 或 ZIP 和对应的 `.sha256` 文件，放在同一目录下，可以用以下命令核对文件完整性。
+
+```sh
+shasum -a 256 -c Qiqiao-1.0.0-universal.dmg.sha256
+# 如果下载的是 ZIP，改用下面一行
 shasum -a 256 -c Qiqiao-1.0.0-universal.zip.sha256
 ```
 

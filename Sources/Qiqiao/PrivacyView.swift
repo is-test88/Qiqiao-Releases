@@ -36,7 +36,10 @@ struct PrivacyView: View {
             }
             if section.title == "系统权限" {
               HStack {
-                if !AppEnvironment.sandboxed { AccessibilitySettingsButton() }
+                if !AppEnvironment.sandboxed {
+                  Button("首次使用引导") { FirstUse.shared.show() }
+                  AccessibilitySettingsButton()
+                }
                 Button("打开屏幕录制设置") { PermissionPane.screen.open() }
               }
             }

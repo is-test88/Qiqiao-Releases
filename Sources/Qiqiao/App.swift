@@ -1295,10 +1295,13 @@ final class Popup: NSPanel {
       launchImage = nil
       openImage(file)
     } else {
+      #if !PREVIEW_FIXTURES
+        FirstUse.shared.offer()
+      #endif
       // AppKit may attach the button window one run loop after registration.
       startupCheck = Task { [weak self] in
         do { try await Task.sleep(for: .milliseconds(900)) } catch { return }
-        guard let self, !panel.isVisible else { return }
+        guard let self, !panel.isVisible, !FirstUse.shared.isVisible else { return }
         repairStatus()
         if !statusReachable && !model.busy && model.editing == nil {
           model.openStartup()
