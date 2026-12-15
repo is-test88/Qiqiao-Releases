@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b0c11">
+<title>七巧｜灵感来了，别停。</title>
+<meta name="description" content="七巧把截图取色、暂存架、窗口切换、剪贴板、菜单栏、鼠标增强和保持唤醒装进 Mac 菜单栏。支持 Apple 芯片和 Intel。">
+<meta property="og:image" content="https://qiqiao.netlify.app/assets/pulse.jpg">
+<link rel="icon" href="/assets/icon.png">
+<link rel="stylesheet" href="style.css">
+<script defer src="site.js"></script>
+</head>
+<body>
+<header><a class="brand" href="#top"><img src="assets/icon.png" alt="">七巧 <small>QIQIAO</small></a>
+<nav><a href="#features">功能</a><a href="#install-help">安装</a><a href="#faq">常见问题</a><a href="#feedback">反馈</a></nav>
+<a class="mini" href="#download">下载 <span>↓</span></a></header>
+<main id="top">
+<section class="hero">
+<div class="intro">
+<div class="version"><i></i> macOS 15+ <span>/</span> Apple 芯片与 Intel</div>
+<h1>灵感来了，<em>别停。</em></h1>
+<p>七件 Mac 小工具，住进一个菜单栏图标。<br>从截下第一张图，到发出最后一份文件。</p>
+</div>
+<div class="sky">
+<div class="orbit"><i></i><i></i><i></i></div>
+<svg class="bird" viewBox="0 0 520 460" aria-label="七巧鸟，选择拼片查看对应工具">{{bird}}</svg>
+<div class="hint"><span aria-hidden="true">✦</span> <output>点亮一块拼图，探索一件工具</output></div>
+</div>
+<div class="cta"><div class="actions"><a href="{{base}}dmg" class="hot">下载七巧 <span>↓</span></a>
+<a href="Qiqiao-720p.mp4" class="play" data-play><span>▶</span> 看短片 <small>00:48</small></a></div>
+<small>v{{version}}　未经 Apple 公证，<a href="#install-help">查看首次安装图解 ↗</a></small></div>
+</section>
+<section id="features">
+<div class="sectionhead"><div><b>01 / 探索七巧</b><h2>七件工具，一个入口。</h2></div><a href="Qiqiao.mp4" download>下载高清短片 ↗</a></div>
+<div class="selector" aria-label="选择工具">{{controls}}</div>
+<div class="panels">{{panels}}</div>
+<div class="stepper"><button data-step="-1" aria-label="上一件工具">←</button><output aria-live="polite">01 / 07</output><button data-step="1" aria-label="下一件工具">→</button></div>
+</section>
+<section id="download">
+<div class="pack"><img src="assets/icon.png" width="105" height="105" loading="lazy" alt="">
+<div><b>02 / 下载七巧</b><h2>给 Mac 添只小鸟。</h2><p>macOS 15 及以上，支持 Apple 芯片和 Intel。</p></div></div>
+<div class="actions"><a class="hot" href="{{base}}dmg">下载 DMG ↓</a><a class="soft" href="{{base}}zip">下载 ZIP ↓</a><a href="https://qiqiao-feedback.netlify.app{{base}}dmg">备用线路 ↗</a></div>
+<p class="fine">版本 {{version}} / 构建 {{build}} <br><a href="{{dir}}release.txt">更新说明</a>　<a href="{{dir}}source.zip">MIT 源代码</a></p>
+<details><summary>核对 SHA-256 校验值</summary><p>在终端输入 <code>shasum -a 256 </code>，留一个空格，把下载的文件拖入终端，按回车。核对结果与对应校验值是否一致。</p>
+<p><a href="{{base}}dmg.sha256">DMG</a> <code>{{dmg}}</code></p><p><a href="{{base}}zip.sha256">ZIP</a> <code>{{zip}}</code></p></details>
+</section>
+<section id="install-help">
+<b>03 / 第一次打开</b><h2>装好，菜单栏见。</h2>
+<div class="guide"><div>
+<h3>把七巧拖入「应用程序」</h3><p>打开 DMG，将左侧的七巧拖到右侧文件夹，再从「应用程序」打开。旧版用户请先退出七巧。</p>
+<h3>只看到「完成」和「移到废纸篓」？</h3><p>此版本使用本地临时签名，未经 Apple Developer ID 签名或公证。如果系统提示无法验证七巧，请先点<strong>「完成」</strong>，不要移到废纸篓。</p>
+<p>确认来源可信并核对校验值后，打开「系统设置」→「隐私与安全性」，向下找到「安全性」，点七巧旁的<strong>「仍要打开」</strong>，按提示认证。没看到按钮时，重新双击七巧并在一小时内查看。</p>
+<p>如果提示已损坏、会损坏电脑或检测到恶意软件，请停止安装。<a href="https://support.apple.com/zh-cn/102445">Apple 官方说明 ↗</a></p>
+<h3>按需开启两项权限</h3><p>在欢迎页点「去设置」。辅助功能用于操作窗口和自动粘贴，屏幕录制用于截图、识别文字和预览窗口。找不到七巧时，把悬浮窗里的图标拖进列表。按系统提示退出并重新打开。</p>
+<a class="soft" href="安装说明.pdf">查看两页安装图解 ↗</a></div>
+<div class="shots"><a href="assets/installer.png"><img loading="lazy" src="assets/installer.png" alt="将七巧拖入应用程序"></a><a href="assets/first-use.png"><img loading="lazy" src="assets/first-use.png" alt="欢迎使用七巧，辅助功能和屏幕录制的设置入口"></a></div></div>
+</section>
+<section id="faq"><div><b>04 / 常见问题</b><h2>还有疑问？</h2></div><div>
+<details id="feedback"><summary>怎样向开发者反馈问题？</summary><p>右键点菜单栏小鸟，进入「七巧设置」→「关于七巧」→「填写反馈」。最多可贴入三张截图。请先遮挡敏感内容，运行环境默认附带，可取消勾选。</p><p>点「向开发者提交」后，文字和截图仅向开发者发送。请保留回执编号。旧版「查看反馈进度」链接已停用。</p></details>
+<details><summary>双击后，没有出现窗口？</summary><p>七巧常驻菜单栏。右键点小鸟打开设置。若图标也没出现，请先检查其他窗口后面是否有系统确认框，或查看<a href="#install-help">首次安装图解</a>。</p></details>
+<details><summary>怎样重新打开权限引导？</summary><p>进入「七巧设置」→「隐私与数据」→「查看权限与说明」→「首次使用引导」。部分鼠标功能还需输入监控。窗口预览首次使用时，系统可能另行确认屏幕访问，仅在确认请求来自七巧并愿意授权时允许。</p></details>
+<details><summary>剪贴板内容会上传吗？</summary><p>剪贴板历史和暂存架存档在本机加密保存。密钥与存档在同一目录，请勿分享数据目录。拖出内容可能生成未加密的临时副本。复制敏感信息时请先暂停记录。</p></details>
+<details><summary>菜单栏分组在所有系统上都一样吗？</summary><p>部分系统的原位收展依赖非公开 macOS 接口，系统更新可能影响效果。你也可以使用分组与浮条查找图标。</p></details>
+<details><summary>无法访问 GitHub，怎样更新？</summary><p>进入「软件更新」→「检查更新」。构建 298 起优先通过独立线路获取签名清单，下载后先保存新版，再退出旧版并替换。更早版本可直接从<a href="#download">官网下载</a>。更新后可能需要重新授权。</p></details>
+<details><summary>七巧开源吗？</summary><p><a href="{{dir}}source.zip">下载源代码</a>，解压后按 README 构建。代码采用 <a href="LICENSE">MIT 许可</a>，标题字体适用 <a href="Store/QiqiaoTitle-OFL.txt">SIL OFL</a>。音乐、短片与宣传图片不包含在代码许可内。</p></details>
+</div></section>
+</main>
+<footer><a class="brand" href="#top"><img src="assets/icon.png" alt="">七巧</a><a href="Store/Privacy.txt">隐私说明</a><a href="#feedback">问题反馈</a><a href="#top">回到顶部 ↑</a></footer>
+<dialog aria-label="七巧音乐短片《别停》"><form method="dialog"><button aria-label="关闭短片">×</button></form><video controls playsinline preload="none" src="Qiqiao-720p.mp4"></video></dialog>
+</body></html>
