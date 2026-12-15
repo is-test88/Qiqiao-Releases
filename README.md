@@ -1,8 +1,8 @@
-[![七巧 · 灵感来了，别停。点击下载 48 秒音乐短片（1080p，60 帧）](assets/pulse.jpg)](https://raw.githubusercontent.com/is-test88/Qiqiao-Releases/main/Qiqiao.mp4)
+[![七巧 · 灵感来了，别停。点击下载 48 秒音乐短片（1080p，60 帧）](assets/pulse.jpg)](https://raw.githubusercontent.com/is-test88/Qiqiao-Releases/refs/heads/main/Qiqiao.mp4)
 
 # 七巧 · 七件工具，一个入口。
 
-**[获取七巧](https://github.com/is-test88/Qiqiao-Releases/releases)**　·　[下载《别停》高清版 · 1080p / 60 帧](https://raw.githubusercontent.com/is-test88/Qiqiao-Releases/main/Qiqiao.mp4)　·　[轻量版 · 720p](https://raw.githubusercontent.com/is-test88/Qiqiao-Releases/main/Qiqiao-720p.mp4)　·　[动图速览](assets/overview.gif)
+**[获取七巧](https://github.com/is-test88/Qiqiao-Releases/releases)**　·　[下载《别停》高清版 · 1080p / 60 帧](https://raw.githubusercontent.com/is-test88/Qiqiao-Releases/refs/heads/main/Qiqiao.mp4)　·　[轻量版 · 720p](https://raw.githubusercontent.com/is-test88/Qiqiao-Releases/refs/heads/main/Qiqiao-720p.mp4)　·　[动图速览](assets/overview.gif?v=pulse)
 
 一张海报，两份附件，五扇窗口。你只是想约朋友去海边。
 
@@ -20,7 +20,7 @@
 
 按 **⌥A** 框住海报，画个箭头指向灯塔，写上「这里集合」。按回车复制，贴进群聊。
 
-![在白塔湾海报上框选灯塔，用箭头标出集合点](assets/capture.gif)
+![在白塔湾海报上框选灯塔，用箭头标出集合点](assets/capture.gif?v=pulse)
 
 也能从图里提取文字、取色，或把长网页滚动截成一张图。
 
@@ -34,7 +34,7 @@
 
 **拖着文件轻晃指针**，把海报放在浮出来的暂存架上，松手。再去拿路线图。等邮件写好，两份附件一起拖进去。
 
-![把海报和路线图暂存在一起，再一次拖入新邮件](assets/shelf.gif)
+![把海报和路线图暂存在一起，再一次拖入新邮件](assets/shelf.gif?v=pulse)
 
 清空架子，原文件还在原处。几张图片也能拼成长图或导出 PDF。
 
@@ -48,7 +48,7 @@
 
 按住 **⌥**，轻点 **Tab**，看到目标窗口就松手。临时改了主意？按 **Esc**，留在原处。
 
-![按下 Option 和 Tab，在五扇窗口里切到周六徒步](assets/window.gif)
+![按下 Option 和 Tab，在五扇窗口里切到周六徒步](assets/window.gif?v=pulse)
 
 窗口太多时，可以直接搜标题。
 
@@ -62,7 +62,7 @@
 
 在出发通知里按 **⇧⌘V**，双击「周六 16:30 在北岸码头集合」。那句话就回到了光标所在的位置。
 
-![在剪贴板历史中双击集合时间，把文字贴回通知](assets/paste.gif)
+![在剪贴板历史中双击集合时间，把文字贴回通知](assets/paste.gif?v=pulse)
 
 空格预览，常用内容可以加星、分组。要连续粘贴几条，按 **⇧⌘C** 打开粘贴队列。
 
@@ -76,7 +76,7 @@
 
 在七巧里把音乐图标拖进「收起」，给常用的图标腾个位置。想找回来，按住 **⌥** 点一下菜单栏里的七巧。
 
-![把音乐图标拖进收起组，其余图标自动补位](assets/bar.gif)
+![把音乐图标拖进收起组，其余图标自动补位](assets/bar.gif?v=pulse)
 
 也可以按名称搜索图标。能否在原位收起，取决于 macOS 版本和图标类型。
 
@@ -90,7 +90,7 @@
 
 在鼠标增强里单独调整 **纵向反向**。滚一下鼠标，再用两根手指划一下触控板，两边都按你习惯的方向走。
 
-![两条刻度带并排滚动，只有鼠标滚轮改变方向](assets/mouse.gif)
+![两条刻度带并排滚动，只有鼠标滚轮改变方向](assets/mouse.gif?v=pulse)
 
 点「试滚 10 秒」可以先试手感。滚动平滑度也能按应用分别调整。
 
@@ -106,7 +106,7 @@
 
 最怕回来一看，AI 没偷懒，Mac 倒先睡了。右键点七巧，选 **允许息屏**，再选 **15 分钟**。屏幕可以暗下来，本机的测试继续跑。
 
-![右键点七巧，让 Mac 允许息屏并保持唤醒 15 分钟，AI 在终端跑完测试。计时为快进演示](assets/awake.gif)
+![右键点七巧，让 Mac 允许息屏并保持唤醒 15 分钟，AI 在终端跑完测试。计时为快进演示](assets/awake.gif?v=pulse)
 
 七巧按设定的时长保持唤醒。时间一到，Mac 恢复原来的节能设置。用 MacBook 的话，别合盖。
 
