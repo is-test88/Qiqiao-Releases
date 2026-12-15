@@ -1,0 +1,140 @@
+import AppKit
+import Compression
+
+// Each frame ends on a cell boundary. Only the compressed bytes enter history,
+// the encrypted store and the search index. No temporary plaintext files.
+struct SheetBlocks {
+  static let tag = "local.qiqiao.tsv.blocks.v1"
+  static let maxInput = 128 << 20
+  static let budget = 16 << 20
+  private static let denseFlag = 1 << 31
+  private static let stride = 256 << 10
+  let bytes: Data
+  let ranges: [Range<Int>]
+  let count: Int
+
+  static func pack(_ data: Data) -> Data? {
+    guard data.count <= maxInput, data.count >= 2 << 20,
+      data.prefix(65536).contains(9), data.prefix(65536).contains(10) else { return nil }
+    return data.withUnsafeBytes { (src: UnsafeRawBufferPointer) -> Data? in
+      let input = src.bindMemory(to: UInt8.self).baseAddress!
+      var out = Data()
+      var buffer = [UInt8](repeating: 0, count: stride + 4096)
+      var offset = 0
+      while offset < src.count {
+        var end = min(offset + stride, src.count)
+        if end < src.count {
+          while end > offset && src[end-1] != 9 && src[end-1] != 10 { end -= 1 }
+          guard end - offset >= stride / 2 else { return nil }
+        }
+        let length = end - offset
+        let block = UnsafeBufferPointer(start: input + offset, count: length)
+        guard String(validating: block, as: UTF8.self) != nil else { return nil }
+        // Prefer fast LZ4 on repeated cells. Use LZFSE for denser numeric
+        // columns so they do not evict a whole history of ordinary copies.
+        var n = compression_encode_buffer(&buffer, stride + 4096, input + offset, length, nil, COMPRESSION_LZ4_RAW)
+        let dense = n > length / 8
+        if dense {
+          n = compression_encode_buffer(&buffer, stride + 4096, input + offset, length, nil, COMPRESSION_LZFSE)
+        }
+        guard n > 0, out.count + n + 8 <= budget else { return nil }
+        for value in [length | (dense ? denseFlag : 0), n] {
+          withUnsafeBytes(of: UInt32(value).littleEndian) { out.append(contentsOf: $0) }
+        }
+        out.append(buffer, count: n)
+        offset = end
+      }
+      return out.count < data.count ? out : nil
+    }
+  }
+
+  init?(_ data: Data) {
+    guard !data.isEmpty, data.count <= Self.budget else { return nil }
+    var spans = [Range<Int>]()
+    var offset = 0, size = 0
+    while offset < data.count {
+      guard offset + 8 <= data.count, spans.count < 1024 else { return nil }
+      let (header, n) = data.withUnsafeBytes {
+        (Int(UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: offset, as: UInt32.self))),
+         Int(UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: offset + 4, as: UInt32.self))))
+      }
+      let length = header & ~Self.denseFlag
+      offset += 8
+      guard (1...Self.stride).contains(length), n > 0, offset + n <= data.count,
+        size + length <= Self.maxInput else { return nil }
+      spans.append(offset..<(offset + n))
+      size += length
+      offset += n
+    }
+    bytes = data
+    ranges = spans
+    count = size
+  }
+
+  func block(_ i: Int) -> Data? {
+    let range = ranges[i]
+    return bytes.withUnsafeBytes { (src: UnsafeRawBufferPointer) -> Data? in
+      let header = Int(UInt32(littleEndian: src.loadUnaligned(fromByteOffset: range.lowerBound - 8, as: UInt32.self)))
+      let length = header & ~Self.denseFlag
+      let codec = header & Self.denseFlag == 0 ? COMPRESSION_LZ4_RAW : COMPRESSION_LZFSE
+      var result = Data(count: length + 1)
+      let n = result.withUnsafeMutableBytes { dst in
+        compression_decode_buffer(dst.bindMemory(to: UInt8.self).baseAddress!, length + 1,
+          src.bindMemory(to: UInt8.self).baseAddress! + range.lowerBound, range.count, nil, codec)
+      }
+      guard n == length else { return nil }
+      result.removeLast()
+      return result
+    }
+  }
+
+  func unpack() -> Data? {
+    var result = Data()
+    result.reserveCapacity(count)
+    for i in ranges.indices {
+      guard let chunk = block(i) else { return nil }
+      result.append(chunk)
+    }
+    return result
+  }
+}
+
+extension Clip {
+  var sheetBlocks: SheetBlocks? {
+    guard parts.count == 1 else { return nil }
+    return parts[0][SheetBlocks.tag].flatMap(SheetBlocks.init)
+  }
+
+  // The pasteboard service retains a full copy even after CFRelease. Confine its
+  // lifetime to a single request. Never expose a general clipboard-reading CLI.
+  static func sheetWorker(_ arguments: [String]) -> Never {
+    func path(_ pid: pid_t) -> String? {
+      var bytes = [CChar](repeating: 0, count: 4096)
+      guard proc_pidpath(pid, &bytes, 4096) > 0 else { return nil }
+      return String(decoding: bytes.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+    }
+    guard arguments.count == 3, let parent = path(getppid()), parent == path(getpid()),
+      let version = Int(arguments[2]) else { exit(64) }
+    let board = NSPasteboard(name: .init(arguments[1]))
+    guard let parts = payload(board, version: version, sourceID: "com.microsoft.Excel"),
+      let data = try? PropertyListEncoder().encode(parts), board.changeCount == version else { exit(1) }
+    do { try FileHandle.standardOutput.write(contentsOf: data) } catch { exit(1) }
+    exit(0)
+  }
+
+  static func isolatedSheet(_ binary: URL, name: String, version: Int) -> [Part]? {
+    let child = Process(), pipe = Pipe()
+    child.executableURL = binary
+    child.arguments = ["--sheet-reader", name, String(version)]
+    child.standardOutput = pipe
+    do { try child.run() } catch { return nil }
+    let timeout = DispatchWorkItem { if child.isRunning { child.terminate() } }
+    DispatchQueue.global().asyncAfter(deadline: .now() + 12, execute: timeout)
+    defer { timeout.cancel() }
+    let data = try? pipe.fileHandleForReading.readToEnd()
+    child.waitUntilExit()
+    guard child.terminationStatus == 0, let data,
+      NSPasteboard(name: .init(name)).changeCount == version else { return nil }
+    return try? PropertyListDecoder().decode([Part].self, from: data)
+  }
+}

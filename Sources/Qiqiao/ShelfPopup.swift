@@ -1,0 +1,177 @@
+import SwiftUI
+
+// Both sizes share the same AppKit drop receiver.
+struct ShelfPopup: View {
+  static func size(for count: Int) -> CGSize {
+    CGSize(width: 410, height: 124 + 42 * CGFloat(min(6, max(1, count))))
+  }
+
+  let model: Model
+  let id: UUID
+  let manage: () -> Void
+  let close: () -> Void
+  var hover: ShelfHover? = nil
+  var onDrag: ShelfDrag.Callback = { _, _ in }
+  @State private var feedback = ""
+  @State private var selection = Set<URL>()
+
+  var body: some View { panelContent.panelHintLayer() }
+
+  @ViewBuilder private var panelContent: some View {
+    if let page = model.deck.pages.first(where: { $0.id == id }) {
+      let available = page.shelf.chosen([])
+      let chosen = page.shelf.chosen(selection)
+      // Missing items must not silently widen an existing selection to the entire shelf.
+      let files = selection.isEmpty || chosen.count == selection.count ? chosen : []
+      let revision = model.deck.fileRevision
+      VStack(spacing: 7) {
+        HStack {
+          Label(page.name, systemImage: "folder").font(.headline).lineLimit(1)
+          Text("\(page.shelf.urls.count) 项").foregroundStyle(Color.secondary)
+          Spacer()
+          if !selection.isEmpty {
+            Button("取消选择") { selection.removeAll() }
+          } else if available.count > 1 {
+            Button("全选") { selection = Set(available) }.keyboardShortcut("a")
+          }
+          Button("管理…", action: manage).disabled(!model.acceptsShelfFiles)
+          Button(action: close) { Image(systemName: "arrow.down.right.and.arrow.up.left").frame(width: 20, height: 20) }
+            .buttonStyle(.plain).keyboardShortcut(.cancelAction).accessibilityLabel("收起列表").panelHint("收起列表 Esc")
+        }.buttonStyle(PanelAction())
+        Divider()
+        if page.shelf.urls.isEmpty {
+          Text("拖到这里暂存").frame(maxHeight: .infinity)
+        } else {
+          ScrollView {
+            LazyVStack(spacing: 4) {
+              ForEach(page.shelf.urls, id: \.self) { url in
+                let missing = page.shelf.missing.contains(url)
+                let title = page.shelf.accesses[url]?.content?.title ?? url.lastPathComponent
+                let selected = selection.contains(url)
+                let targets = selected ? files : [url]
+                HStack {
+                  Button {
+                    if !selection.insert(url).inserted { selection.remove(url) }
+                  } label: {
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle").frame(width: 22, height: 28)
+                  }.buttonStyle(.plain).disabled(missing && !selected)
+                    .accessibilityLabel((selected ? "取消选择 " : "选择 ") + title).panelHint((selected ? "取消选择 " : "选择 ") + title)
+                  HStack(spacing: 8) {
+                    if missing {
+                      Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+                    } else if let content = page.shelf.accesses[url]?.content {
+                      ShelfContentIcon(content: content, list: true)
+                    } else {
+                      Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+                        .resizable().frame(width: 22, height: 22)
+                    }
+                    Text(title)
+                  }
+                    .lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay {
+                      if !missing && !targets.isEmpty { ShelfDrag(model: model, origin: id, urls: targets, accesses: page.shelf.accesses,
+                        onDoubleClick: { run(.preview, targets, revision: revision) }, onDrag: onDrag) }
+                    }.panelHint(missing ? "请在管理中重新定位" : targets.count > 1 ? "拖出所选项目" : "双击预览，拖动送出 " + title)
+                  if missing {
+                    Text("需定位").font(.caption)
+                  } else {
+                    quickAction("eye", targets.count > 1 ? "预览所选" : "预览", .preview, targets, revision)
+                    quickAction("doc.on.doc", targets.count > 1 ? "复制所选" : "复制", .copy, targets, revision)
+                    actions(targets, label: "更多", compact: true)
+                  }
+                  if page.shelf.accesses[url]?.owns(url) != true {
+                    Button {
+                      guard model.acceptsShelfFiles, !model.shelfArchiveBlocked else { return }
+                      model.deck.removeReference(url, from: id, revision: revision)
+                    } label: {
+                      Image(systemName: "xmark.circle").frame(width: 24, height: 28).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityLabel("移出暂存架 " + title)
+                      .panelHint("移出暂存架，保留原文件")
+                      .disabled(!model.acceptsShelfFiles || model.shelfArchiveBlocked || model.shelfActionRunner.busy)
+                  }
+                }.padding(.horizontal, 8).frame(minHeight: 38)
+                  .background(Color.studioAccent.opacity(selected ? 0.10 : 0), in: RoundedRectangle(cornerRadius: 8))
+              }
+            }
+          }
+        }
+        if !selection.isEmpty && files.isEmpty {
+          Text("所选项目已变化，请取消选择后重选").font(.caption)
+        } else if let sharing = model.shelfSharing {
+          Text(sharing.progress).font(.caption).lineLimit(1)
+        } else if !feedback.isEmpty {
+          Text(feedback).font(.callout).lineLimit(2).help(feedback)
+        }
+        HStack {
+          if !files.isEmpty {
+            Label("拖出 \(files.count) 项", systemImage: "arrow.up.right.square")
+              .padding(8).foregroundStyle(Color.studioAccent)
+              .background(Color.studioAccent.opacity(0.09), in: RoundedRectangle(cornerRadius: 8)).overlay { ShelfDrag(model: model, origin: id, urls: files, accesses: page.shelf.accesses, onDrag: onDrag) }
+          }
+          Spacer()
+          actions(files, label: "操作 · \(files.count) 项")
+        }
+      }.frame(maxWidth: .infinity, maxHeight: .infinity).padding(12).foregroundStyle(Color.primary)
+        .onChange(of: page.shelf.urls) { _, urls in selection.formIntersection(urls) }
+        .onChange(of: model.shareReceipts.first?.id) { _, _ in
+          if let receipt = model.shareReceipts.first, receipt.page == id { feedback = receipt.message }
+        }
+        .menuBarGlass(radius: 18)
+        .overlay {
+          if hover?.active == true {
+            RoundedRectangle(cornerRadius: 18).strokeBorder(Color.studioAccent, lineWidth: 2)
+              .allowsHitTesting(false)
+          }
+        }
+    }
+  }
+
+  private func quickAction(_ symbol: String, _ title: String, _ action: ShelfAction,
+    _ files: [URL], _ revision: UUID) -> some View {
+    Button { run(action, files, revision: revision) } label: {
+      Image(systemName: symbol).frame(width: 24, height: 28).contentShape(Rectangle())
+    }.buttonStyle(.plain).panelHint(title).accessibilityLabel(title)
+      .disabled(files.isEmpty || model.shelfActionRunner.busy)
+  }
+
+  private func actions(_ files: [URL], label: String, compact: Bool = false) -> some View {
+    let revision = model.deck.fileRevision
+    return Menu {
+      ForEach(model.shelfActions.ordered) { action in
+        Button { run(action, files, revision: revision) } label: {
+          Label(action.title, systemImage: model.shelfActions.symbol(action))
+        }
+      }
+      if let shortcut = model.shelfActionRunner.shortcut {
+        Divider()
+        Button("复制到「" + shortcut.name + "」") {
+          run(.duplicate, files, revision: revision, outputID: shortcut.id)
+        }.help(shortcut.path)
+        Button("忘记快速复制位置") { model.shelfActionRunner.forgetOutput(shortcut.id) }
+      }
+      Divider()
+    #if !QIQIAO_STORE
+      Button("云分享单个文件…") {
+        model.cloudSharing.show(model, files: files, page: id, revision: revision)
+      }.disabled(files.count != 1)
+    #endif
+      Button("系统分享…") {
+        model.chooseSharingService(files, pageID: id, revision: revision) { feedback = $0 }
+      }.disabled(model.shelfSharing != nil)
+      if !model.shareReceipts.isEmpty { ShelfReceiptMenu(model: model) }
+    } label: {
+      if compact { Image(systemName: "ellipsis.circle").frame(width: 24, height: 28) }
+      else { Label(label, systemImage: "chevron.down").labelStyle(.titleAndIcon) }
+    }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+      .accessibilityLabel(label).panelHint(compact ? "更多操作" : "批量操作")
+      .disabled(files.isEmpty || model.shelfActionRunner.busy)
+  }
+
+  private func run(_ action: ShelfAction, _ files: [URL], revision: UUID, outputID: UUID? = nil) {
+    guard model.deck.fileRevision == revision else {
+      feedback = ShelfDeck.Failure.selection.rawValue
+      return
+    }
+    model.runShelfAction(action, urls: files, outputID: outputID, pageID: id) { feedback = $0 }
+  }
+}

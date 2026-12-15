@@ -1,0 +1,155 @@
+import SwiftUI
+import os
+
+// All readers, including background imports, must agree on expiry. Avoid a defaults
+// lookup for each item when searching a 10,000-entry history.
+struct HistoryLifetime: RawRepresentable, Equatable, Sendable {
+  let rawValue: Int
+  init?(rawValue: Int) {
+    guard (0...365).contains(rawValue) else { return nil }
+    self.rawValue = rawValue
+  }
+  static let month = Self(rawValue: 30)!
+  static let unlimited = Self(rawValue: 0)!
+  static let marks = [1, 7, 30, 90, 180, 270, 365]
+  static let key = "history.days.v1"
+  static let copyKey = "picker.onlyCopy.v1"
+  private static let current = OSAllocatedUnfairLock(initialState: Self.month)
+  static var active: Self { current.withLock { $0 } }
+  static func load(_ defaults: UserDefaults) -> Self {
+    guard let value = defaults.object(forKey: key) as? Int else { return .month }
+    return Self(rawValue: value) ?? .month
+  }
+  @MainActor static func install(_ policy: Self) {
+    current.withLock { $0 = policy }
+  }
+  var label: String { self == .unlimited ? "不限时" : "\(rawValue) 天" }
+  func deadline(_ creation: Date) -> Date {
+    self == .unlimited ? .distantFuture : creation.addingTimeInterval(Double(rawValue) * 86400)
+  }
+  func affected(_ clips: [Clip], now: Date) -> Int {
+    clips.lazy.filter { !$0.pinned && deadline($0.created) <= now }.count
+  }
+}
+
+struct ClipboardBehavior: View {
+  @Bindable var model: Model
+  @AppStorage(HistoryLifetime.copyKey) private var copyOnly = false
+  @State private var draft = HistoryLifetime.active
+  @State private var saved = HistoryLifetime.active
+  @State private var lastDays = HistoryLifetime.month.rawValue
+  @State private var confirmation = false
+  let privacy: () -> Void
+
+  private var blocked: Bool {
+    model.historyStorage.busy || model.historyStorage.locked || model.clipMigration.active
+      || !model.historyStorage.error.isEmpty || model.clipEditor != nil
+  }
+  private func commit() {
+    guard !blocked else { draft = saved; return }
+    if saved != .unlimited { lastDays = saved.rawValue }
+    UserDefaults.standard.set(draft.rawValue, forKey: HistoryLifetime.key)
+    HistoryLifetime.install(draft)
+    saved = draft
+    model.expireHistory()
+  }
+  var body: some View {
+    WorkspaceGroup("记录与保存") {
+      StudioRow(model.recording ? "正在记录" : "记录已暂停",
+        model.historyStorage.enabled ? "自动加密保存在这台 Mac 上" : "仅本次使用") {
+        Button("忽略应用…", action: privacy)
+        Button(model.recording ? "暂停记录" : "恢复记录") { model.setRecording(!model.recording) }
+          .disabled(model.historyStorage.locked || model.historyStorage.restoring)
+      }
+      if !model.historyStorage.error.isEmpty || !model.historyStorage.enabled {
+        if model.historyStorage.restoring {
+          Text("正在载入历史…")
+        } else {
+          if model.historyStorage.error.isEmpty {
+            Button("恢复自动保存") { model.historyStorage.enable(model) }
+              .disabled(model.historyStorage.busy)
+          } else {
+            StorageRecovery(model: model, store: model.historyStorage)
+          }
+          if !model.historyStorage.error.isEmpty {
+            Text(model.historyStorage.error).foregroundStyle(.orange)
+          }
+        }
+      }
+      Divider()
+      retention
+    }
+    WorkspaceGroup("选中记录后") {
+      HStack(spacing: 10) {
+        ForEach([false, true], id: \.self) { copy in
+          let selected = copyOnly == copy
+          Button {
+            copyOnly = copy
+          } label: {
+            Label(
+              copy ? "仅复制" : "粘贴到原应用",
+              systemImage: copy ? "doc.on.clipboard" : "arrow.turn.down.left"
+            )
+            .fontWeight(.medium).frame(maxWidth: .infinity).frame(height: 36)
+            .foregroundStyle(selected ? Color.studioAccent : Color.studioInk)
+            .background {
+              if selected {
+                StudioGlass(surface: .selection)
+              } else {
+                RoundedRectangle(cornerRadius: 10).fill(Color.studioPanel)
+              }
+            }.contentShape(Rectangle())
+          }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+        }
+      }
+      .help(copyOnly ? "回到目标应用按 ⌘V 粘贴" : "没有可粘贴的窗口时，仅复制")
+      Divider()
+      StudioRow("粘贴文字时去掉格式") {
+        Toggle("优先使用纯文本", isOn: $model.alwaysPlain).labelsHidden()
+      }
+    }
+  }
+  private func finishAdjustment() {
+    guard !blocked, draft != saved else { draft = saved; return }
+    let now = Date.now
+    if draft.deadline(now) < saved.deadline(now) { confirmation = true }
+    else { commit() }
+  }
+  private var retention: some View {
+    Group {
+      VStack(alignment: .leading, spacing: 6) {
+      HStack {
+        Text(model.historyStorage.enabled ? "普通记录保留时间" : "自动清理普通记录").fontWeight(.medium)
+        Spacer()
+        Button {
+          draft = draft == .unlimited ? HistoryLifetime(rawValue: lastDays) ?? .month : .unlimited
+          finishAdjustment()
+        } label: {
+          Label("不限时", systemImage: draft == .unlimited ? "checkmark.circle.fill" : "circle")
+            .foregroundStyle(draft == .unlimited ? Color.studioAccent : Color.studioDetail)
+        }.buttonStyle(.plain).disabled(blocked)
+          .accessibilityAddTraits(draft == .unlimited ? .isSelected : [])
+      }
+      StudioScale(name: "历史保留时间", labels: HistoryLifetime.marks.map { "\($0) 天" },
+        index: Binding(get: { draft.rawValue }, set: { if let value = HistoryLifetime(rawValue: $0) { draft = value } }),
+        readout: true, marks: HistoryLifetime.marks, valueLabel: draft.label,
+        onCommit: finishAdjustment).disabled(blocked)
+      HStack {
+        Text(model.historyStorage.enabled ? "固定记录不过期" : "退出时清空记录，包括固定项")
+          .foregroundStyle(Color.studioDetail)
+          .help("最多 1 万条或 64 MiB，空间不足时会提前清理较早的普通记录。")
+      }
+      if blocked { Text("请先完成历史编辑、存档或恢复。").foregroundStyle(Color.studioDetail) }
+      if model.history.nearCapacity {
+        Label("历史空间快满了，较早的普通记录可能提前清理。", systemImage: "exclamationmark.circle")
+          .font(.callout).foregroundStyle(Color.studioAccent)
+      }
+      }
+    }.alert("缩短保留时间至" + draft.label + "？", isPresented: $confirmation) {
+      Button("取消", role: .cancel) { draft = saved }
+      Button("确认缩短", role: .destructive) { commit() }
+    } message: {
+      Text("按复制时间计算，当前有 \(draft.affected(model.history.entries, now: .now)) 条普通记录将被移除。到期记录无法恢复，固定记录保留。")
+    }
+  }
+}

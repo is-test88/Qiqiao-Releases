@@ -1,0 +1,247 @@
+import AppKit
+
+// On macOS 27 a large spacer competes with the system overflow menu.
+// Match entire applications, never change menu bar defaults or icon positions.
+struct BarVisibilityPlan: Equatable {
+  let allowed: Set<String>
+  let hasTargets: Bool
+  let excluded: Set<String>
+
+  func protectsItem(bundle: String?, location: URL?) -> Bool {
+    guard let bundle, !bundle.isEmpty else { return false }
+    if excluded.contains(bundle.lowercased()) || bundle.lowercased().hasPrefix("com.apple.") { return true }
+    guard allowed.contains(bundle), let location else { return false }
+    return !Self.needsApplicationsFolder(location)
+  }
+
+  // On macOS 27 even a listed ID may disappear when launched outside
+  // /Applications. Check the running copy, not another installation of the ID.
+  static func needsApplicationsFolder(_ bundle: URL?) -> Bool {
+    guard let bundle else { return false }
+    let path = bundle.standardizedFileURL.path
+    return !path.hasPrefix("/Applications/") && !path.hasPrefix("/System/")
+  }
+
+  init?(running: [String], hidden: [String], owner: String, always: [String] = []) {
+    let protected = owner.lowercased()
+    let targets = Set(
+      hidden.map { $0.lowercased() }.filter {
+        !$0.isEmpty && !$0.hasPrefix("com.apple.") && $0 != protected
+      })
+    guard !targets.isEmpty, !owner.isEmpty,
+      targets.isDisjoint(with: always.map { $0.lowercased() }) else { return nil }
+    excluded = targets
+    hasTargets = running.contains { targets.contains($0.lowercased()) }
+    allowed = Set(
+      (running + always).filter {
+        !$0.isEmpty
+          && ($0.lowercased().hasPrefix("com.apple.") || !targets.contains($0.lowercased()))
+      }
+    ).union([owner])
+  }
+}
+
+@MainActor final class BarVisibility {
+  #if !QIQIAO_STORE
+    private static let framework = dlopen(
+      "/System/Library/PrivateFrameworks/MenuBarClientCore.framework/MenuBarClientCore", RTLD_NOW)
+    private var current: NSObject?
+    private var previous: NSObject?
+    private var request = UUID()
+    private var plan: BarVisibilityPlan?
+    private var audit: Task<Void, Never>?
+
+    // Inspect only status-item geometry and ownership. Window numbers may change
+    // when a status item moves, so compare counts per surviving process.
+    private func protectedCounts(_ plan: BarVisibilityPlan) -> [pid_t: Int]? {
+      let levels = [CGWindowLevelForKey(.statusWindow), CGWindowLevelForKey(.mainMenuWindow)]
+      var counts: [pid_t: Int] = [:]
+      for row in WindowSurface.onScreenRows() {
+        guard let layer = row[kCGWindowLayer as String] as? Int32, levels.contains(layer),
+          let pid = row[kCGWindowOwnerPID as String] as? pid_t, pid != getpid(),
+          let raw = row[kCGWindowBounds as String] as? NSDictionary,
+          let frame = CGRect(dictionaryRepresentation: raw), (8...240).contains(frame.width),
+          (12...60).contains(frame.height),
+          let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else { continue }
+        // An unknown or unlisted neighbour cannot be preserved by an allowlist.
+        // Refuse before changing the system bar, even for ungrouped items.
+        guard plan.protectsItem(bundle: app.bundleIdentifier, location: app.bundleURL),
+          let id = app.bundleIdentifier else { return nil }
+        if id.lowercased().hasPrefix("com.apple.") || plan.excluded.contains(id.lowercased()) { continue }
+        counts[pid, default: 0] += 1
+      }
+      return counts
+    }
+    private var deadline: Task<Void, Never>?
+
+    private func release(_ token: NSObject?) {
+      _ = token?.perform(NSSelectorFromString("invalidate"))
+    }
+
+    func clear() {
+      audit?.cancel()
+      audit = nil
+      request = UUID()
+      deadline?.cancel()
+      deadline = nil
+      plan = nil
+      release(previous)
+      previous = nil
+      release(current)
+      current = nil
+    }
+
+    // This non-public interface is isolated to the opt-in local macOS 27 build.
+    // Check the complete ABI before calling. A change or a missing reply fails open.
+    func apply(_ next: BarVisibilityPlan, failed: @escaping @MainActor () -> Void) -> Bool {
+      if !next.hasTargets {
+        clear()
+        return true
+      }
+      if next == plan { return true }
+      let create = NSSelectorFromString("initWithAllowedSystemItems:allowedBundleIdentifiers:")
+      let start = NSSelectorFromString("activateWithConfiguration:completionHandler:")
+      let stop = NSSelectorFromString("invalidate")
+      guard !AppEnvironment.sandboxed,
+        ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 27,
+        Self.framework != nil,
+        let config: AnyClass = NSClassFromString("MBAssessmentModeConfiguration"),
+        let assertion = NSClassFromString("MBAssessmentModeAssertion") as? NSObject.Type,
+        let initializer = class_getInstanceMethod(config, create),
+        let activate = class_getInstanceMethod(assertion, start),
+        let invalidate = class_getInstanceMethod(assertion, stop),
+        method_getTypeEncoding(initializer).map({ String(cString: $0) }) == "@32@0:8@16@24",
+        method_getTypeEncoding(activate).map({ String(cString: $0) }) == "v32@0:8@16@?24",
+        method_getTypeEncoding(invalidate).map({ String(cString: $0) }) == "v16@0:8",
+        let instance = class_createInstance(config, 0)
+      else { return false }
+
+      typealias Create =
+        @convention(c) (Unmanaged<AnyObject>, Selector, NSArray, NSArray) -> Unmanaged<AnyObject>?
+      let initialize = unsafeBitCast(method_getImplementation(initializer), to: Create.self)
+      let modules = (0...255).map { NSNumber(value: $0) }
+      guard
+        let configuration = initialize(
+          .passRetained(instance as AnyObject), create, modules as NSArray,
+          next.allowed.sorted() as NSArray)?.takeRetainedValue()
+      else { return false }
+      guard let before = protectedCounts(next) else { return false }
+      let token = assertion.init()
+      audit?.cancel()
+      let id = UUID()
+      request = id
+      plan = next
+      deadline?.cancel()
+      release(previous)
+      previous = current
+      current = token
+      deadline = Task { [weak self] in
+        do { try await Task.sleep(for: .seconds(2)) } catch { return }
+        guard let self, request == id else { return }
+        clear()
+        failed()
+      }
+      let reply: @convention(block) (NSError?) -> Void = { [weak self] error in
+        let ok = error == nil
+        Task { @MainActor in
+          guard let self, self.request == id else { return }
+          self.deadline?.cancel()
+          self.deadline = nil
+          self.request = UUID()
+          if ok {
+            self.release(self.previous)
+            self.previous = nil
+            guard !before.isEmpty else { return }
+            self.audit = Task { [weak self] in
+              for delay in [150, 350, 600] {
+                do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+                guard let self, !Task.isCancelled, self.plan == next else { return }
+                guard let after = self.protectedCounts(next) else {
+                  self.clear()
+                  failed()
+                  return
+                }
+                guard before.contains(where: { pid, count in
+                  after[pid, default: 0] < count && NSRunningApplication(processIdentifier: pid)?.isTerminated == false
+                }) else { continue }
+                self.clear()
+                failed()
+                return
+              }
+            }
+          } else {
+            self.clear()
+            failed()
+          }
+        }
+      }
+      _ = token.perform(start, with: configuration, with: reply)
+      return true
+    }
+  #else
+    func clear() {}
+    func apply(_ next: BarVisibilityPlan, failed: @escaping @MainActor () -> Void) -> Bool { false }
+  #endif
+}
+
+@MainActor extension BarBoundary {
+  static var idle: Bool {
+    let flags = CGEventSource.flagsState(.combinedSessionState)
+    return NSEvent.pressedMouseButtons == 0 && NSApp.modalWindow == nil
+      && flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift]).isEmpty
+      && CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .scrollWheel) > 0.20
+      && CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .mouseMoved) > 0.20
+      && CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown) > 0.20
+  }
+
+  func perform() async -> Bool {
+    func owner(_ point: CGPoint) -> pid_t? {
+      var hit: AXUIElement?
+      var pid: pid_t = 0
+      guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(),
+        Float(point.x), Float(point.y), &hit) == .success, let hit,
+        AXUIElementGetPid(hit, &pid) == .success else { return nil }
+      return pid
+    }
+    guard Self.idle, owner(end) == neighbor, owner(start) == getpid(),
+      Self.idle, !Task.isCancelled, let original = CGEvent(source: nil)?.location,
+      let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown,
+                         mouseCursorPosition: start, mouseButton: .left),
+      let up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp,
+                       mouseCursorPosition: start, mouseButton: .left) else { return false }
+    let steps = min(24, max(6, Int((end.x - start.x) / 4)))
+    var point = start
+    func userTookOver() -> Bool {
+      guard let cursor = CGEvent(source: nil)?.location,
+        abs(cursor.x - point.x) < 3, abs(cursor.y - point.y) < 3 else { return true }
+      return CGEventSource.buttonState(.hidSystemState, button: .right)
+        || CGEventSource.buttonState(.hidSystemState, button: .center)
+        || [.keyDown, .flagsChanged, .scrollWheel, .mouseMoved].contains {
+          CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) < 0.15
+        }
+    }
+    var interrupted = false
+    defer {
+      up.location = interrupted ? start : point
+      up.flags = []
+      up.post(tap: .cghidEventTap)
+      if !interrupted { CGWarpMouseCursorPosition(original) }
+    }
+    down.flags = .maskCommand
+    down.post(tap: .cghidEventTap)
+    for step in 1...steps {
+      try? await Task.sleep(for: .milliseconds(step == 1 ? 110 : 14))
+      guard !Task.isCancelled, !userTookOver() else { interrupted = true; return false }
+      point.x = start.x + (end.x - start.x) * CGFloat(step) / CGFloat(steps)
+      guard let drag = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDragged,
+        mouseCursorPosition: point, mouseButton: .left) else { interrupted = true; return false }
+      drag.flags = .maskCommand
+      drag.post(tap: .cghidEventTap)
+    }
+    try? await Task.sleep(for: .milliseconds(60))
+    if Task.isCancelled || userTookOver() {
+      interrupted = true
+    }
+    return !interrupted
+  }
+}

@@ -2,7 +2,7 @@
 
 # 七巧 · 七件工具，一个入口。
 
-**[获取七巧](https://github.com/is-test88/Qiqiao-Releases/releases)**　·　[下载《别停》高清版 · 1080p / 60 帧](https://raw.githubusercontent.com/is-test88/Qiqiao-Releases/refs/heads/main/Qiqiao.mp4)　·　[轻量版 · 720p](https://raw.githubusercontent.com/is-test88/Qiqiao-Releases/refs/heads/main/Qiqiao-720p.mp4)　·　[动图速览](assets/overview.gif?v=pulse)
+**[下载七巧 1.0.0 · 通用版](https://github.com/is-test88/Qiqiao-Releases/releases/download/v1.0.0/Qiqiao-1.0.0-universal.zip)**　·　[下载《别停》高清版 · 1080p / 60 帧](https://raw.githubusercontent.com/is-test88/Qiqiao-Releases/refs/heads/main/Qiqiao.mp4)　·　[轻量版 · 720p](https://raw.githubusercontent.com/is-test88/Qiqiao-Releases/refs/heads/main/Qiqiao-720p.mp4)　·　[动图速览](assets/overview.gif?v=pulse)
 
 一张海报，两份附件，五扇窗口。你只是想约朋友去海边。
 
@@ -64,7 +64,7 @@
 
 ![在剪贴板历史中双击集合时间，把文字贴回通知](assets/paste.gif?v=pulse)
 
-空格预览，常用内容可以加星、分组。要连续粘贴几条，按 **⇧⌘C** 打开粘贴队列。
+在卡片上滚动鼠标滚轮就能左右浏览。空格预览，常用内容可以加星、分组。要连续粘贴几条，按 **⇧⌘C** 打开粘贴队列。
 
 <sub>短片　00:20　／　[查看七巧界面原图 ↗](assets/clipboard-cards.png)</sub>
 
@@ -116,6 +116,12 @@
 
 ## 开始使用
 
+**签名与安装**　1.0.0 使用本地临时签名，未经 Apple Developer ID 签名或公证。macOS 可能阻止直接打开，更新后也可能需要重新授权。你可以从下方源码自行构建。请保留系统安全设置。
+
+**首次运行**　公开版使用独立的应用标识，不会自动读取开发版的数据。已有内部版本的用户请先导出剪贴板备份，退出旧版，再打开新版导入。暂存架请先保存需要的文件和内容。
+
+**兼容性**　菜单栏原位收展在部分系统上使用非公开 macOS 接口，系统更新可能影响这个功能。也可以使用分组和浮条查找图标。
+
 <details>
 <summary><strong>装好后，先从哪儿开始？</strong></summary>
 
@@ -126,7 +132,7 @@
 <details>
 <summary><strong>复制的内容会保存在哪里？</strong></summary>
 
-七巧默认从启动后的下一次复制开始记录。剪贴板历史和暂存架存档在本机加密保存。为方便拖出内容，文字和图片可能在本机生成未加密的临时副本。你可以暂停记录或忽略指定应用。七巧能跳过部分带保密标记的内容，无法识别所有密码。复制敏感信息前，请先暂停记录。
+七巧默认从启动后的下一次复制开始记录。剪贴板历史和暂存架存档在本机加密保存。密钥与存档在同一目录，受当前账户的文件权限保护。请勿分享整个数据目录。为方便拖出内容，文字和图片可能在本机生成未加密的临时副本。你可以暂停记录或忽略指定应用。七巧能跳过部分带保密标记的内容，无法识别所有密码。复制敏感信息前，请先暂停记录。
 
 </details>
 
@@ -142,7 +148,7 @@
 <details>
 <summary><strong>我的 Mac 该选哪个安装包？</strong></summary>
 
-打开苹果菜单的「关于本机」，确认系统为 macOS 15 或以上。Apple 芯片选文件名含 <code>arm64</code> 的 ZIP，Intel 处理器选 <code>x86_64</code>，两者也可以用 <code>universal</code>。以发布页实际提供的文件为准。解压，把七巧拖进「应用程序」后打开。
+打开苹果菜单的「关于本机」，确认系统为 macOS 15 或以上。1.0.0 提供一个通用 ZIP，包含 Apple 芯片和 Intel 两种架构。解压后把七巧拖进「应用程序」。首次打开前请阅读下方签名说明。
 
 </details>
 
@@ -162,3 +168,26 @@
 </details>
 
 **[查看安装包与更新说明 →](https://github.com/is-test88/Qiqiao-Releases/releases)**　·　[反馈问题或建议](https://github.com/is-test88/Qiqiao-Releases/issues)
+
+## 从源码构建
+
+在安装完整 Xcode 的 Mac 上，用终端进入仓库根目录。构建环境为 Swift 6.4.4、Python 3 和 macOS 27.2，Swift 包要求 Swift 6.3 或更新版本。构建脚本会检查资源、隐私声明、快捷指令和两个架构的签名。输出目录需要是新目录。
+
+```sh
+swift test --no-parallel
+python3 -B scripts/build-release.py dist
+python3 -B scripts/check-release.py dist/七巧.app
+python3 -B scripts/package-release.py dist/七巧.app
+```
+
+下载 ZIP 和对应的 `.sha256` 文件，放在同一目录下，可以用以下命令核对文件完整性。
+
+```sh
+shasum -a 256 -c Qiqiao-1.0.0-universal.zip.sha256
+```
+
+## 许可与隐私
+
+七巧源代码使用 [MIT 许可](LICENSE)。标题字体为经过子集化处理的字体，适用 [SIL Open Font License 1.1](Store/QiqiaoTitle-OFL.txt)。仓库中的演示视频、音乐和宣传图片不在代码许可范围内。
+
+[隐私说明](Store/Privacy.txt) · 文件拖入暂存架后不会自动上传。你确认云分享时，所选服务会接收文件。使用外部工具读取剪贴板前，请先确认授权范围。第三方硬件和服务名称仅用于说明兼容性，七巧与相关厂商没有隶属关系。
