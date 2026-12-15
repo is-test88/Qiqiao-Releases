@@ -520,6 +520,18 @@ actor Desktop {
     barRecents.record(row, query: query, section: section)
   }
   // Keep unmatched rules editable without counting them as current status items.
+  // Offline rows preserve a saved position for the next launch. They are
+  // never chips, including during the first scan and the recovery retry.
+  var arrangementRows: [Target] {
+    guard isBar else { return [] }
+    let pending = loading && trusted && !pendingArrangement.isEmpty
+    return (pending ? pendingArrangement : rows).filter { row in
+      guard row.pid > 0, !row.bundle.isEmpty else { return false }
+      if pending { return true }
+      return row.appOnly ? rules.contains(row.bundle) : trusted
+    }
+  }
+
   var listedBarRows: [Target] {
     guard isBar else { return [] }
     return rows.filter { row in

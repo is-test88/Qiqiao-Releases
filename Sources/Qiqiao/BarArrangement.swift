@@ -69,8 +69,8 @@ struct BarArrangement: View {
   }
   private var hover: BarSection? { drag.flatMap { destination($0.location) } }
   private func canHide(_ bundles: [String]) -> Bool {
-    BarVisibilityPlan(running: [], hidden: bundles,
-      owner: Bundle.main.bundleIdentifier ?? "", always: c.rules.always) != nil
+    BarVisibilityPlan(running: c.arrangementRows.map(\.bundle), hidden: bundles,
+      owner: Bundle.main.bundleIdentifier ?? "", always: c.rules.always)?.hasTargets == true
   }
 
   private var hasTargets: Bool { canHide(c.rules.normal + c.rules.hidden) }
@@ -111,12 +111,7 @@ struct BarArrangement: View {
         }
       }
     #endif
-    if c.loading, c.trusted, !c.pendingArrangement.isEmpty {
-      return c.pendingArrangement.filter { !$0.bundle.isEmpty }
-    }
-    return c.rows.filter { row in
-      !row.bundle.isEmpty && (row.appOnly ? c.rules.contains(row.bundle) : c.trusted && row.pid > 0)
-    }
+    return c.arrangementRows
   }
 
   private var summary: String {
@@ -125,9 +120,6 @@ struct BarArrangement: View {
     if AppEnvironment.sandboxed { return "分组仅用于七巧浮条和列表，系统栏不变" }
     if !divider.compact { return "松开鼠标后自动排列图标和分隔符" }
     if !supportsGroups { return "分组仅用于七巧浮条和列表，系统栏不变" }
-    if !hasTargets && (!c.rules.normal.isEmpty || !c.rules.hidden.isEmpty) {
-      return "七巧和系统图标始终显示"
-    }
     if !divider.applicationMode || divider.mode == .off {
       return hasTargets ? "系统栏未收起 · 拖动第三方图标即可生效" : "拖入「收起」或「始终隐藏」即可生效"
     }
@@ -313,7 +305,7 @@ struct BarArrangement: View {
                   } else if !row.appOnly || c.loading || (!c.trusted && row.pid != 0) {
                     Image(systemName: "app").frame(width: 20, height: 20).accessibilityHidden(true)
                   }
-                  if row.appOnly && !c.loading && (c.trusted || row.pid == 0) {
+                  if row.appOnly && !c.loading && c.trusted {
                     Image(systemName: "questionmark.circle").accessibilityLabel("未检测到图标")
                   }
                   Text(row.name).lineLimit(1).frame(maxWidth: 112)
@@ -381,6 +373,13 @@ struct BarArrangement: View {
                       }
                     }.disabled(target == section && c.rules.contains(row.bundle))
                   } }
+                  if !own && row.appOnly && c.rules.contains(row.bundle) {
+                    Divider()
+                    Button("移除分组记录") {
+                      choosing = nil
+                      choices.edit(.always, revision: revision) { $0.removing(bundle: row.bundle) }
+                    }
+                  }
                 }.padding(12)
               }
               .contextMenu { if !own && !fixed { choices } }

@@ -1289,6 +1289,23 @@ final class Popup: NSPanel {
     NSWorkspace.shared.notificationCenter.addObserver(
       self, selector: #selector(appStarted(_:)), name: NSWorkspace.didLaunchApplicationNotification,
       object: nil)
+    // Menu-only apps can enter and leave runningApplications without the
+    // launch/terminate notifications sent for regular applications.
+    barAppObservation = NSWorkspace.shared.observe(\.runningApplications, options: [.new]) { [weak self] _, _ in
+      Task { @MainActor [weak self] in
+        guard let self else { return }
+        guard panel.isVisible, model.tab == .bar, model.observingCatalog else {
+          barAccessories = nil
+          return
+        }
+        let accessories = Set(NSWorkspace.shared.runningApplications.compactMap { app in
+          app.activationPolicy == .accessory && !app.isTerminated ? app.processIdentifier : nil
+        })
+        guard accessories != barAccessories else { return }
+        barAccessories = accessories
+        refreshCatalog()
+      }
+    }
     for name in [
       NSWorkspace.didWakeNotification, NSWorkspace.didLaunchApplicationNotification,
       NSWorkspace.didTerminateApplicationNotification,
@@ -1331,6 +1348,8 @@ final class Popup: NSPanel {
     }
     model.updater.startBackgroundScheduler()
   }
+  private var barAppObservation: NSKeyValueObservation?
+  private var barAccessories: Set<pid_t>?
   private var pendingRefresh: Task<Void, Never>?
   @objc func clearDesktopContent(_ notification: Notification) {
     placement?.cancel()

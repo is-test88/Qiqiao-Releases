@@ -122,3 +122,29 @@ private let groups = BarRules([
   #expect(stopped.map(\.pid) == [0, 0])
   #expect(cache.missing.isEmpty)
 }
+
+@MainActor @Test func barArrangementHidesOfflineRulesDuringScanAndRestoresOrderOnReturn() async {
+  let c = Catalog()
+  let rules = BarRules(["arrOfAlwaysDisplay": ["A >>> a", "B >>> b", "C >>> c"],
+    "arrOfNormalHidden": ["D >>> d"], "arrOfForEverHidden": ["E >>> e"]])
+  c.applyRules(rules)
+  let a = icon(41, bundle: "a", app: true), b = icon(42, bundle: "b", app: true)
+  let d = icon(44, bundle: "d", app: true)
+  c.refreshBar(apps: { [a, d] }, authorization: { .controls }, retryDelay: .zero) { _ in
+    [icon(41, bundle: "a"), icon(42, bundle: "b")]
+  }
+  #expect(c.arrangementRows.map(\.bundle) == ["a", "d"])
+  await c.waitForRefresh()
+  #expect(c.arrangementRows.map(\.bundle) == ["a", "d"])
+  #expect(c.arrangementRows.last?.appOnly == true)
+  #expect(c.rules == rules)
+  c.refreshBar(apps: { [b, a] }, authorization: { .controls }) { _ in
+    [icon(42, bundle: "b"), icon(41, bundle: "a")]
+  }
+  #expect(c.arrangementRows.map(\.bundle) == ["a", "b"])
+  await c.waitForRefresh()
+  #expect(c.arrangementRows.map(\.bundle) == ["a", "b"])
+  c.refreshBar(apps: { [] }, authorization: { .needsPermission }) { _ in [] }
+  #expect(c.arrangementRows.isEmpty)
+  #expect(c.rules == rules)
+}
