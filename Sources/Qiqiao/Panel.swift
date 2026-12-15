@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 struct Panel: View {
   @Bindable var model: Model
+  @State private var feedbackOpen = false
   @State private var bindingsFromModule = false
   @State private var shortcutFocus: QuickAction?
   @Environment(\.accessibilityReduceMotion) var reduce
@@ -288,7 +289,19 @@ struct Panel: View {
       }
   }
 
-  var body: some View { panelContent.panelHintLayer() }
+  var body: some View {
+    panelContent.panelHintLayer()
+      .sheet(isPresented: $feedbackOpen) { IssueFeedbackSheet(composer: model.issueComposer) }
+  }
+
+  private func openFeedback() {
+    model.query = ""
+    if !model.issueComposer.sending {
+      model.issueComposer.receipt = nil
+      model.issueComposer.draft.publish = false
+    }
+    feedbackOpen = true
+  }
 
   @ViewBuilder private var panelContent: some View {
     layout.alert(item: $usage) { report in
@@ -500,6 +513,7 @@ struct Panel: View {
       }),
       ("登录时打开七巧", { model.openStartup() }),
     ]
+    if IssueService.endpoint != nil { a.append(("关于七巧 · 问题反馈 · 提交建议", { openFeedback() })) }
     if model.updater.isSupported {
       a.append(("软件更新 · 检查更新 · 新版本", { model.openUpdate() }))
     }
@@ -801,6 +815,13 @@ struct Panel: View {
               .modifier(ClayPlate())
             }.contentShape(Rectangle())
           }.buttonStyle(.plain).panelHint("查看系统权限与数据保护说明")
+        }
+        if IssueService.endpoint != nil {
+          WorkspaceGroup("关于七巧") {
+            StudioRow("问题反馈", "提交问题或建议，无需 GitHub 账号") {
+              Button("填写反馈…") { openFeedback() }
+            }
+          }
         }
         storageIssues
         if !updates.showsSection {

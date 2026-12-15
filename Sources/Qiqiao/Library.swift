@@ -380,6 +380,7 @@ struct Shelf {
   }
 }
 @MainActor @Observable final class Model {
+  let issueComposer = IssueComposer()
   var tab: Module = .shelf
   var query = "" {
     didSet { if oldValue.isEmpty && !query.isEmpty { leaveReading() } }
