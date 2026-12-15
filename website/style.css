@@ -116,3 +116,9 @@ dialog button{display:block;margin:0 0 8px auto}
  .sectionhead{display:block}.selector{margin-top:16px}
 }
 @media(prefers-reduced-motion:reduce){.bird a{transition:none}}
+.cn{display:inline-flex;align-items:center;min-height:44px;margin-top:6px;font-size:14px;color:#ffad76}
+.cn+small{margin-top:0}
+.domestic{display:flex;align-items:center;gap:clamp(12px,3vw,30px);font-size:15px;flex-wrap:wrap}
+.domestic small{font:13px var(--mono)}
+.domestic a{display:inline-flex;align-items:center;min-height:44px;color:#ffad76}
+@media(max-width:390px){.domestic{font-size:14px}.domestic small{font-size:11px}}

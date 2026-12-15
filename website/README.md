@@ -9,3 +9,5 @@ node website/build.mjs "$SITE_OUTPUT"
 ```
 
 只发布站点输出目录到 qiqiao。应用内更新与反馈使用另一个站点 qiqiao-feedback，其部署说明见 feedback/README.md。上线前核对两个站点的安装包和校验值一致，匿名访问首页、手册、短片与源码，并从旧版客户端实测更新。
+
+发布官网前，将 DMG、ZIP 和两份校验文件上传到 Gitee 的 v版本号-构建号 发行版，例如 v1.0.0-300。未登录下载四份附件，逐项比对文件后再上线国内入口。

@@ -50,7 +50,8 @@ const panels=tools.map(([title,slogan,key,description,extra,gif,png],i)=>`
  <details><summary>更多用法</summary><p>${extra}</p></details></div>
  <figure><img loading="lazy" width="800" height="450" src="assets/${gif}.gif" alt="${title}操作演示"></figure>
 </article>`).join('')
-const values={version,build,base,dir,bird,controls,panels,dmg:sha('dmg'),zip:sha('zip')}
+const domestic='https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v'+version+'-'+build+'/Qiqiao-'+version+'-universal.'
+const values={version,build,base,dir,domestic,bird,controls,panels,dmg:sha('dmg'),zip:sha('zip')}
 const html=readFileSync('website/index.html','utf8').replace(/\{\{(\w+)\}\}/g,(_,k)=>{
  if(!(k in values))throw Error(k)
  return values[k]
