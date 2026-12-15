@@ -208,7 +208,7 @@ DEVELOPMENT_FLAGS = (
     b"--action-damaged", b"--action-hover", b"--action-settings", b"--awake", b"--awake-custom", b"--awake-minutes", b"--awake-timing-check",
     b"--awake-launch", b"--awake-running", b"--bar", b"--bar-collect", b"--bar-damaged", b"--bar-missing",
     b"--bar-search-check", b"--bar-strip-check",
-    b"--bar-drag", b"--bar-private", b"--bar-profile", b"--bar-recent", b"--bar-recovery", b"--bar-roundtrip",
+    b"--bar-drag", b"--bar-overflow", b"--bar-private", b"--bar-profile", b"--bar-recent", b"--bar-recovery", b"--bar-roundtrip",
     b"--bar-saved", b"--bar-strip", b"--bar-temporary", b"--battery-fixture", b"--board-editor",
     b"--board-list", b"--capture-every-frame", b"--capture-options", b"--capture-panel", b"--capture-qr",
     b"--studio-solid", b"--clay-dark", b"--clip-attachments", b"--clip-card-check", b"--clip-damaged", b"--clip-end",
