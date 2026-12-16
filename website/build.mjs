@@ -71,4 +71,4 @@ if(standalone){
  html=html.replace(/<div class="domestic">.*?<\/div>\n/,'').replace(' · 主线路 Gitee','')
 }
 writeFileSync(join(dest,'index.html'),html)
-for(const f of ['style.css','site.js','_headers'])cpSync('website/'+f,join(dest,f))
+for(const f of ['style.css','site.js','_headers','_redirects'])cpSync('website/'+f,join(dest,f))

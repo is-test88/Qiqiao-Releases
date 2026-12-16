@@ -19,7 +19,7 @@ const [,version,build]=release.tag_name.match(/^v(\d+\.\d+\.\d+)\+(\d+)$/)
 const dir='updates/'+build+'/'
 mkdirSync(out)
 mkdirSync(join(out,'Store'))
-for(const entry of ['_headers','assets','site.js','style.css','Store/Privacy.txt','Store/QiqiaoTitle.otf','Store/QiqiaoTitle-OFL.txt','安装说明.pdf','LICENSE','Qiqiao-720p.mp4']){
+for(const entry of ['_headers','_redirects','assets','site.js','style.css','Store/Privacy.txt','Store/QiqiaoTitle.otf','Store/QiqiaoTitle-OFL.txt','安装说明.pdf','LICENSE','Qiqiao-720p.mp4']){
   cpSync(join(www,entry),join(out,entry),{recursive:true})
 }
 const html=readFileSync(join(www,'index.html'),'utf8').replaceAll('https://qiqiao-azx.pages.dev',origin)
