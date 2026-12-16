@@ -54,12 +54,17 @@ const panels=tools.map(([title,slogan,key,description,extra,gif,png],i)=>`
  <figure><template><img loading="lazy" width="800" height="450" src="${media}${gif}.gif" data-backup="assets/${gif}.gif" alt="${title}操作演示"></template><noscript><img loading="lazy" width="800" height="450" src="${media}${gif}.gif" alt="${title}操作演示"></noscript></figure>
 </article>`).join('')
 const release=releases+'v'+version+'-'+build+'/'
-const source=release+'Qiqiao-'+version+'-'+build+'-source.zip'
-const domestic=release+'Qiqiao-'+version+'-universal.'
+const standalone=process.argv.includes('--standalone')
+const source=standalone ? dir+'source.zip' : release+'Qiqiao-'+version+'-'+build+'-source.zip'
+const domestic=standalone ? base : release+'Qiqiao-'+version+'-universal.'
 const values={version,build,base,dir,domestic,media,source,bird,controls,panels,dmg:sha('dmg'),zip:sha('zip')}
-const html=readFileSync('website/index.html','utf8').replace(/\{\{(\w+)\}\}/g,(_,k)=>{
+let html=readFileSync('website/index.html','utf8').replace(/\{\{(\w+)\}\}/g,(_,k)=>{
  if(!(k in values))throw Error(k)
  return values[k]
 })
+if(standalone){
+ // Keep mirror links out of the page until the release is available there.
+ html=html.replace(/<div class="domestic">.*?<\/div>\n/,'').replace(' · 主线路 Gitee','')
+}
 writeFileSync(join(dest,'index.html'),html)
 for(const f of ['style.css','site.js','_headers'])cpSync('website/'+f,join(dest,f))

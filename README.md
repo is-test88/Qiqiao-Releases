@@ -132,7 +132,7 @@
 
 ## 开始使用
 
-[七巧官网](https://qiqiao-azx.pages.dev/) / [1.0.1 正式版（构建 316）发布说明](https://github.com/is-test88/Qiqiao-Releases/releases/tag/v1.0.1%2B316) / [公开源代码](https://github.com/is-test88/Qiqiao-Releases/archive/refs/tags/v1.0.1%2B316.zip)
+[七巧官网](https://qiqiao-azx.pages.dev/) / [1.0.1 正式版（构建 316）发布说明](https://qiqiao-azx.pages.dev/updates/316/release.txt) / [公开源代码](https://qiqiao-azx.pages.dev/updates/316/source.zip)
 
 ![把七巧拖到应用程序](assets/installer.png)
 
