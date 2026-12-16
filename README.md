@@ -138,7 +138,7 @@
 
 ## 开始使用
 
-[七巧官网](https://qiqiao-azx.pages.dev/) / [1.0.1 正式版（构建 320）发布说明](https://qiqiao-azx.pages.dev/updates/320/release.txt) / [公开源代码](https://qiqiao-azx.pages.dev/updates/320/source.zip)
+[七巧官网](https://qiqiao-azx.pages.dev/) / [1.0.1 正式版（构建 320）发布说明](https://qiqiao-azx.pages.dev/updates/320/release.txt) / [GitHub 仓库](https://github.com/is-test88/Qiqiao-Releases) / [Gitee 仓库](https://gitee.com/fantasy0114/Qiqiao-Releases)
 
 ![把七巧拖到应用程序](assets/installer.png)
 
@@ -242,6 +242,8 @@
 **[查看安装包与更新说明 →](https://qiqiao-azx.pages.dev/#download)** / [如何反馈问题](https://qiqiao-azx.pages.dev/#feedback)
 
 ## 从源码构建
+
+可从 GitHub 或 Gitee 克隆仓库。需要复现某个版本时，先切换到对应的发行标签。
 
 在安装完整 Xcode 的 Mac 上，用终端进入仓库根目录。构建环境为 Swift 6.4.4、Python 3 和 macOS 27.2，Swift 包要求 Swift 6.3 或更新版本。构建脚本会检查资源、隐私声明、快捷指令和两个架构的签名。输出目录需要是新目录。
 

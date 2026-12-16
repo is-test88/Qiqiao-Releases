@@ -58,11 +58,10 @@ const panels=tools.map(([title,slogan,key,description,extra,gif,png],i)=>`
 </article>`).join('')
 const release=releases+'v'+version+'-'+build+'/'
 const standalone=process.argv.includes('--standalone')
-const source=dir+'source.zip'
 const domestic=standalone ? base : release+'Qiqiao-'+version+'-universal.'
 const github='https://github.com/is-test88/Qiqiao-Releases'
 const gitee='https://gitee.com/fantasy0114/Qiqiao-Releases'
-const values={version,build,base,dir,domestic,media,source,github,gitee,bird,birdpreviews,minibird,controls,dots,panels,dmg:sha('dmg'),zip:sha('zip')}
+const values={version,build,base,dir,domestic,media,github,gitee,bird,birdpreviews,minibird,controls,dots,panels,dmg:sha('dmg'),zip:sha('zip')}
 let html=readFileSync('website/index.html','utf8').replace(/\{\{(\w+)\}\}/g,(_,k)=>{
  if(!(k in values))throw Error(k)
  return values[k]

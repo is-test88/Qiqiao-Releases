@@ -28,9 +28,6 @@ writeFileSync(join(out,'index.html'),html)
 mkdirSync(join(out,dir),{recursive:true})
 writeFileSync(join(out,'updates/stable.json'),signed)
 cpSync(join(www,dir,'release.txt'),join(out,dir,'release.txt'))
-if(html.includes('href="/'+dir+'source.zip"')){
-  cpSync(join(www,dir,'source.zip'),join(out,dir,'source.zip'))
-}
 for(const ext of ['zip','dmg']){
   const file='Qiqiao-'+version+'-universal.'+ext
   const bytes=readFileSync(join(www,dir,file))
