@@ -229,13 +229,21 @@ extension Model {
       let session = LongCapture(model: model, screen: screen)
       model.scrolling = session
       let board = NSPasteboard.withUniqueName()
-      defer { session.close(); board.releaseGlobally() }
+      defer { session.close(); model.shotResult.close(); board.releaseGlobally() }
       _ = try session.alignmentPreview()
-      await session.finish(.copy(ShotClipboard(board)), onCopied: { _ in })?.value
+      await session.finish(.copy(ShotClipboard(board)))?.value
       guard let png = board.data(forType: .png), let rep = NSBitmapImageRep(data: png),
         rep.pixelsWide == 520, rep.pixelsHigh == 400, model.editing == nil, model.scrolling == nil
       else { throw StitchError.render }
       print("long sandbox=1 privateBoard=1 png=520x400 editor=0")
+      let revision = board.changeCount
+      model.shotResult.shelveCopiedShot()
+      await model.contentTask?.value
+      guard board.changeCount == revision, model.shelf.urls.count == 1,
+        let file = model.shelf.urls.first, try Data(contentsOf: file) == png,
+        model.deck.snapshotForStorage(includingContent: true).files.isEmpty
+      else { throw StitchError.render }
+      print("shot-shelf sandbox=1 png=exact board=unchanged archive=excluded")
     }
 
     func alignmentPreview() throws -> NSView {
@@ -398,10 +406,7 @@ extension Model {
   enum Destination { case copy(ShotClipboard), edit }
 
   @discardableResult
-  func finish(_ destination: Destination, onCopied: @escaping @MainActor (Model) async -> Void = { model in
-    model.shotNotice("已复制长截图")
-    await model.shotFeedback.completed(.copied)
-  }) -> Task<Void, Never>? {
+  func finish(_ destination: Destination, onCopied: (@MainActor (Model) async -> Void)? = nil) -> Task<Void, Never>? {
     guard !exporting, stitch.count > 0, model?.scrolling === self else { return nil }
     pause("正在合成长图…")
     exporting = true
@@ -417,7 +422,11 @@ extension Model {
           case .copied:
             task = nil
             close()
-            await onCopied(model)
+            if let onCopied { await onCopied(model) }
+            else {
+              model.shotResult.copied("已复制长截图", png: data, model: model)
+              await model.shotFeedback.completed(.copied)
+            }
           case .changed: retryExport("剪贴板已变化，请重新复制")
           case .failed: retryExport("复制失败，请重试或编辑保存")
           }

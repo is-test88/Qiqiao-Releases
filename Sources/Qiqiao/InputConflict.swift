@@ -13,6 +13,6 @@ enum InputConflict: String {
   }
 
   @MainActor var isRunning: Bool {
-    NSWorkspace.shared.runningApplications.contains { matches($0.bundleIdentifier) }
+    NSWorkspace.shared.runningApplications.contains { !$0.isTerminated && matches($0.bundleIdentifier) }
   }
 }

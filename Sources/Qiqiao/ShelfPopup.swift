@@ -12,7 +12,8 @@ struct ShelfPopup: View {
   let close: () -> Void
   var hover: ShelfHover? = nil
   var onDrag: ShelfDrag.Callback = { _, _ in }
-  @State private var feedback = ""
+  @State private var localHover = ShelfHover()
+  private var status: ShelfHover { hover ?? localHover }
   @State private var selection = Set<URL>()
 
   var body: some View { panelContent.panelHintLayer() }
@@ -99,8 +100,8 @@ struct ShelfPopup: View {
           Text("所选项目已变化，请取消选择后重选").font(.caption)
         } else if let sharing = model.shelfSharing {
           Text(sharing.progress).font(.caption).lineLimit(1)
-        } else if !feedback.isEmpty {
-          Text(feedback).font(.callout).lineLimit(2).help(feedback)
+        } else if !status.feedback.isEmpty {
+          Text(status.feedback).font(.callout).lineLimit(2).help(status.feedback)
         }
         HStack {
           if !files.isEmpty {
@@ -114,7 +115,7 @@ struct ShelfPopup: View {
       }.frame(maxWidth: .infinity, maxHeight: .infinity).padding(12).foregroundStyle(Color.primary)
         .onChange(of: page.shelf.urls) { _, urls in selection.formIntersection(urls) }
         .onChange(of: model.shareReceipts.first?.id) { _, _ in
-          if let receipt = model.shareReceipts.first, receipt.page == id { feedback = receipt.message }
+          if let receipt = model.shareReceipts.first, receipt.page == id { status.report(receipt.message) }
         }
         .menuBarGlass(radius: 18)
         .overlay {
@@ -156,7 +157,7 @@ struct ShelfPopup: View {
       }.disabled(files.count != 1)
     #endif
       Button("系统分享…") {
-        model.chooseSharingService(files, pageID: id, revision: revision) { feedback = $0 }
+        model.chooseSharingService(files, pageID: id, revision: revision) { status.report($0) }
       }.disabled(model.shelfSharing != nil)
       if !model.shareReceipts.isEmpty { ShelfReceiptMenu(model: model) }
     } label: {
@@ -169,9 +170,9 @@ struct ShelfPopup: View {
 
   private func run(_ action: ShelfAction, _ files: [URL], revision: UUID, outputID: UUID? = nil) {
     guard model.deck.fileRevision == revision else {
-      feedback = ShelfDeck.Failure.selection.rawValue
+      status.report(ShelfDeck.Failure.selection.rawValue)
       return
     }
-    model.runShelfAction(action, urls: files, outputID: outputID, pageID: id) { feedback = $0 }
+    model.runShelfAction(action, urls: files, outputID: outputID, pageID: id) { status.report($0) }
   }
 }

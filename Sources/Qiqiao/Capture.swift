@@ -114,7 +114,7 @@ extension Model {
             try Task.checkCancellation()
             switch clipboard.commit(data) {
             case .copied:
-              shotNotice("已复制截图")
+              shotResult.copied("已复制截图", png: data, model: self)
               await shotFeedback.completed(.copied)
             case .changed, .failed:
               edit(image, area: area, options: options, marks: marks, tool: tool)

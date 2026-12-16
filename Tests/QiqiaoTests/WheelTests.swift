@@ -84,3 +84,36 @@ import Testing
   #expect(event.getIntegerValueField(.scrollWheelEventDeltaAxis1) == -3)
   #expect(checks == 1)
 }
+
+@MainActor @Test func wheelConflictWaitsOnlyForRetainedEnhancementAndRespectsOptOut() throws {
+  let wheel = Wheel(conflictingMouseTool: { true })
+  wheel.resumeOnLaunch = true
+  _ = wheel.start(trialOnly: false)
+  #expect(!wheel.enabled && wheel.waitingForMouseTool && wheel.enhancementRequested)
+  wheel.reconcileMouseTool()
+  #expect(wheel.waitingForMouseTool)
+  wheel.disableEnhancement()
+  #expect(!wheel.waitingForMouseTool && !wheel.enhancementRequested)
+  _ = wheel.start()
+  #expect(!wheel.waitingForMouseTool && wheel.trial.remaining == 0)
+  #expect(!wheel.resumeOnLaunch)
+}
+
+@MainActor @Test func wheelContinuousPhysicalTicksReverseWithoutSmoothingGestures() throws {
+  let wheel = Wheel(canPost: { Issue.record("Unexpected output"); return false })
+  wheel.smoothY = true
+  for (phase, momentum, pid, reversed) in [(0,0,0,true), (2,0,0,false), (0,1,0,false), (0,0,1,false)] {
+    let e = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .line,
+      wheelCount: 1, wheel1: 2, wheel2: 0, wheel3: 0))
+    e.flags = []
+    e.setIntegerValueField(.eventSourceUnixProcessID, value: Int64(pid))
+    e.setIntegerValueField(.eventSourceStateID, value: Int64(CGEventSourceStateID.hidSystemState.rawValue))
+    e.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+    e.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase))
+    e.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(momentum))
+    e.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: 27)
+    #expect(!wheel.handle(e))
+    #expect(e.getIntegerValueField(.scrollWheelEventPointDeltaAxis1) == (reversed ? -27 : 27))
+    #expect(!wheel.pendingMotion)
+  }
+}

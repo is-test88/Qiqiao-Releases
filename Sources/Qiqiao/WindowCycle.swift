@@ -120,9 +120,13 @@ struct CycleList {
   }
   private mutating func filter(keeping selection: UUID? = nil) {
     guard let snapshot else { return }
-    rows = query.isEmpty ? snapshot : snapshot.filter {
-      $0.matches(query, index: nameIndex) || (!$0.appOnly && $0.hasWindowTitle
-        && TargetNameIndex.titleMatches($0.detail, term: query))
+    let terms = query.folding(options: .widthInsensitive, locale: nil)
+      .split(whereSeparator: \.isWhitespace).map(String.init)
+    if terms.isEmpty {
+      // Never auto-confirm the first window after a space-only search.
+      rows = query.isEmpty ? snapshot : []
+    } else {
+      rows = snapshot.filter { nameIndex.cycleMatches($0, terms: terms) }
     }
     if groups != nil { groups = CycleGroups(rows) }
     if let selection { cursor = rows.firstIndex { $0.id == selection } ?? 0 }

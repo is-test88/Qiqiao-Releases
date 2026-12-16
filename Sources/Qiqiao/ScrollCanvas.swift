@@ -25,6 +25,9 @@ struct ScrollCanvas: Sendable {
       case (let d?, nil): return d
       case (nil, let d?): return -d
       case (0, 0): return 0
+      case (nil, nil):
+        if let offset = try lines.distinctRowOffset(to: other) { return offset }
+        throw StitchError.ambiguous
       default: throw StitchError.ambiguous
       }
     }

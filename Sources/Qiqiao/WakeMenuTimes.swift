@@ -24,7 +24,7 @@ import AppKit
       button.tag = n
       button.current = current == n
       button.setAccessibilitySelected(current == n)
-      button.toolTip = n == 0 ? "持续到手动停止" : "唤醒至 " + Date().addingTimeInterval(Double(n * 60)).formatted(date: .omitted, time: .shortened)
+      button.toolTip = n == 0 ? "持续唤醒，仍遵守电源规则" : "唤醒至 " + Power.cutoff(Date().addingTimeInterval(Double(n * 60)))
       button.setAccessibilityLabel(Self.label(n))
       addSubview(button)
     }

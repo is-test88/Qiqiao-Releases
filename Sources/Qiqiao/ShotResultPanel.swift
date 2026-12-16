@@ -6,6 +6,7 @@ import SwiftUI
   private var heldForCapture = false
   private var reader: ReadingSession?
   private var timer: Task<Void, Never>?
+  private var shelve: (() -> Void)?
 
   // Keep the actual toast in the compositor until the selection has its pixels.
   // Protected notices and recognition results must never be held for a shot.
@@ -25,6 +26,7 @@ import SwiftUI
 
   func close() {
     heldForCapture = false
+    shelve = nil
     timer?.cancel()
     timer = nil
     reader?.close()
@@ -70,6 +72,49 @@ import SwiftUI
       if !Task.isCancelled { self?.close() }
     }
   }
+
+  // Keep the exact exported pixels for the lifetime of the action. A subsequent
+  // copy in another app must neither replace this image nor be overwritten.
+  func copied(_ text: String, png: Data, model: Model) {
+    close()
+    let panel = makeWindow(width: 350, height: 52)
+    let target = model.deck.selected
+    let revision = model.shelfSelectionRevision
+    shelve = { [weak model, weak self] in
+      guard let model, let self else { return }
+      close()
+      guard model.deck.selected == target, model.shelfSelectionRevision == revision else {
+        notice("暂存架已切换，未加入截图")
+        return
+      }
+      model.shelveScreenshot(png) { [weak self] message in
+        guard let self, self.window == nil else { return }
+        self.notice(message)
+      }
+    }
+    panel.contentView = NSHostingView(rootView: HStack(spacing: 10) {
+      Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+      Text(text).lineLimit(1)
+      Spacer(minLength: 4)
+      Button("加入暂存架") { [weak self, weak panel] in
+        guard let self, let panel, self.window === panel else { return }
+        self.shelveCopiedShot()
+      }.buttonStyle(ClayButton(primary: true))
+        .help("将这张截图作为临时 PNG 放到当前暂存架，退出前请导出")
+      Button { [weak self, weak panel] in
+        if let panel, self?.window === panel { self?.close() }
+      } label: { Image(systemName: "xmark").frame(width: 22, height: 22) }
+        .buttonStyle(.plain).accessibilityLabel("关闭")
+    }.padding(.horizontal, 12).frame(maxWidth: .infinity, maxHeight: .infinity)
+      .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14)))
+    panel.orderFrontRegardless()
+    timer = Task { [weak self] in
+      try? await Task.sleep(for: .seconds(4))
+      if !Task.isCancelled { self?.close() }
+    }
+  }
+
+  func shelveCopiedShot() { shelve?() }
 
   func notice(_ text: String, shareable: Bool = false) {
     close()

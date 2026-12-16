@@ -6,6 +6,19 @@ private final class DividerGlyph: NSImageView {
 }
 
 enum DividerMode { case off, expanded, collapsed }
+enum CompactGroupEdit {
+  case startAndCollapse, collapse, refresh, release, none
+
+  static func action(mode: DividerMode, grouped: Bool) -> Self {
+    guard grouped else { return mode == .off ? .none : .release }
+    switch mode {
+    case .off: return .startAndCollapse
+    case .expanded: return .collapse
+    case .collapsed: return .refresh
+    }
+  }
+}
+
 enum DividerClick: Equatable {
   case menu, hold, nextSection, toggle, ignore
 
@@ -142,7 +155,7 @@ struct DividerSchedule {
   }
   var placementItems: [(String, NSStatusItem?)] {
     [(BarPlacement.lock, lockItem.item), (BarPlacement.arrow, item),
-      (Bundle.main.bundleIdentifier ?? "", anchor)]
+      (Bundle.main.bundleIdentifier ?? "", anchor)] + visibility.substitutes.map { ($0.key, $0.value) }
   }
   func placementReady(in expected: DividerMode) -> Bool {
     mode == expected && !schedule.trackingMenu && anchorBound?() == true
@@ -152,7 +165,6 @@ struct DividerSchedule {
   private var timeout: Task<Void, Never>?
   private var schedule = DividerSchedule()
   var automaticExpansion: Bool { mode == .expanded && schedule.automatic }
-  var canAlignBoundary: Bool { !arranging && compact && automaticExpansion && applicationMode && !schedule.trackingMenu }
   var willAutoCollapse: Bool { mode == .expanded && schedule.automatic && seconds > 0 }
   private var tracking: [(NSView, NSTrackingArea)] = []
   private var attachments: [DividerAttachment] = []
@@ -276,17 +288,6 @@ struct DividerSchedule {
       hidden: hidden, owner: owner, always: always) else {
       restoreVisibility("请先将应用加入收起组")
       return false
-    }
-    if plan.hasTargets && !always.isEmpty {
-      let pinned = Set(always.map { $0.lowercased() })
-      if let app = running.first(where: {
-        guard let id = $0.bundleIdentifier, pinned.contains(id.lowercased()) else { return false }
-        return BarVisibilityPlan.needsApplicationsFolder($0.bundleURL)
-      }) {
-        let name = app.localizedName ?? app.bundleIdentifier ?? "常显应用"
-        restoreVisibility("为保留「\(name)」已展开全部。请从 /Applications 启动该应用后再收起。")
-        return false
-      }
     }
     guard visibility.apply(plan, failed: { [weak self] in
       self?.restoreVisibility("无法保证其他图标可见，已展开。可改用下方浮条。")
@@ -912,6 +913,29 @@ struct DividerSchedule {
     replaceAnchor(arrow)
     main.button?.title = ""
     bindControls()
+  }
+
+  // Applying membership does not require a successful synthetic drag. Never
+  // expose the private group while waiting for a stable row or an idle mouse.
+  @discardableResult
+  func applyCompactGroups(grouped: Bool) -> Bool {
+    guard compact else { return false }
+    let action = CompactGroupEdit.action(mode: mode, grouped: grouped)
+    if grouped && !applicationMode { applicationMode = true }
+    switch action {
+    case .none: return true
+    case .release:
+      expand(automatic: false)
+      return true
+    case .startAndCollapse:
+      start()
+      fallthrough
+    case .collapse: collapseIfExpanded()
+    case .refresh:
+      guard refreshVisibility() else { return false }
+      changed?()
+    }
+    return mode == .collapsed
   }
 
   func collapseIfExpanded() {

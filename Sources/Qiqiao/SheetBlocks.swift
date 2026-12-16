@@ -13,6 +13,18 @@ struct SheetBlocks {
   let ranges: [Range<Int>]
   let count: Int
 
+  // The cost of a rich export scales with cell count, not just UTF-8 size.
+  // A sparse range can have tens of thousands of cells in only a few KiB.
+  static func prefersText(_ data: Data) -> Bool {
+    if data.count >= 64 << 10 { return true }
+    var separators = 0
+    for byte in data where byte == 9 || byte == 10 || byte == 13 {
+      separators += 1
+      if separators >= 1024 { return true }
+    }
+    return false
+  }
+
   static func pack(_ data: Data) -> Data? {
     guard data.count <= maxInput, data.count >= 2 << 20,
       data.prefix(65536).contains(9), data.prefix(65536).contains(10) else { return nil }

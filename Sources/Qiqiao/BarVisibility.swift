@@ -6,20 +6,22 @@ struct BarVisibilityPlan: Equatable {
   let allowed: Set<String>
   let hasTargets: Bool
   let excluded: Set<String>
+  fileprivate let pinned: Set<String>
 
-  func protectsItem(bundle: String?, location: URL?) -> Bool {
-    guard let bundle, !bundle.isEmpty else { return false }
-    if excluded.contains(bundle.lowercased()) || bundle.lowercased().hasPrefix("com.apple.") { return true }
-    guard allowed.contains(bundle), let location else { return false }
-    return !Self.needsApplicationsFolder(location)
+  // The system can suppress non-installed extras even when explicitly allowed.
+  // Only offer a replacement for a user-pinned, currently running application.
+  func canSubstitute(_ bundle: String, at location: URL?) -> Bool {
+    guard pinned.contains(bundle.lowercased()), let location else { return false }
+    let path = location.standardizedFileURL.path
+    return !path.hasPrefix("/Applications/") && !path.hasPrefix("/System/Applications/")
   }
 
-  // On macOS 27 even a listed ID may disappear when launched outside
-  // /Applications. Check the running copy, not another installation of the ID.
-  static func needsApplicationsFolder(_ bundle: URL?) -> Bool {
-    guard let bundle else { return false }
-    let path = bundle.standardizedFileURL.path
-    return !path.hasPrefix("/Applications/") && !path.hasPrefix("/System/")
+  // An allowlisted app can run from any location. Check the running identity
+  // before applying and the actual surviving icons afterwards.
+  func protectsItem(bundle: String?) -> Bool {
+    guard let bundle, !bundle.isEmpty else { return false }
+    let id = bundle.lowercased()
+    return excluded.contains(id) || id.hasPrefix("com.apple.") || allowed.contains(bundle)
   }
 
   init?(running: [String], hidden: [String], owner: String, always: [String] = []) {
@@ -30,6 +32,9 @@ struct BarVisibilityPlan: Equatable {
       })
     guard !targets.isEmpty, !owner.isEmpty,
       targets.isDisjoint(with: always.map { $0.lowercased() }) else { return nil }
+    pinned = Set(always.map { $0.lowercased() }.filter {
+      !$0.isEmpty && $0 != protected && !$0.hasPrefix("com.apple.")
+    })
     excluded = targets
     hasTargets = running.contains { targets.contains($0.lowercased()) }
     allowed = Set(
@@ -41,7 +46,8 @@ struct BarVisibilityPlan: Equatable {
   }
 }
 
-@MainActor final class BarVisibility {
+@MainActor final class BarVisibility: NSObject {
+  private(set) var substitutes: [String: NSStatusItem] = [:]
   #if !QIQIAO_STORE
     private static let framework = dlopen(
       "/System/Library/PrivateFrameworks/MenuBarClientCore.framework/MenuBarClientCore", RTLD_NOW)
@@ -50,6 +56,72 @@ struct BarVisibilityPlan: Equatable {
     private var request = UUID()
     private var plan: BarVisibilityPlan?
     private var audit: Task<Void, Never>?
+    private var substituteCheck: Task<Void, Never>?
+    private var sources: [String: Target] = [:]
+
+    private func removeSubstitutes(except retained: Set<String> = []) {
+      for key in Set(substitutes.keys).subtracting(retained) {
+        if let item = substitutes.removeValue(forKey: key) { NSStatusBar.system.removeStatusItem(item) }
+        sources[key] = nil
+      }
+    }
+
+    private func reconcile(_ next: BarVisibilityPlan) {
+      substituteCheck?.cancel()
+      guard !next.pinned.isEmpty else { removeSubstitutes(); return }
+      let candidates = NSWorkspace.shared.runningApplications.compactMap { app -> Target? in
+        guard let id = app.bundleIdentifier, next.pinned.contains(id.lowercased()),
+          !app.isTerminated, app.activationPolicy != .prohibited,
+          next.canSubstitute(id, at: app.bundleURL), let launched = app.processStartDate else { return nil }
+        return Target(pid: app.processIdentifier, name: app.localizedName ?? id, detail: "",
+          appOnly: true, bundle: id, launched: launched)
+      }
+      removeSubstitutes(except: Set(candidates.map(\.bundle)))
+      guard !candidates.isEmpty else { return }
+      substituteCheck = Task { [weak self] in
+        let scanner = Desktop()
+        for delay in [180, 600] {
+          do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+          let visible = await scanner.placementRows(candidates)
+          guard let self, !Task.isCancelled, plan == next, AXIsProcessTrusted() else { return }
+          let missing = candidates.filter { app in
+            !visible.contains(where: { $0.bundle == app.bundle }) &&
+              NSRunningApplication(processIdentifier: app.pid)?.processStartDate == app.launched
+          }
+          removeSubstitutes(except: Set(missing.map(\.bundle)))
+          var handled = Set<String>()
+          for app in missing where handled.insert(app.bundle).inserted {
+            if let existing = sources[app.bundle], existing.pid == app.pid,
+              existing.launched == app.launched { continue }
+            if let old = substitutes.removeValue(forKey: app.bundle) { NSStatusBar.system.removeStatusItem(old) }
+            sources[app.bundle] = app
+            let item = NSStatusBar.system.statusItem(withLength: 24)
+            substitutes[app.bundle] = item
+            let icon = NSRunningApplication(processIdentifier: app.pid)?.icon?.copy() as? NSImage
+            icon?.size = NSSize(width: 18, height: 18)
+            item.button?.image = icon ?? NSImage(systemSymbolName: "app", accessibilityDescription: app.name)
+            item.button?.toolTip = app.name + " · 七巧备用入口"
+            item.button?.setAccessibilityLabel(app.name)
+            item.button?.target = self
+            item.button?.action = #selector(openPinned(_:))
+          }
+        }
+      }
+    }
+
+    @objc private func openPinned(_ sender: NSStatusBarButton) {
+      guard let key = substitutes.first(where: { $0.value.button === sender })?.key,
+        let app = sources[key] else { return }
+      Task {
+        let scanner = Desktop()
+        let rows = await scanner.scan([app], bar: true)
+        guard sources[key]?.id == app.id, let running = NSRunningApplication(processIdentifier: app.pid),
+          running.bundleIdentifier == key, running.processStartDate == app.launched else { return }
+        if rows.count == 1, await scanner.perform(rows[0], bar: true, input: nil) { return }
+        // Never guess which of several extras to press.
+        if sources[key]?.id == app.id { _ = running.activate() }
+      }
+    }
 
     // Inspect only status-item geometry and ownership. Window numbers may change
     // when a status item moves, so compare counts per surviving process.
@@ -65,9 +137,10 @@ struct BarVisibilityPlan: Equatable {
           let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else { continue }
         // An unknown or unlisted neighbour cannot be preserved by an allowlist.
         // Refuse before changing the system bar, even for ungrouped items.
-        guard plan.protectsItem(bundle: app.bundleIdentifier, location: app.bundleURL),
+        guard plan.protectsItem(bundle: app.bundleIdentifier),
           let id = app.bundleIdentifier else { return nil }
         if id.lowercased().hasPrefix("com.apple.") || plan.excluded.contains(id.lowercased()) { continue }
+        if plan.canSubstitute(id, at: app.bundleURL) && AXIsProcessTrusted() { continue }
         counts[pid, default: 0] += 1
       }
       return counts
@@ -79,6 +152,9 @@ struct BarVisibilityPlan: Equatable {
     }
 
     func clear() {
+      substituteCheck?.cancel()
+      substituteCheck = nil
+      removeSubstitutes()
       audit?.cancel()
       audit = nil
       request = UUID()
@@ -98,7 +174,11 @@ struct BarVisibilityPlan: Equatable {
         clear()
         return true
       }
-      if next == plan { return true }
+      if next == plan {
+        // Even with an unchanged allowlist a pinned process can exit or relaunch.
+        if deadline == nil { reconcile(next) }
+        return true
+      }
       let create = NSSelectorFromString("initWithAllowedSystemItems:allowedBundleIdentifiers:")
       let start = NSSelectorFromString("activateWithConfiguration:completionHandler:")
       let stop = NSSelectorFromString("invalidate")
@@ -151,6 +231,7 @@ struct BarVisibilityPlan: Equatable {
           if ok {
             self.release(self.previous)
             self.previous = nil
+            self.reconcile(next)
             guard !before.isEmpty else { return }
             self.audit = Task { [weak self] in
               for delay in [150, 350, 600] {

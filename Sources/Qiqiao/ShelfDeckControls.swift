@@ -12,6 +12,7 @@ struct ShelfPageMenu: View {
   var body: some View {
     let page = model.deck.current
     let id = page.id
+    let closed = model.deck.recentlyClosed
     Menu {
       Button("新建暂存架") { model.changeShelf(id) { try $0.create() } }
         .disabled(model.deck.pages.count >= ShelfDeck.maxPages)
@@ -63,9 +64,20 @@ struct ShelfPageMenu: View {
           if model.changeShelf(id, { try $0.undo() }) { model.say("已还原两个架中的项目") }
         }
       }
-      Button("重新打开最近关闭的架") {
-        model.changeShelf(id) { try $0.reopen() }
-      }.disabled(!model.deck.canReopen)
+      if let latest = closed.first {
+        Button("重新打开「\(latest.name)」 · \(latest.count) 项") {
+          model.changeShelf(id) { try $0.reopen(latest.id) }
+        }.disabled(!model.deck.canReopen)
+        if closed.count > 1 {
+          Menu("更早关闭的架") {
+            ForEach(Array(closed.enumerated().dropFirst()), id: \.element.id) { index, item in
+              Button("\(index + 1). \(item.name) · \(item.count) 项") {
+                model.changeShelf(id) { try $0.reopen(item.id) }
+              }
+            }
+          }.disabled(!model.deck.canReopen)
+        }
+      }
       Button("关闭此架…") { closing = id }.disabled(page.pinned)
     } label: {
       Text(page.name).lineLimit(1).truncationMode(.middle)

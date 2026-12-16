@@ -88,3 +88,76 @@ extension ScanLines {
     return shift
   }
 }
+
+extension ScanLines {
+  // Binary landmarks lose the small differences between cards with the
+  // same layout. Keep exact grayscale slices only for this last attempt.
+  // Repeated rows (including dividers) cannot vote for a displacement.
+  private func distinctRows() throws -> [ArraySlice<UInt8>: Int] {
+    let n = Self.columns
+    var index = [ArraySlice<UInt8>: Int](minimumCapacity: height)
+    for y in 0..<height {
+      if y.isMultiple(of: 128) { try Task.checkCancellation() }
+      let row = pixels[(y * n + 2)..<((y + 1) * n - 2)]
+      guard let first = row.first, row.contains(where: { abs(Int(first) - Int($0)) >= 12 }) else { continue }
+      if index.updateValue(y, forKey: row) != nil { index[row] = -1 }
+    }
+    return index
+  }
+
+  func distinctRowOffset(to other: ScanLines) throws -> Int? {
+    guard height == other.height else { throw StitchError.changedSize }
+    let a = try distinctRows(), b = try other.distinctRows()
+    var votes = [Int: Int]()
+    var stationary = 0
+    for (key, y) in a where y >= 0 {
+      guard let z = b[key], z >= 0 else { continue }
+      if y == z {
+        stationary += 1
+        continue
+      }
+      votes[y - z, default: 0] += 1
+    }
+    guard let (shift, count) = votes.max(by: { $0.value < $1.value }),
+      count >= 24, stationary * 2 < count, votes.allSatisfy({ $0.key == shift || $0.value * 4 < count })
+    else { return nil }
+    let overlap = height - abs(shift)
+    guard overlap >= max(96, height / 3) else { return nil }
+    let edge = min(height / 8, overlap / 5)
+    let span = overlap - 2 * edge
+    var support = 0, zones = 0
+    for (key, y) in a where y >= 0 {
+      guard let z = b[key], z >= 0, y - z == shift else { continue }
+      let row = min(y, z) - edge
+      guard row >= 0, row < span else { continue }
+      support += 1
+      zones |= 1 << (row * 4 / span)
+    }
+    guard support >= 16, zones.nonzeroBitCount >= 3 else { return nil }
+    // A badge may repaint, but all differences must fit inside one narrow
+    // strip. Require broad texture outside any isolated moving widget.
+    let n = Self.columns
+    var changed = 0, left = n, right = -1
+    var texture: UInt64 = 0
+    for y in edge..<(overlap - edge) {
+      if y.isMultiple(of: 128) { try Task.checkCancellation() }
+      let i = (y + max(0, shift)) * n, j = (y + max(0, -shift)) * n
+      var mismatch = false
+      for x in 2..<(n - 2) where pixels[i + x] != other.pixels[j + x] {
+        mismatch = true
+        left = min(left, x)
+        right = max(right, x)
+      }
+      if mismatch {
+        changed += 1
+      } else {
+        for x in 2..<(n - 2) where abs(Int(pixels[i + x]) - Int(pixels[i + x - n])) > 12 {
+          texture |= 1 << x
+        }
+      }
+      guard right - left + 1 <= n / 8, changed * 3 <= span else { return nil }
+    }
+    guard texture.nonzeroBitCount >= n / 3 else { return nil }
+    return shift
+  }
+}

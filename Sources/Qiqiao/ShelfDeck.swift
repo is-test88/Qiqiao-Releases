@@ -150,6 +150,15 @@ struct ShelfDeck: Sendable {
   }
 
   var canReopen: Bool { !closed.isEmpty && pages.count < Self.maxPages }
+  // Menus can outlive the archive. Never capture file scopes or temporary contents there.
+  struct ClosedPage: Identifiable, Equatable {
+    let id: UUID
+    let name: String
+    let count: Int
+  }
+  var recentlyClosed: [ClosedPage] {
+    closed.reversed().map { ClosedPage(id: $0.id, name: $0.name, count: $0.shelf.urls.count) }
+  }
   var canUndo: Bool { previous != nil }
 
   mutating func create() throws {
@@ -191,9 +200,13 @@ struct ShelfDeck: Sendable {
     }
   }
 
-  mutating func reopen() throws {
+  mutating func reopen(_ id: UUID? = nil) throws {
     guard pages.count < Self.maxPages else { throw Failure.limit }
-    guard var page = closed.popLast() else { throw Failure.archive }
+    guard let requested = id ?? closed.last?.id else { throw Failure.archive }
+    guard let index = closed.lastIndex(where: { $0.id == requested }) else {
+      throw Failure.unavailable
+    }
+    var page = closed.remove(at: index)
     if !page.shelf.urls.isEmpty { fileRevision = UUID() }
     page.name = Self.available(page.name, excluding: pages)
     pages.append(page)

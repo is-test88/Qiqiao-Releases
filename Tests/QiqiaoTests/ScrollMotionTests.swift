@@ -48,6 +48,62 @@ import Testing
   #expect((0..<3600).allSatisfy { memcmp(left + $0 * 2880, right + $0 * 2880, 708 * 4) == 0 })
 }
 
+// A real PNG hand-off, larger than the inline image limit. Use an isolated
+// board and replace its content before acting on the copy notification.
+@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["QQ_LONG_HANDOFF"] == "1"))
+func longScreenshotToShelfDoesNotReadOrRewriteClipboard() async throws {
+  _ = NSApplication.shared
+  let source = try page(height: 30_600)
+  let model = Model()
+  let board = NSPasteboard.withUniqueName()
+  let session = LongCapture(model: model, screen: try #require(NSScreen.main))
+  model.scrolling = session
+  model.busy = true
+  defer { session.close(); model.shotResult.close(); board.releaseGlobally() }
+  var destinations: [UUID] = []
+  model.floatShelf = { destinations.append($0) }
+  for y in Array(stride(from: 1500, through: 0, by: -250))
+    + Array(stride(from: 250, through: 30_000, by: 250)) {
+    _ = try await session.collect(viewport(source, y)) { true }
+  }
+  try #require(session.stitch.height == source.height)
+  let task = try #require(session.finish(.copy(ShotClipboard(board))))
+  await task.value
+  let png = try #require(board.data(forType: .png))
+  let rep = try #require(NSBitmapImageRep(data: png))
+  #expect(rep.pixelsHigh == source.height && rep.pixelsWide == source.width)
+  #expect(model.editing == nil && model.scrolling == nil && !model.busy)
+  board.clearContents()
+  try #require(board.setString("另一份内容", forType: .string))
+  let revision = board.changeCount
+  model.shotResult.shelveCopiedShot()
+  model.shotResult.shelveCopiedShot()
+  await model.contentTask?.value
+  #expect(destinations == [model.deck.selected])
+  try #require(model.shelf.urls.count == 1)
+  let file = try #require(model.shelf.urls.first)
+  #expect(try Data(contentsOf: file) == png)
+  #expect(!model.deck.snapshotForStorage(includingContent: true).files.contains(file))
+  #expect(board.changeCount == revision && board.string(forType: .string) == "另一份内容")
+}
+
+@MainActor @Test func screenshotOfferCannotFollowShelfSwitchOrReappearAfterDismissal() throws {
+  _ = NSApplication.shared
+  let model = Model()
+  defer { model.shotResult.close() }
+  let png = try Flatten.encodePNG(page(height: 60))
+  model.shotResult.copied("已复制截图", png: png, model: model)
+  let previous = model.deck.selected
+  try model.deck.create()
+  try model.deck.select(previous)
+  model.shotResult.shelveCopiedShot()
+  #expect(model.contentTask == nil)
+  model.shotResult.copied("已复制截图", png: png, model: model)
+  model.shotResult.close()
+  model.shotResult.shelveCopiedShot()
+  #expect(model.contentTask == nil && model.shelf.urls.isEmpty)
+}
+
 // Only the synthetic window is included in this optional live ScreenCaptureKit test.
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["QQ_LIVE_SCROLL"] == "1"))
 func scrollBurstLiveWindow() async throws {

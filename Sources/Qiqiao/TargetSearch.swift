@@ -18,11 +18,25 @@ final class TargetNameIndex {
     }
   }
 
-  static func titleMatches(_ title: String, term: String) -> Bool {
-    guard !term.isEmpty, term.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) }),
-      title.unicodeScalars.contains(where: { (0x3400...0x9fff).contains($0.value) }) else { return false }
-    let value = Spelling(String(title.prefix(256)))
-    return value.full.contains(term.lowercased()) || value.initials.contains(term.lowercased())
+  // A single query may combine the application, a title fragment and initials.
+  // Transliterate each real title at most once per row and never cache it.
+  func cycleMatches(_ row: Target, terms: [String]) -> Bool {
+    var title: Spelling?
+    for term in terms {
+      if row.matches(term, index: self) { continue }
+      guard !row.appOnly, row.hasWindowTitle,
+        term.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) })
+      else { return false }
+      if title == nil {
+        let prefix = row.detail.prefix(256)
+        guard prefix.unicodeScalars.contains(where: { (0x3400...0x9fff).contains($0.value) })
+        else { return false }
+        title = Spelling(String(prefix))
+      }
+      let key = term.lowercased()
+      guard let title, title.full.contains(key) || title.initials.contains(key) else { return false }
+    }
+    return true
   }
 
   func reset() { spellings.removeAll() }

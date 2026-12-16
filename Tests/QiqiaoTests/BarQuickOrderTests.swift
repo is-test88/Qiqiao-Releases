@@ -106,3 +106,22 @@ struct BarQuickOrderTests {
     #expect(entries["arrOfForEverHidden"] == ["私密 >>> h"])
   }
 }
+
+@Test func barOwnerIsAlwaysVisibleEvenInStaleRulesAndDuringCollection() throws {
+  let owner = "io.github.is-test88.Qiqiao"
+  let row = Target(pid: 1, name: "七巧", detail: "", appOnly: false, bundle: owner)
+  let rules = BarRules(["arrOfAlwaysDisplay": ["A >>> a", "七巧 >>> " + owner]])
+  for destination in [BarSection.ordinary, .privateItems] {
+    #expect(try rules.moving(bundle: owner.uppercased(), name: "七巧", to: destination) == rules)
+    #expect(try rules.placing(row, in: destination, before: nil, visible: []) == rules)
+  }
+  #expect(try BarRules().collecting([row]).normal.isEmpty)
+  let old = BarRules(["arrOfForEverHidden": ["七巧 >>> " + owner.uppercased(), "B >>> b"],
+                      "arrOfNormalHidden": ["七巧 >>> " + owner],
+                      "arrOfAlwaysDisplay": ["A >>> a", "七巧 >>> " + owner]])
+  let repaired = try BarRules.decode(old.encoded())
+  #expect(repaired.always == ["a", owner])
+  #expect(repaired.hidden == ["b"])
+  #expect(repaired.normal.isEmpty)
+  #expect(try repaired.reordered(bundle: owner, by: -1).always == [owner, "a"])
+}

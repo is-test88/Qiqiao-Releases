@@ -28,7 +28,8 @@ func spreadsheetStress() async throws {
     precondition(result == 0)
     return "bytes=\(stats.ri_phys_footprint) peak=\(stats.ri_lifetime_max_phys_footprint)"
   }
-  for (rows, cols, value, rich) in [(20000, 200, "42", true), (20000, 200, "42", false),
+  for (rows, cols, value, rich) in [(2150, 29, "42", true), (2150, 29, "数据", true),
+    (20000, 200, "42", true), (20000, 200, "42", false),
     (20000, 100, "数据", true), (20000, 200, "mixed", true), (30000, 300, "12345", true), (50000, 300, "数据", false)] {
     let producer = Process()
     let pipe = Pipe()
@@ -61,11 +62,19 @@ func spreadsheetStress() async throws {
     let parts = await Clip.observe(name: board.name.rawValue, version: version, sourceID: "com.microsoft.Excel")
     let read = start.duration(to: .now)
     if let parts, let clip = Clip.assemble(parts, source: "Microsoft Excel") {
-      let sheet = try #require(clip.sheetBlocks)
-      #expect(sheet.count == size)
-      #expect(clip.size < size)
+      if size >= 2 << 20 {
+        let sheet = try #require(clip.sheetBlocks)
+        #expect(sheet.count == size)
+        #expect(clip.size < size)
+        #expect(sheet.block(sheet.ranges.count - 1)?.suffix(4) == Data("97\r\n".utf8))
+      } else {
+        let output = NSPasteboard.withUniqueName()
+        defer { output.releaseGlobally() }
+        #expect(clip.restore(to: output))
+        #expect(output.data(forType: .string) == board.data(forType: .string))
+        #expect(clip.size == size)
+      }
       #expect(ClipKind.text.includes(clip))
-      #expect(sheet.block(sheet.ranges.count - 1)?.suffix(4) == Data("97\r\n".utf8))
       var history = History()
       let add = ContinuousClock.now
       #expect((history.add(clip)) == true)
@@ -170,4 +179,50 @@ func spreadsheetStress() async throws {
   let search = ClipSearch()
   #expect(await search.find("resume", entries: [clip], generation: 1) == [clip.id])
   #expect(await search.find("notpresent", entries: [clip], generation: 1).isEmpty)
+}
+
+@MainActor @Test func spreadsheetMediumRangeSkipsExpensiveRenderingsAndRecordsAllCells() async throws {
+  let board = NSPasteboard.withUniqueName()
+  let restored = NSPasteboard.withUniqueName()
+  let defaults = UserDefaults(suiteName: UUID().uuidString)!
+  let model = Model(clipDefaults: defaults)
+  defer { model.record(false); board.releaseGlobally(); restored.releaseGlobally() }
+  model.startWatching(board, trackForeground: true) { ("com.microsoft.Excel", "Excel") }
+  let row = (1...29).map(String.init).joined(separator: "\t")
+  let text = (1...2150).map { "\($0)-" + row }.joined(separator: "\r\n") + "\r\n"
+  let bytes = Data(text.utf8)
+  #expect(bytes.count < 2 << 20)
+  let item = NSPasteboardItem()
+  try #require(item.setData(bytes, forType: .string))
+  try #require(item.setData(Data(repeating: 42, count: 17 << 20), forType: .tiff))
+  board.clearContents()
+  try #require(board.writeObjects([item]))
+  let stamp = board.changeCount
+  for _ in 0..<100 where model.history.entries.isEmpty { try await Task.sleep(for: .milliseconds(15)) }
+  #expect(board.changeCount == stamp)
+  #expect(board.data(forType: .string) == bytes)
+  let clip = try #require(model.history.entries.first)
+  #expect(clip.parts[0].count == 1)
+  #expect(clip.restore(to: restored))
+  #expect(restored.data(forType: .string) == bytes)
+  #expect(model.history.entries.count == 1)
+}
+
+@MainActor @Test func spreadsheetAlternateTextFlavorsKeepSparseCellsAfterAppSwitch() throws {
+  let text = String(repeating: "甲\t\t乙\r\n", count: 500)
+  let expected = Data(text.utf8)
+  #expect(expected.count < 64 << 10)
+  for (type, encoding) in [("public.utf16-plain-text", String.Encoding.utf16LittleEndian),
+    ("public.utf16-external-plain-text", .utf16), ("public.tab-separated-values-text", .utf8)] {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let item = NSPasteboardItem()
+    let input = try #require(text.data(using: encoding))
+    try #require(item.setData(input, forType: .init(type)))
+    try #require(item.setData(Data([1]), forType: .init("com.microsoft.biff8")))
+    try #require(item.setData(Data("<table></table>".utf8), forType: .html))
+    try #require(board.writeObjects([item]))
+    let parts = try #require(Clip.payload(board, version: board.changeCount, sourceID: "com.apple.TextEdit"))
+    #expect(parts == [[NSPasteboard.PasteboardType.string.rawValue: expected]])
+  }
 }

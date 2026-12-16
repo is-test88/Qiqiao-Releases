@@ -291,12 +291,10 @@ private struct ShelfCornerScreen: View {
 }
 
 struct WheelSampleTape: View {
-  let feel: WheelFeel
-  let tuning: WheelTuning
   var width: CGFloat = 248
   var height: CGFloat = 155
   var body: some View {
-    WheelTapeSurface(feel: feel, tuning: tuning, spacing: width >= 380 ? 128 : 200)
+    WheelTapeSurface(spacing: width >= 380 ? 128 : 200)
       .frame(width: width, height: height)
       .background(Color.studioPanel)
       .overlay {
@@ -335,16 +333,9 @@ enum WheelTapePattern {
 }
 
 private struct WheelTapeSurface: NSViewRepresentable {
-  let feel: WheelFeel
-  let tuning: WheelTuning
   let spacing: CGFloat
   func makeNSView(context: Context) -> Tape { Tape(frame: .zero) }
   func updateNSView(_ view: Tape, context: Context) {
-    if view.feel != feel || view.tuning != tuning {
-      view.stop()
-      view.feel = feel
-      view.tuning = tuning
-    }
     if view.spacing != spacing {
       view.reset(spacing: spacing)
       view.needsDisplay = true
@@ -355,52 +346,18 @@ private struct WheelTapeSurface: NSViewRepresentable {
     override var isFlipped: Bool { true }
     var spacing: CGFloat = 200
     var offset = CGPoint.zero
-    var feel = WheelFeel.standard
-    var tuning = WheelTuning()
-    private var xMotion = WheelMotion(), yMotion = WheelMotion()
-    private var link: CADisplayLink?
     private let places = ["山麓", "松林", "溪谷", "湖面", "浅滩", "灯塔", "海岸"]
     private let times = ["拂晓", "晨光", "正午", "午后", "黄昏", "入夜"]
     private let numbers = (1...99).map { String(format: "    %02d", $0) }
     func reset(spacing: CGFloat) {
-      stop()
       self.spacing = spacing
       offset = .zero
     }
-    func stop() {
-      link?.invalidate()
-      link = nil
-      xMotion = WheelMotion()
-      yMotion = WheelMotion()
-    }
-    override func viewWillMove(toWindow newWindow: NSWindow?) {
-      if newWindow == nil { stop() }
-      super.viewWillMove(toWindow: newWindow)
-    }
     override func scrollWheel(with event: NSEvent) {
-      // Precise events already include trackpad momentum or our wheel filter.
-      let precise = event.hasPreciseScrollingDeltas
-      let scale: CGFloat = precise ? 1 : 36 * CGFloat(tuning.gain) / 100
-      let dx = event.scrollingDeltaX * scale, dy = event.scrollingDeltaY * scale
-      if precise || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-        stop()
-        move(dx, dy)
-        return
-      }
-      let now = CACurrentMediaTime()
-      xMotion.add(Int(dx.rounded()), at: now)
-      yMotion.add(Int(dy.rounded()), at: now)
-      if link == nil {
-        link = displayLink(target: self, selector: #selector(step(_:)))
-        link?.add(to: .main, forMode: .common)
-      }
-    }
-    @objc private func step(_ sender: CADisplayLink) {
-      let now = CACurrentMediaTime()
-      let dx = xMotion.take(at: now, feel: feel, tuning: tuning)
-      let dy = yMotion.take(at: now, feel: feel, tuning: tuning)
-      move(CGFloat(dx), CGFloat(dy))
-      if xMotion.remaining == 0 && yMotion.remaining == 0 { stop() }
+      // Observe the actual routed event. Applying the global speed or easing
+      // here would falsely show smoothing even when rules bypass this app.
+      let scale: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 36
+      move(event.scrollingDeltaX * scale, event.scrollingDeltaY * scale)
     }
     private func move(_ dx: CGFloat, _ dy: CGFloat) {
       guard dx != 0 || dy != 0 else { return }

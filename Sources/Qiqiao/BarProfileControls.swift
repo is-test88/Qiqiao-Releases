@@ -156,10 +156,11 @@ struct BarEntryChoices: View {
   var allowRemoval = false
   func edit(_ destination: BarSection, revision: UUID, _ transform: (BarRules) throws -> BarRules) {
     let c = model.catalog
+    guard destination == .always || !BarRules.isOwner(row.bundle) else { return }
     c.refreshBarAccessIfNeeded()
     guard model.tab == .bar, !model.settings, model.query.isEmpty, c.isBar, !c.loading,
       c.collectionPlan == nil, !c.barStorage.blocksList, c.barLibrary.revision == revision,
-      (c.rows.contains(where: { $0.id == row.id }) || (row.id == c.barAnchor.id && destination == .always))
+      (c.rows.contains(where: { $0.id == row.id }) || row.id == c.barAnchor.id)
     else {
       model.say("列表已更新，请重新选择")
       return
@@ -198,9 +199,9 @@ struct BarEntryChoices: View {
       } label: {
         if section == current { Label(section.rawValue, systemImage: "checkmark") }
         else { Text(section.rawValue) }
-      }.disabled(section == current && rules.contains(bundle))
+      }.disabled(BarRules.isOwner(bundle) || (section == current && rules.contains(bundle)))
     }
-    if allowRemoval && rules.contains(bundle) {
+    if allowRemoval && !BarRules.isOwner(bundle) && rules.contains(bundle) {
       Divider()
       Button("恢复默认显示") {
         edit(.always, revision: revision) { $0.removing(bundle: bundle) }

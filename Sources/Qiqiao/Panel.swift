@@ -1514,12 +1514,13 @@ struct Panel: View {
         Label(wheelHint(wheel), systemImage: "exclamationmark.circle")
           .foregroundStyle(Color.studioDetail).fixedSize(horizontal: false, vertical: true)
       }
-      let state = wheel.trial.remaining > 0 ? "试滚中，打开开关即可保留"
+      let state = wheel.waitingForMouseTool ? "已暂停 · 等待其他工具退出"
+        : wheel.trial.remaining > 0 ? "试滚中，打开开关即可保留"
         : wheel.changedPreset && !wheel.damagedPreset ? "设置未保存"
-        : wheel.enabled ? (wheel.rules.allowlist ? "仅指定应用" : "全局生效") : "使用系统滚动"
+        : wheel.enabled ? (wheel.rules.allowlist ? "仅指定应用" : "已开启") : "使用系统滚动"
       StudioRow("滚轮增强", state) {
         Toggle("滚轮增强", isOn: Binding(
-          get: { wheel.enabled && wheel.trial.remaining == 0 },
+          get: { wheel.enhancementRequested },
           set: { enabled in
             if enabled {
               if wheel.trial.remaining > 0 { wheel.keepTrial() }
@@ -1527,7 +1528,7 @@ struct Panel: View {
               refreshWheelAccess()
             } else { wheel.disableEnhancement() }
           }))
-          .labelsHidden().toggleStyle(ClaySwitch(hideLabel: true)).disabled(!wheel.enabled && (wheel.damagedPreset || !wheelAuthorized))
+          .labelsHidden().toggleStyle(ClaySwitch(hideLabel: true)).disabled(!wheel.enhancementRequested && (wheel.damagedPreset || !wheelAuthorized))
           .panelHint(wheel.trial.remaining > 0 ? "保留试滚设置" : wheel.enabled ? "恢复系统滚动" : "开启滚轮增强")
       }.padding(.horizontal, 16).padding(.vertical, 12).workspaceSurface()
       HStack(alignment: .top, spacing: 14) {
@@ -1536,7 +1537,7 @@ struct Panel: View {
         }.frame(minWidth: 0, maxWidth: .infinity)
         WorkspaceGroup(wheel.trial.remaining > 0 ? "在这里试滚" : "滚动预览") {
           wheelTestArea
-          if !wheel.enabled || wheel.trial.remaining > 0 {
+          if !wheel.enhancementRequested {
             HStack {
               if wheel.trial.remaining > 0 { wheelKeep }
               Spacer(minLength: 0)
@@ -1605,8 +1606,7 @@ struct Panel: View {
 
   @ViewBuilder private var wheelTestArea: some View {
     GeometryReader { area in
-      WheelSampleTape(feel: model.wheel.feel, tuning: model.wheel.tuning,
-        width: area.size.width, height: area.size.height)
+      WheelSampleTape(width: area.size.width, height: area.size.height)
     }.frame(minHeight: 155)
   }
 
@@ -1654,10 +1654,17 @@ struct Panel: View {
 
   private func wheelHint(_ wheel: Wheel) -> String {
     if wheel.damagedPreset { return "已保存的设置无法读取，鼠标增强保持关闭。请点「恢复设置」。" }
+    if wheel.waitingForMouseTool { return "其他鼠标增强工具退出后会自动恢复。关闭上方开关可取消。" }
     if let message = wheel.recovery { return message }
     if !wheel.enabled && !wheelAuthorized {
       if AppEnvironment.sandboxed { return "可先设置规则。沙盒可能限制滚轮控制，授权后仍需试滚。" }
       return "在辅助功能中允许七巧，找不到时点「＋」添加。授权后需手动试滚。"
+    }
+    if wheel.enabled, let feedback = wheel.lastFeedback {
+      let device = wheel.lastWheelDevice.map { $0 + " · " } ?? ""
+      let note = wheel.trial.remaining > 0 ? " · 离开或超时将恢复" :
+        wheel.deviceProfiles.isEmpty ? "" : " · 休眠后需重新试滚"
+      return "上次滚轮 · " + device + feedback.message + note
     }
     if wheel.enabled && !wheel.deviceProfiles.isEmpty {
       let source = wheel.lastWheelDevice ?? "未匹配设备 · 保留系统滚动"
@@ -1669,7 +1676,7 @@ struct Panel: View {
     if wheel.rules.allowlist {
       return wheel.enabled ? "仅列表内的前台应用生效 · 其他应用使用系统滚动" : "尚未开启 · 开启后仅对列表内的前台应用生效"
     }
-    return wheel.enabled ? "关闭滚轮增强即可恢复系统滚动。" : "试滚只在本页生效，开启滚轮增强后可在其他应用使用。"
+    return wheel.enabled ? "关闭滚轮增强即可恢复系统滚动。" : "反向和平滑设置尚未生效。请打开上方「滚轮增强」，或先试滚 10 秒。"
   }
   private func confirmCollection(_ plan: BarCollectPlan) {
     let catalog = model.catalog

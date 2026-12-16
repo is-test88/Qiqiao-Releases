@@ -101,26 +101,56 @@ struct Clip: Identifiable, Codable, Sendable {
         .contains { tag.lowercased().contains($0) }
     }
   }
-  // NSPasteboardItem.data bridges the entire range into another allocation
-  // before we can check the size. Read the single UTF-8 flavor directly and
-  // reject oversized buffers before bridging. The caller rechecks ownership.
-  private static func sheetText(_ board: NSPasteboard, limit: Int) -> Data? {
+  private static let tsv = NSPasteboard.PasteboardType("public.tab-separated-values-text")
+  private static let utf16 = NSPasteboard.PasteboardType("public.utf16-plain-text")
+  private static let externalUTF16 = NSPasteboard.PasteboardType("public.utf16-external-plain-text")
+
+  // AppKit may advertise synthesized UTF-8 even when the raw pasteboard only
+  // contains UTF-16. Read the original flavor if the UTF-8 lookup misses.
+  private static func sheetText(_ board: NSPasteboard, types: [NSPasteboard.PasteboardType],
+                                limit: Int) -> Data? {
     var reference: Pasteboard?
     var identifier: PasteboardItemID?
-    var buffer: CFData?
     guard PasteboardCreate(board.name.rawValue as CFString, &reference) == noErr,
       let reference, PasteboardGetItemIdentifier(reference, 1, &identifier) == noErr,
-      let identifier,
-      PasteboardCopyItemFlavorData(
-        reference, identifier, NSPasteboard.PasteboardType.string.rawValue as CFString, &buffer
-      ) == noErr, let buffer, CFDataGetLength(buffer) <= limit
-    else { return nil }
+      let identifier else { return nil }
+    for type in [NSPasteboard.PasteboardType.string, tsv, utf16, externalUTF16] where types.contains(type) {
+      var buffer: CFData?
+      guard PasteboardCopyItemFlavorData(reference, identifier, type.rawValue as CFString,
+        &buffer) == noErr, let buffer else { continue }
+      guard CFDataGetLength(buffer) <= limit else { return nil }
+      let data = sheetBytes(buffer)
+      if type == .string || type == tsv { return data }
+      let encoding: String.Encoding = type == externalUTF16 ? .utf16 : .utf16LittleEndian
+      guard let text = String(data: data, encoding: encoding), text.utf8.count <= limit else { return nil }
+      return Data(text.utf8)
+    }
+    return nil
+  }
+
+  private static func sheetBytes(_ buffer: CFData) -> Data {
     // Bridge-free, read-only view for the packer. A CFData -> Data cast here
     // copies the whole sheet before compression on macOS.
     let count = CFDataGetLength(buffer)
     guard count > 0, let bytes = CFDataGetBytePtr(buffer) else { return Data() }
     return Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: bytes), count: count,
       deallocator: .custom { _, _ in withExtendedLifetime(buffer) {} })
+  }
+
+  // Inspect only advertised identifiers. During a fast app switch the foreground
+  // process may already have changed by the time the poll sees the copy.
+  private static func isSheet(_ source: String, _ board: NSPasteboard) -> Bool {
+    if ["com.microsoft.excel", "com.apple.iwork.numbers"].contains(source.lowercased()) {
+      return true
+    }
+    return board.types?.contains {
+      // A tabular provider can outlive its source window and offer no private
+      // Excel tags. Never request its rich previews just to identify the grid.
+      if $0 == tsv { return true }
+      let tag = $0.rawValue.lowercased()
+      return tag.hasPrefix("com.microsoft.excel.") || tag.hasPrefix("com.microsoft.biff")
+        || tag == "org.openxmlformats.spreadsheetml.sheet"
+    } == true
   }
 
   // An empty list means that the owner cleared the board but hasn't published yet.
@@ -131,8 +161,7 @@ struct Clip: Identifiable, Codable, Sendable {
     guard items.count <= 64, items.allSatisfy({ safe($0.types.map(\.rawValue)) }) else { return nil }
     // A range can advertise several expensive lazy renderings of the same cells.
     // Select a complete TSV representation before asking the owner for any of them.
-    let sheet = items.count == 1 && ["com.microsoft.excel", "com.apple.iwork.numbers"]
-      .contains(sourceID.lowercased())
+    let sheet = items.count == 1 && isSheet(sourceID, board)
     var parts: [Part] = []
     var remaining = 16 * 1024 * 1024
     for item in items {
@@ -142,26 +171,30 @@ struct Clip: Identifiable, Codable, Sendable {
         return nil
       }
       var part: Part = [:]
-      for type in supported where types.contains(type) {
+      let alternateText = sheet && !types.contains(.color)
+        && types.contains { $0 == tsv || $0 == utf16 || $0 == externalUTF16 }
+      for type in supported where types.contains(type) || (type == .string && alternateText) {
         guard board.changeCount == version else { return nil }
         let value = sheet && type == .string
-          ? sheetText(board, limit: SheetBlocks.maxInput) : item.data(forType: type)
+          ? sheetText(board, types: types, limit: SheetBlocks.maxInput) : item.data(forType: type)
         if sheet, type == .string, let value,
           !types.contains(.fileURL), !types.contains(.URL), !types.contains(.color),
-          let packed = SheetBlocks.pack(value) {
-          return board.changeCount == version ? [[SheetBlocks.tag: packed]] : nil
+          !value.isEmpty {
+          if let packed = SheetBlocks.pack(value) {
+            return board.changeCount == version ? [[SheetBlocks.tag: packed]] : nil
+          }
+          // Rendering a bitmap or HTML can block the *source* application, even
+          // when requested in a helper process. Never request it for a large grid.
+          if SheetBlocks.prefersText(value) {
+            guard value.count <= remaining, String(validating: value, as: UTF8.self) != nil,
+              board.changeCount == version else { return nil }
+            return [[type.rawValue: value]]
+          }
         }
         guard let data = value, data.count <= remaining,
           type != .color || data.count <= 65536 else { return nil }
         remaining -= data.count
         part[type.rawValue] = data
-        if sheet, type == .string, data.count >= 2 * 1024 * 1024,
-          !types.contains(.fileURL), !types.contains(.URL), !types.contains(.color),
-          types.contains(where: { [.html, .rtf, .tiff, .png].contains($0) }),
-          data.prefix(8192).contains(9), data.prefix(8192).contains(10),
-          String(validating: data, as: UTF8.self) != nil {
-          break
-        }
       }
       guard !part.isEmpty else { return nil }
       parts.append(part)
@@ -176,11 +209,12 @@ struct Clip: Identifiable, Codable, Sendable {
     await withCheckedContinuation { continuation in
       reader.async {
         let parts = autoreleasepool {
-          if ["com.microsoft.excel", "com.apple.iwork.numbers"].contains(sourceID.lowercased()),
-            let binary = Bundle.main.executableURL, binary.lastPathComponent == "Qiqiao" {
+          let board = NSPasteboard(name: .init(name))
+          guard board.changeCount == version else { return [Part]?.none }
+          if isSheet(sourceID, board), let binary = Bundle.main.executableURL, binary.lastPathComponent == "Qiqiao" {
             return isolatedSheet(binary, name: name, version: version)
           }
-          return payload(NSPasteboard(name: .init(name)), version: version, sourceID: sourceID)
+          return payload(board, version: version, sourceID: sourceID)
         }
         continuation.resume(returning: parts)
       }

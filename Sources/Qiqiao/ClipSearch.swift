@@ -13,9 +13,11 @@ actor ClipSearch {
       for i in sheet.ranges.indices {
         guard !Task.isCancelled, let data = sheet.block(i) else { return false }
         let value: Data
-        if LongField.alreadyFolded(data) { value = data }
-        else if let folded = LongField.normalized(data, file: false) { value = folded }
-        else { return false }
+        if let uppercase = LongField.gridNeedsLowercasing(data) {
+          value = uppercase ? LongField.lowercaseASCII(data) : data
+        } else if let folded = LongField.normalized(data, file: false) {
+          value = folded
+        } else { return false }
         if ClipSearch.contains(value, needle) { return true }
         if needle.count > 1 {
           let span = needle.count - 1
@@ -62,8 +64,7 @@ actor ClipSearch {
       }
       return count == byteCount ? result : nil
     }
-    // Enable this cheaper transform only after byte-for-byte comparison with
-    // full Unicode folding for this specific immutable field.
+    // Only use after checking the scalar range or comparing the folded bytes.
     static func lowercaseASCII(_ data: Data) -> Data {
       var copy = data
       copy.withUnsafeMutableBytes { (p: UnsafeMutableRawBufferPointer) in
@@ -85,38 +86,41 @@ actor ClipSearch {
       let value = (Int(p[i]) << 16) | (Int(p[i + 1]) << 8) | Int(p[i + 2])
       return Int((UInt32(value) &* 2_654_435_761) >> 20)
     }
-    // These UTF-8 ranges are unchanged by our zh_CN fold. Reject every other
-    // scalar (including combining marks and full-width forms) for the full path.
-    static func alreadyFolded(_ data: Data) -> Bool {
-      data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+    // Product codes among Chinese cells are common. In this restricted UTF-8
+    // range zh_CN folding changes only A-Z. Any other scalar (including combining
+    // marks and full-width forms) needs the full Unicode path for the entire field.
+    static func gridNeedsLowercasing(_ data: Data) -> Bool? {
+      data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> Bool? in
+        var found = false
         var i = 0
         while i < bytes.count {
           let first = bytes[i]
           if first < 128 {
-            if first &- 65 <= 25 { return false }
+            if first &- 65 <= 25 { found = true }
             i += 1
           } else {
             // U+4E00 ... U+9FFF, including both continuation-byte checks.
             guard (0xe4...0xe9).contains(first), i + 2 < bytes.count,
               bytes[i + 1] & 0xc0 == 0x80, bytes[i + 2] & 0xc0 == 0x80,
-              first != 0xe4 || bytes[i + 1] >= 0xb8 else { return false }
+              first != 0xe4 || bytes[i + 1] >= 0xb8 else { return nil }
             i += 3
           }
         }
-        return true
+        return found
       }
     }
     init?(_ data: Data, file: Bool) {
       // Search large tables in place. File URLs still need percent decoding.
-      if !file, data.count >= 256 * 1024, Self.alreadyFolded(data) {
+      if !file, data.count >= 256 * 1024, let uppercase = Self.gridNeedsLowercasing(data) {
         self.data = data
         self.file = file
-        direct = true
+        direct = !uppercase
         byteCount = data.count
         packed = nil
-        asciiOnlyChange = false
+        asciiOnlyChange = uppercase
         signature = []
-        edges = data.prefix(128) + data.suffix(128)
+        let ends = data.prefix(128) + data.suffix(128)
+        edges = uppercase ? Self.lowercaseASCII(ends) : ends
         return
       }
       guard let bytes = Self.normalized(data, file: file) else { return nil }

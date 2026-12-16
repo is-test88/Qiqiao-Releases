@@ -345,11 +345,6 @@ struct TargetBrowser: View {
     let window = !bar && !row.appOnly && !row.detail.isEmpty
     let title = window ? row.detail : row.name
     var parts = [window ? row.name : row.detail]
-    if bar, model.divider.compact, model.divider.applicationMode, row.pid > 0,
-      c.rules.section(row.bundle) == .always,
-      BarVisibilityPlan.needsApplicationsFolder(NSRunningApplication(processIdentifier: row.pid)?.bundleURL) {
-      parts = ["要在收起后保留图标，请从 /Applications 启动此应用"]
-    }
     if !bar {
       if row.hidden { parts.append("已隐藏") }
       if row.fullScreen == true { parts.append("全屏") }

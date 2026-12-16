@@ -74,7 +74,7 @@ struct BarArrangement: View {
   // Preview and commit use the same slot, skipping duplicate and fixed system items.
   private func insertion(for row: Target, at point: CGPoint) -> Insertion? {
     guard let section = destination(point), let lane = lanes[section],
-      row.id != c.barAnchor.id || section == .always, !c.loading, !c.barStorage.busy
+      !BarRules.isOwner(row.bundle) || section == .always, !c.loading, !c.barStorage.busy
     else { return nil }
     var seen = Set([row.bundle.lowercased()])
     let peers = entries.filter {
@@ -131,7 +131,7 @@ struct BarArrangement: View {
   }
 
   private func sectionOf(_ row: Target) -> BarSection {
-    row.id == c.barAnchor.id || row.bundle.lowercased().hasPrefix("com.apple.") ? .always : c.rules.section(row.bundle)
+    BarRules.isOwner(row.bundle) || row.bundle.lowercased().hasPrefix("com.apple.") ? .always : c.rules.section(row.bundle)
   }
 
   private var scanned: [Target] {
@@ -193,7 +193,14 @@ struct BarArrangement: View {
                 : action == .restore && divider.willAutoCollapse && !divider.hidingPrivate ? "保持展开" : action.rawValue
               Button(label) {
                 divider.cancelArrangement()
-                if action == .restore { model.recoverBar() }
+                if action == .restore {
+                  model.recoverBar()
+                  // Explicitly showing both groups should obey their saved order
+                  // too. Keep emergency recovery free of synthetic movement.
+                  if divider.mode == .expanded && divider.applicationMode {
+                    model.arrangeStatusItems(restoring: .expanded)
+                  }
+                }
                 else if action == .collapse { divider.collapseIfExpanded() }
                 else if divider.mode == .collapsed { divider.expand() }
               }
@@ -224,7 +231,7 @@ struct BarArrangement: View {
             insertionLine.position(marker)
           }
           Text(row.name).lineLimit(1).padding(7).background(.regularMaterial, in: Capsule())
-            .position(x: drag.location.x, y: drag.location.y - 39)
+            .position(x: drag.location.x, y: drag.location.y - (BarRules.isOwner(row.bundle) ? 0 : 39))
             .allowsHitTesting(false).accessibilityHidden(true)
         }
       }
@@ -331,7 +338,7 @@ struct BarArrangement: View {
         ClayScroll(.horizontal, mapsVerticalWheel: true) {
           HStack(spacing: 7) {
             ForEach(rows) { row in
-              let own = row.id == c.barAnchor.id
+              let own = BarRules.isOwner(row.bundle)
               let fixed = row.bundle.lowercased().hasPrefix("com.apple.")
               let count = grouped[row.bundle.lowercased()]?.count ?? 1
               let choices = BarEntryChoices(model: model, row: row,
@@ -372,7 +379,14 @@ struct BarArrangement: View {
                   BarChipInput(bundle: row.bundle, click: { choosing = row.id }, track: { point, ended in
                     let location = CGPoint(x: origin.x + point.x, y: origin.y + point.y)
                     if !ended {
-                      drag = Drag(id: row.id, location: location, insertion: insertion(for: row, at: location))
+                      // Lock the drag preview to the lane as well as rejecting an
+                      // out-of-lane drop. Never turn a rejected drop into a reorder.
+                      var preview = location
+                      if own, let lane = lanes[.always] {
+                        preview.y = lane.midY
+                        preview.x = min(lane.maxX - 28, max(lane.minX + 116, location.x))
+                      }
+                      drag = Drag(id: row.id, location: preview, insertion: insertion(for: row, at: location))
                       return
                     }
                     defer { drag = nil }
@@ -516,6 +530,12 @@ private struct BarChipInput: NSViewRepresentable {
       }
       let owner = model.catalog.barAnchor.bundle
       guard let own = center(view, owner), var first = center(view, "calendar") else { return false }
+      let initial = model.catalog.rules
+      for forbidden in ["music", "quiet"] {
+        guard let point = center(view, forbidden), await drag(own, point),
+          model.catalog.rules == initial, center(view, owner) == own else { return false }
+      }
+      print("workspace owner locked=ordinary,private")
       first.x -= 12
       guard await drag(own, first), model.catalog.rules.always.first == owner else { return false }
       print("workspace bar-drag owner=first")

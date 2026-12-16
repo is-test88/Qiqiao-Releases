@@ -164,12 +164,14 @@ struct WheelMotion {
   }
   private(set) var remaining = 0
   private var impulses: [Impulse] = []
+  private var started = false
 
   mutating func add(_ pixels: Int, at time: Double) {
     guard pixels != 0 else { return }
     if remaining.signum() != pixels.signum() {
       impulses.removeAll(keepingCapacity: true)
       remaining = 0
+      started = false
     }
     // Keep each notch's velocity intact when the next one arrives. Coalesce
     // within 2 ms, below one display refresh even at 240 Hz.
@@ -191,7 +193,15 @@ struct WheelMotion {
       rest += Double(impulse.pixels) * (1 - feel.progress(t))
     }
     // Round once across all overlapping notches, never per pulse.
-    let next = Int(rest.rounded())
+    // An isolated 1–3 px tick can otherwise sit still for half the easing
+    // duration. Advance one pixel on the first frame, borrowing from this
+    // tick's budget. Never let later rounding move it back.
+    var next = Int(rest.rounded())
+    if abs(next) > abs(remaining) { next = remaining }
+    if !started, let first = impulses.first, time > first.start {
+      if next == remaining { next -= remaining.signum() }
+      started = true
+    }
     if next == 0 { impulses.removeAll(keepingCapacity: true) }
     else if expired > 0 { impulses.removeFirst(expired) }
     defer { remaining = next }
@@ -239,6 +249,7 @@ struct WheelTravel {
 struct WheelBuffer {
   private var travel = WheelTravel()
   private var x = WheelMotion(), y = WheelMotion()
+  private var singleAxisX: Bool?
   private var destination: WheelDestination?
   var active: Bool { x.remaining != 0 || y.remaining != 0 }
   mutating func add(x dx: Int, y dy: Int, target: WheelDestination, at time: Double,
@@ -246,6 +257,17 @@ struct WheelBuffer {
     if destination != target {
       self = Self()
       destination = target
+    }
+    // A horizontal thumb wheel and a vertical wheel are separate controls.
+    // A deliberate switch should not turn into diagonal drift. Leave true
+    // mixed-axis input alone, including its independent reversal semantics.
+    if dx != 0 || dy != 0 {
+      let axis: Bool? = dx != 0 && dy != 0 ? nil : dx != 0
+      if let axis, let previous = singleAxisX, axis != previous {
+        if axis { y = WheelMotion(); travel = WheelTravel() }
+        else { x = WheelMotion() }
+      }
+      singleAxisX = axis
     }
     x.add(dx, at: time)
     let distance = mouse.map {

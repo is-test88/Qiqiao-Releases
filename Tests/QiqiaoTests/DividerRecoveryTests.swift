@@ -124,25 +124,22 @@ private func layout(x: CGFloat = -120, width: CGFloat = 1728, dy: CGFloat = 0) -
   #expect(!layout(width: 24).containsBlank(CGPoint(x: -138, y: 888), left: nil, right: nil))
 }
 
-@Test func barVisibilityChecksTheRunningCopyPath() {
-  for path in ["/Applications/工具.app", "/Applications/工具/助手.app", "/System/Applications/日历.app"] {
-    #expect(!BarVisibilityPlan.needsApplicationsFolder(URL(fileURLWithPath: path)))
-  }
-  for path in ["/Users/example/Applications/工具.app", "/Users/example/.tools/工具.app",
-               "/Applications-old/工具.app", "/Applications/../tmp/工具.app"] {
-    #expect(BarVisibilityPlan.needsApplicationsFolder(URL(fileURLWithPath: path)))
-  }
-}
-
 @Test func ungroupedStatusItemMustSurviveBeforeCollapse() throws {
-  let plan = try #require(BarVisibilityPlan(running: ["target", "other"], hidden: ["Target"], owner: "host"))
-  let outside = URL(fileURLWithPath: "/tmp/Test.app")
-  let installed = URL(fileURLWithPath: "/Applications/Test.app")
-  #expect(plan.protectsItem(bundle: "target", location: outside))
-  #expect(plan.protectsItem(bundle: "other", location: installed))
-  #expect(!plan.protectsItem(bundle: "other", location: outside))
-  #expect(!plan.protectsItem(bundle: "late", location: installed))
-  #expect(!plan.protectsItem(bundle: nil, location: nil))
+  let plan = try #require(BarVisibilityPlan(running: ["target", "other", "portable"],
+    hidden: ["Target"], owner: "host", always: ["portable"]))
+  #expect(plan.protectsItem(bundle: "target"))
+  #expect(plan.protectsItem(bundle: "other"))
+  #expect(plan.protectsItem(bundle: "portable"))
+  let outside = URL(fileURLWithPath: "/Users/example/Downloads/Tool.app")
+  #expect(plan.canSubstitute("Portable", at: outside))
+  #expect(!plan.canSubstitute("target", at: outside))
+  #expect(!plan.canSubstitute("other", at: outside))
+  #expect(!plan.canSubstitute("portable", at: nil))
+  #expect(!plan.canSubstitute("portable", at: URL(fileURLWithPath: "/Applications/Tools/Tool.app")))
+  #expect(!plan.canSubstitute("portable", at: URL(fileURLWithPath: "/System/Applications/Tool.app")))
+  #expect(plan.allowed == ["host", "portable", "other"])
+  #expect(!plan.protectsItem(bundle: "late"))
+  #expect(!plan.protectsItem(bundle: nil))
   #expect(BarVisibilityPlan(running: ["target"], hidden: ["Target"], owner: "host", always: ["target"]) == nil)
 }
 

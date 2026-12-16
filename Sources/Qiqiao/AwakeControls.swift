@@ -90,10 +90,11 @@ struct AwakeControls: View {
             .font(.system(size: 32, weight: .medium, design: .rounded)).monospacedDigit()
             .accessibilityLabel("剩余时间")
           .accessibilityValue(Power.format(max(0, Int(ceil(end.timeIntervalSince(now))))))
-        Text("结束于 " + end.formatted(date: Calendar.current.isDateInToday(end) ? .omitted : .abbreviated, time: .shortened)).foregroundStyle(.secondary)
+        Text(power.sessionSummary).foregroundStyle(.secondary)
       } else if power.active {
         Text("持续唤醒").font(.title.bold())
-        Text("退出七巧时结束").foregroundStyle(.secondary)
+        Text(power.sourceAC || power.unplug ? power.sessionSummary : "手动开启 · 退出七巧时结束")
+          .foregroundStyle(.secondary)
       } else {
         Text(power.idleReason ?? "选择时长即可开始").font(.title2.weight(.medium))
       }
@@ -117,9 +118,7 @@ struct AwakeControls: View {
 
   private var sessionDetails: String {
     let power = model.power
-    return (power.sourceAC ? "接电自动开启" : power.fromLaunch ? "启动时开启" : "手动开启") + " · "
-      + (power.display ? "屏幕常亮" : "允许屏幕休眠")
-      + (power.end.map { " · 截止 " + $0.formatted(date: .abbreviated, time: .shortened) } ?? "")
+    return power.sessionSummary + " · " + (power.display ? "屏幕常亮" : "允许屏幕休眠")
   }
 
   private var showBatteryRules: Bool {
@@ -141,11 +140,12 @@ struct AwakeControls: View {
       if showBatteryRules {
         Toggle("接电时唤醒", isOn: $power.autoAC).panelHint("接电自动开启，拔电后结束自动唤醒")
         Toggle("拔电时停止", isOn: $power.unplug)
+          .panelHint("开启后，手动和启动时的唤醒也会在拔电时结束")
         Toggle("低于 20% 停止", isOn: $power.protect)
       } else {
         // A temporarily unavailable battery must not trap an enabled automatic rule.
         if power.autoAC { Toggle("接电时唤醒", isOn: $power.autoAC) }
-        if power.autoAC { Button("重新检测电池") { power.refreshBattery() } }
+        if power.autoAC { Button("重新检测电池") { power.reconcile() } }
       }
     }
   }

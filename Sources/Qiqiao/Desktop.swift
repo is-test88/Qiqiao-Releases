@@ -117,7 +117,7 @@ actor Desktop {
       rows[index].discovery = batch
     }
   }
-  func attribute(_ e: AXUIElement, _ key: String) -> CFTypeRef? {
+  nonisolated func attribute(_ e: AXUIElement, _ key: String) -> CFTypeRef? {
     var value: CFTypeRef?
     guard AXUIElementCopyAttributeValue(e, key as CFString, &value) == .success else { return nil }
     return value
@@ -126,7 +126,7 @@ actor Desktop {
     guard !Task.isCancelled, let element = handles[id] else { return nil }
     return bounds(element)
   }
-  private func bounds(_ element: AXUIElement) -> CGRect? {
+  nonisolated private func bounds(_ element: AXUIElement) -> CGRect? {
     guard let point = attribute(element, kAXPositionAttribute),
       CFGetTypeID(point) == AXValueGetTypeID(), let size = attribute(element, kAXSizeAttribute),
       CFGetTypeID(size) == AXValueGetTypeID()
@@ -255,7 +255,7 @@ actor Desktop {
 
   // macOS 27 hosts other apps' buttons alongside system controls. Only accept
   // identified Apple extras here. Never infer the owner from position or title.
-  private func visibleControl(_ element: AXUIElement, pid: pid_t) -> Bool {
+  nonisolated private func visibleControl(_ element: AXUIElement, pid: pid_t) -> Bool {
     guard let frame = bounds(element), BarSystemItem.validFrame(frame),
       attribute(element, "AXHidden") as? Bool != true else { return false }
     var hit: AXUIElement?
@@ -416,7 +416,7 @@ actor Desktop {
 }
 @MainActor @Observable final class Catalog {
   let barAnchor = Target(pid: getpid(), name: "七巧", detail: "菜单栏入口", appOnly: false,
-    bundle: Bundle.main.bundleIdentifier ?? "io.github.is-test88.Qiqiao",
+    bundle: BarRules.ownerBundle,
     launched: NSRunningApplication.current.processStartDate)
   var collectionPlan: BarCollectPlan?
   let nameIndex = TargetNameIndex()
@@ -929,8 +929,12 @@ actor Desktop {
   private var port: CFMachPort?
   private var source: CFRunLoopSource?
   var enabled: Bool { port != nil }
+  private(set) var waitingForMouseTool = false
+  var enhancementRequested: Bool { waitingForMouseTool || (enabled && trial.remaining == 0) }
+  @ObservationIgnored private var lastTapTimeout: ContinuousClock.Instant?
   private(set) var recovery: String?
   private let canPost: () -> Bool
+  private let conflictingMouseTool: () -> Bool
   struct Foreground: Equatable {
     let pid: pid_t
     let id: String?
@@ -952,6 +956,10 @@ actor Desktop {
   private(set) var connectedDevices: [WheelDevice] = []
   private(set) var deviceStatus = "扫描后可为不同型号的鼠标设置滚轮"
   private(set) var lastWheelDevice: String?
+  private(set) var lastFeedback: WheelFeedback?
+  private func report(_ result: WheelFeedback) {
+    if lastFeedback != result { lastFeedback = result }
+  }
   private(set) var motionDevice: UInt64?
   @ObservationIgnored private let monitor = WheelDeviceMonitor()
   @ObservationIgnored private var matcher = WheelDeviceMatcher()
@@ -977,11 +985,13 @@ actor Desktop {
     trial.cancel()
   }
   init(canPost: @escaping () -> Bool = { CGPreflightPostEventAccess() },
+       conflictingMouseTool: @escaping () -> Bool = { InputConflict.mouse.isRunning },
        foreground: @escaping () -> Foreground? = { Foreground.current() },
        destination: @escaping () -> WheelDestination? = { WheelDestination.current() }) {
     self.foreground = foreground
     self.destination = destination
     self.canPost = canPost
+    self.conflictingMouseTool = conflictingMouseTool
   }
   private func checkOutput(_ required: Bool) -> Bool {
     guard required else { return true }
@@ -997,7 +1007,7 @@ actor Desktop {
   }
   func suspendForSessionChange() {
     closeDevices()
-    if enabled && !deviceProfiles.isEmpty {
+    if (enabled || waitingForMouseTool) && !deviceProfiles.isEmpty {
       restore("会话已暂停，请重新试滚以启用设备规则")
     }
     #if !QIQIAO_STORE
@@ -1006,9 +1016,38 @@ actor Desktop {
     if buttons.enabled { buttons.stop("会话已暂停，请重新开启按键映射") }
   }
   func yieldToMouseTool() {
-    if enabled { restore("其他鼠标增强工具已启动") }
+    if enabled {
+      let shouldResume = trial.remaining == 0 && resumeOnLaunch
+      restore("其他鼠标增强工具已启动")
+      waitingForMouseTool = shouldResume
+    }
     if buttons.enabled { buttons.stop("其他鼠标增强工具已启动，已恢复系统按键") }
   }
+  // Only a conflict suspends a retained setting. A disabled switch, failed
+  // permission check or temporary trial must never arm an automatic restart.
+  func reconcileMouseTool() {
+    if conflictingMouseTool() {
+      yieldToMouseTool()
+    } else if waitingForMouseTool {
+      waitingForMouseTool = false
+      recovery = "未恢复滚轮增强，请检查权限和设置后重新开启"
+      resumeIfRequested()
+    }
+  }
+
+  private func tapInterrupted(_ type: CGEventType) {
+    // The system disables main-loop taps during a stall. Drop stale motion
+    // and retry once, never overriding a user-requested disable.
+    if type == .tapDisabledByTimeout, let port, CFMachPortIsValid(port),
+      lastTapTimeout.map({ $0.duration(to: .now) >= .seconds(10) }) ?? true {
+      lastTapTimeout = .now
+      resetMotion()
+      CGEvent.tapEnable(tap: port, enable: true)
+      if CGEvent.tapIsEnabled(tap: port) { return }
+    }
+    restore("系统已中断滚轮处理")
+  }
+
   var vertical = true { didSet { resetMotion(); saveEditedPreset() } }
   var horizontal = false { didSet { resetMotion(); saveEditedPreset() } }
   var smoothY = false { didSet { resetMotion(); saveEditedPreset() } }
@@ -1040,17 +1079,30 @@ actor Desktop {
   }
   private nonisolated static func acceptsInput(_ event: CGEvent) -> Bool {
     let marker = event.getIntegerValueField(.eventSourceUserData)
+    // Some high-resolution mice emit a phase-less, continuous HID wheel
+    // event. Only reverse a physical single-axis tick in place. Never turn
+    // gesture phases, momentum, diagonal swipes or posted pixels into ticks.
+    if event.getIntegerValueField(.scrollWheelEventIsContinuous) != 0 {
+      guard event.getIntegerValueField(.eventSourceUnixProcessID) == 0,
+        event.getIntegerValueField(.eventSourceStateID) == Int64(CGEventSourceStateID.hidSystemState.rawValue),
+        event.flags.intersection(WheelKeys.mask).isEmpty else { return false }
+      let y = event.getIntegerValueField(.scrollWheelEventDeltaAxis1) != 0
+      let x = event.getIntegerValueField(.scrollWheelEventDeltaAxis2) != 0
+      guard x != y,
+        event.getIntegerValueField(x ? .scrollWheelEventPointDeltaAxis1 : .scrollWheelEventPointDeltaAxis2) == 0,
+        event.getDoubleValueField(x ? .scrollWheelEventFixedPtDeltaAxis1 : .scrollWheelEventFixedPtDeltaAxis2) == 0
+      else { return false }
+    }
     return marker != tag && marker != ScrollDriver.tag
-      && event.getIntegerValueField(.scrollWheelEventIsContinuous) == 0
       && event.getIntegerValueField(.scrollWheelEventMomentumPhase) == 0
       && event.getIntegerValueField(.scrollWheelEventScrollPhase) == 0
       && event.getIntegerValueField(.scrollWheelEventDeltaAxis3) == 0
       && event.getIntegerValueField(.scrollWheelEventPointDeltaAxis3) == 0
       && event.getIntegerValueField(.scrollWheelEventFixedPtDeltaAxis3) == 0
   }
-  nonisolated static func reverse(_ event: CGEvent, vertical: Bool = true, horizontal: Bool = false)
-  {
-    guard eligible(event) else { return }
+  @discardableResult
+  nonisolated static func reverse(_ event: CGEvent, vertical: Bool = true, horizontal: Bool = false) -> Bool {
+    guard eligible(event) else { return false }
     let fields: [CGEventField] =
       (vertical
         ? [
@@ -1065,9 +1117,11 @@ actor Desktop {
     // Quartz recomputes fixed and pixel deltas when the line delta changes.
     // Snapshot every unit before writing, then restore the exact negated values.
     let original = fields.map { event.getIntegerValueField($0) }
+    guard original.contains(where: { $0 != 0 }) else { return false }
     for (field, value) in zip(fields, original) {
       event.setIntegerValueField(field, value: 0 &- value)
     }
+    return true
   }
   var precisionWheel = false { didSet { resetMotion() } }
   var phaseTrial = false { didSet { resetMotion() } }
@@ -1093,6 +1147,7 @@ actor Desktop {
   func replaceDevices(_ devices: [WheelDevice]) {
     resetMotion()
     lastWheelDevice = nil
+    lastFeedback = nil
     matcher.replace(devices)
     connectedDevices = devices
     deviceStatus = devices.isEmpty ? "未发现鼠标，请检查连接或输入监控权限" : "已连接 \(devices.count) 台"
@@ -1137,7 +1192,7 @@ actor Desktop {
       resetMotion()
       return false
     }
-    var globalDistance = matchNotches && !precisionWheel
+    var origin = WheelFeedback.Origin.global
     var base = profile
     var connection: UInt64?
     if !deviceProfiles.isEmpty {
@@ -1149,39 +1204,60 @@ actor Desktop {
         || event.getIntegerValueField(.scrollWheelEventFixedPtDeltaAxis1) != 0
       let device = matcher.take(nanoseconds: event.timestamp, horizontal: x)
       guard x != y, let device, let key = device.key else {
+        report(.bypass(.unknownDevice))
         if lastWheelDevice != nil { lastWheelDevice = nil }
         resetMotion()
         return false
       }
       connection = device.id
       if motionDevice != connection { resetMotion() }
-      if let custom = deviceProfiles[key] { base = custom; globalDistance = false }
+      if let custom = deviceProfiles[key] { base = custom; origin = .device }
       let label = device.name
       if lastWheelDevice != label { lastWheelDevice = label }
     }
     let app = rules.entries.isEmpty ? nil : foreground()
-    guard let selected = rules.resolve(app?.id, global: base), selected.active,
-      let mode = selected.tuning.keys.mode(flags: event.flags, smoothX: selected.smoothX, smoothY: selected.smoothY)
-    else {
+    guard let selected = rules.resolve(app?.id, global: base) else {
+      if let id = app?.id, case .system = rules[id] { report(.bypass(.system)) }
+      else if !rules.entries.isEmpty && app?.id == nil { report(.bypass(.unknownApp)) }
+      else { report(.bypass(.excluded)) }
       resetMotion()
       return false
+    }
+    if let id = app?.id, case .custom = rules[id] { origin = .app }
+    guard selected.active else {
+      report(.routed(origin, reversed: false, smoothed: false))
+      resetMotion()
+      return false
+    }
+    guard let mode = selected.tuning.keys.mode(
+      flags: event.flags, smoothX: selected.smoothX, smoothY: selected.smoothY)
+    else {
+      report(.bypass(.modifier))
+      resetMotion()
+      return false
+    }
+    func reverseInPlace() {
+      let reversed = Self.reverse(event, vertical: selected.vertical, horizontal: selected.horizontal)
+      report(.routed(origin, reversed: reversed, smoothed: false))
     }
     // Preserve fractional notches delivered by high-resolution wheels. Never round
     // them up to the configured minimum or suppress them in the pixel buffer.
-    if precisionWheel, [.scrollWheelEventFixedPtDeltaAxis1, CGEventField.scrollWheelEventFixedPtDeltaAxis2]
+    if event.getIntegerValueField(.scrollWheelEventIsContinuous) != 0 || (precisionWheel && [.scrollWheelEventFixedPtDeltaAxis1, CGEventField.scrollWheelEventFixedPtDeltaAxis2]
       .contains(where: { field in
         let value = event.getDoubleValueField(field)
         return value != 0 && value.rounded(.towardZero) != value
-      }) {
+      })) {
       resetMotion()
-      Self.reverse(event, vertical: selected.vertical, horizontal: selected.horizontal)
+      if event.flags.intersection(WheelKeys.mask).isEmpty { reverseInPlace() }
+      else { report(.bypass(.modifier)) }
       return false
     }
-    if let id = app?.id, case .custom = rules[id] { globalDistance = false }
+    let globalDistance = origin == .global && matchNotches && !precisionWheel
     let delta = mode.displacement(event, tuning: selected.tuning, horizontal: selected.horizontal,
                                   vertical: selected.vertical, recoverLines: globalDistance)
     // An accelerator cannot affect a disabled axis. Preserve the native shortcut.
     if mode.multiplier > 1 && delta == nil {
+      report(.bypass(.modifier))
       resetMotion()
       return false
     }
@@ -1190,14 +1266,15 @@ actor Desktop {
     let flags = event.flags.intersection(WheelKeys.mask)
     guard let delta, let target = destination() else {
       resetMotion()
-      if mode.multiplier > 1 { return false }
+      if mode.multiplier > 1 { report(.bypass(.switched)); return false }
       // A bound inversion key changes smoothing only. Keep direction settings
       // and avoid forwarding the key as a shortcut when passing through.
       if !flags.isEmpty { event.flags = event.flags.subtracting(WheelKeys.mask) }
-      Self.reverse(event, vertical: selected.vertical, horizontal: selected.horizontal)
+      reverseInPlace()
       return false
     }
     if let app, target.foreground != app.pid {
+      report(.bypass(.switched))
       resetMotion()
       return false
     }
@@ -1218,6 +1295,8 @@ actor Desktop {
       pulse = link
       link.add(to: .main, forMode: .common)
     }
+    report(.routed(origin, reversed: (selected.vertical && delta.y != 0)
+      || (selected.horizontal && delta.x != 0), smoothed: true))
     buffer.add(x: delta.x, y: delta.y, target: target, at: ProcessInfo.processInfo.systemUptime,
                mouse: globalDistance ? event : nil, multiplier: mode.multiplier, tuning: selected.tuning)
     return true
@@ -1257,6 +1336,7 @@ actor Desktop {
   }
   func start(trialOnly: Bool = true) -> String {
     guard !enabled else { return "已开启" }
+    waitingForMouseTool = false
     recovery = nil
     let message = attemptStart(trialOnly: trialOnly)
     if enabled { return message }
@@ -1272,8 +1352,10 @@ actor Desktop {
     guard profiles.contains(where: { rules.hasActive(global: $0) }) else {
       return rules.allowlist ? "请先给列表中的应用设置反向或平滑" : "请先选择反向或平滑"
     }
-    guard !InputConflict.mouse.isRunning
-    else { return "其他鼠标增强工具正在运行，未接管滚轮" }
+    guard !conflictingMouseTool() else {
+      waitingForMouseTool = !trialOnly && resumeOnLaunch
+      return waitingForMouseTool ? "其他鼠标增强工具退出后将自动恢复滚轮增强" : "其他鼠标增强工具正在运行，未接管滚轮"
+    }
     guard AXIsProcessTrusted() else { return "试滚未启动，请检查辅助功能权限。系统滚动未改变。" }
     guard checkOutput(profiles.contains(where: { rules.needsOutput(global: $0) })) else {
       return "暂时无法开启平滑滚动"
@@ -1291,7 +1373,7 @@ actor Desktop {
             let consume = MainActor.assumeIsolated {
               let owner = Unmanaged<Wheel>.fromOpaque(ctx).takeUnretainedValue()
               guard type == .scrollWheel else {
-                owner.restore("系统已中断滚轮处理")
+                owner.tapInterrupted(type)
                 return false
               }
               return owner.handle(event)
@@ -1318,6 +1400,8 @@ actor Desktop {
     return "10 秒内点保留，离开面板自动恢复"
   }
   func stop() {
+    waitingForMouseTool = false
+    lastTapTimeout = nil
     resetMotion()
     trial.keep()
     recovery = nil
@@ -1346,26 +1430,41 @@ enum DesktopAccess {
 }
 
 extension Desktop {
-  // AX frames for concealed items can be stale. Verify both endpoints by hit
-  // testing the visible bar just before moving our own status item.
-  func boundaryReading(pids: [pid_t], screen: CGRect) -> BarBoundary.Reading {
-    func frames(_ pid: pid_t) -> [CGRect] {
-      let root = AXUIElementCreateApplication(pid)
-      guard AXUIElementSetMessagingTimeout(root, 0.06) == .success,
-        let extras = attribute(root, "AXExtrasMenuBar"), CFGetTypeID(extras) == AXUIElementGetTypeID(),
-        let items = attribute(extras as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement]
-      else { return [] }
-      return items.compactMap { bounds($0) }
+  // macOS may leave stale AX frames for hidden or overflow icons. A placement
+  // scan only needs visible endpoints, never titles or the entire system tree.
+  func placementRows(_ apps: [Target]) async -> [BarPlacement] {
+    guard !Task.isCancelled, AXIsProcessTrusted(), !apps.isEmpty else { return [] }
+    // Bound concurrent AX requests. A slow app must not consume the whole
+    // reveal interval. Each worker owns its AX handles and only returns geometry.
+    let workers = min(6, apps.count)
+    return await withTaskGroup(of: [BarPlacement].self) { group in
+      for first in 0..<workers {
+        group.addTask { [self] in
+          var matches: [BarPlacement] = []
+          for index in stride(from: first, to: apps.count, by: workers) {
+            if Task.isCancelled { return [] }
+            matches += placementItems(for: apps[index])
+          }
+          return matches
+        }
+      }
+      var result: [BarPlacement] = []
+      for await matches in group { result += matches }
+      return result
     }
-    guard !Task.isCancelled, AXIsProcessTrusted() else { return .pending }
-    let own = frames(getpid())
-    guard own.count == 1, let anchor = own.first else { return .pending }
-    var items = [(pid_t, CGRect)]()
-    let deadline = ContinuousClock.now + .milliseconds(500)
-    for pid in pids {
-      guard !Task.isCancelled, ContinuousClock.now < deadline else { return .pending }
-      items += frames(pid).map { (pid, $0) }
+  }
+
+  nonisolated private func placementItems(for app: Target) -> [BarPlacement] {
+    let root = AXUIElementCreateApplication(app.pid)
+    guard let launched = app.launched, AXUIElementSetMessagingTimeout(root, 0.06) == .success,
+      let extras = attribute(root, "AXExtrasMenuBar"), CFGetTypeID(extras) == AXUIElementGetTypeID(),
+      let children = attribute(extras as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement],
+      !children.isEmpty, NSRunningApplication(processIdentifier: app.pid)?.processStartDate == launched
+    else { return [] }
+    return children.compactMap { child in
+      guard !Task.isCancelled, let frame = bounds(child), visibleControl(child, pid: app.pid)
+      else { return nil }
+      return BarPlacement(bundle: app.bundle, pid: app.pid, frame: frame)
     }
-    return BarBoundary.read(anchor: anchor, items: items, expected: Set(pids), screen: screen)
   }
 }

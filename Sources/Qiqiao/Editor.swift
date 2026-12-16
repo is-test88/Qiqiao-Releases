@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 @MainActor @Observable final class EditorActivity {
   var progress: String?
+  @ObservationIgnored var copiedPNG: Data?
 }
 
 @MainActor final class EditorWindow: NSPanel {
@@ -717,7 +718,10 @@ struct Editor: View {
           switch clipboard.commit(data) {
           case .changed: error = "剪贴板已有新内容，未覆盖。可再次点复制图片"
           case .failed: error = "复制失败"
-          case .copied: done(.copied, "已复制标注截图")
+          case .copied:
+            activity.copiedPNG = data
+            defer { activity.copiedPNG = nil }
+            done(.copied, "已复制标注截图")
           }
         }
       } catch {
@@ -756,7 +760,9 @@ extension Model {
         [weak self, weak window] result, note in
         guard let self, let window, self.editing === window else { return }
         if result == nil { window.close() } else { window.finish() }
-        if !note.isEmpty { self.shotNotice(note) }
+        if result == .copied, let png = window.activity.copiedPNG {
+          self.shotResult.copied(note, png: png, model: self)
+        } else if !note.isEmpty { self.shotNotice(note) }
         if let result { Task { await self.shotFeedback.completed(result) } }
       })
     window.setContentSize(

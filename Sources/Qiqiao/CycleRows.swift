@@ -124,9 +124,28 @@ struct CycleRows: View {
       guard let desktop = owner.previewDesktop else { return }
       do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
       let rows = entries.prefix(9).map(\.row).filter { thumbnails[$0.id] == nil && $0.canPreview && !$0.appOnly }
-      await desktop.cycleImages(rows) { id, image in thumbnails[id] = image }
+      await desktop.cycleImages(rows) { id, image in
+        guard !Task.isCancelled, visibleIDs.contains(id), previewsAllowed else { return }
+        thumbnails[id] = image
+      }
+    }
+    // A settled search can stay open without further navigation. Only watch
+    // permissions while there are actual thumbnails on the visible page.
+    .task(id: !thumbnails.isEmpty) {
+      while !Task.isCancelled && !thumbnails.isEmpty {
+        guard previewsAllowed else {
+          thumbnails.removeAll()
+          return
+        }
+        do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+      }
     }
     .onDisappear { thumbnails.removeAll() }
+  }
+
+  private var previewsAllowed: Bool {
+    owner.previewDesktop != nil && UserDefaults.standard.bool(forKey: "cycle.windowImages.v1")
+      && AXIsProcessTrusted() && CGPreflightScreenCaptureAccess()
   }
 
   private func line(_ entry: Entry, repeated: Bool, chosen: Bool) -> some View {
@@ -144,7 +163,11 @@ struct CycleRows: View {
             .foregroundStyle(chosen ? colors.selectedInk : colors.secondary)
         }
       } else {
-        Text(entry.title).fontWeight(.medium).truncationMode(.middle)
+        if repeated && entry.name != entry.title {
+          Text(entry.name).font(.caption).foregroundStyle(chosen ? colors.selectedInk : colors.secondary)
+            .truncationMode(.middle)
+        }
+        Text(entry.title).fontWeight(.medium).truncationMode(.middle).layoutPriority(0.5)
       }
       Spacer(minLength: 0)
       if let progress = entry.progress {

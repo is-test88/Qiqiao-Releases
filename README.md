@@ -4,7 +4,7 @@
 
 **七件工具，一个入口。**
 
-**[下载七巧 1.0.1 通用 DMG](https://qiqiao-azx.pages.dev/updates/317/Qiqiao-1.0.1-universal.dmg)** / [首次安装图解](#install-help) / [ZIP](https://qiqiao-azx.pages.dev/updates/317/Qiqiao-1.0.1-universal.zip) / [下载《别停》高清版 / 1080p / 60 帧](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.0-309/Qiqiao.mp4) / [轻量版 / 720p](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.0-309/Qiqiao-720p.mp4) / [动图速览](assets/overview.gif?v=pulse)
+**[下载七巧 1.0.1 通用 DMG](https://qiqiao-azx.pages.dev/updates/318/Qiqiao-1.0.1-universal.dmg)** / [首次安装图解](#install-help) / [ZIP](https://qiqiao-azx.pages.dev/updates/318/Qiqiao-1.0.1-universal.zip) / [下载《别停》高清版 / 1080p / 60 帧](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.0-309/Qiqiao.mp4) / [轻量版 / 720p](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.0-309/Qiqiao-720p.mp4) / [动图速览](assets/overview.gif?v=pulse)
 
 一张海报，两份附件，五扇窗口。你只是想约朋友去海边。
 
@@ -12,7 +12,7 @@
 
 [截图取色](#tool-1) / [暂存架](#tool-2) / [窗口切换](#tool-3) / [剪贴板](#tool-4) / [菜单栏](#tool-5) / [鼠标增强](#tool-6) / [保持唤醒](#tool-7)
 
-<sub>适用于 macOS 15 及以上版本。短片和动图用示例数据演示操作，每节都附有七巧的界面原图。</sub>
+<sub>已在 macOS 27 测试，其他系统版本尚未验证。短片和动图用示例数据演示操作，每节都附有七巧的界面原图。</sub>
 
 <a name="tool-1" id="tool-1"></a>
 
@@ -76,6 +76,8 @@
 
 在卡片上滚动鼠标滚轮就能左右浏览。空格预览，常用内容可以加星、分组。要连续粘贴几条，按 **⇧⌘C** 打开粘贴队列。
 
+从剪贴板历史粘贴大块 Excel 表格时，七巧保留单元格文字和行列，不保留公式和样式。需要原格式时，复制后直接按 **⌘V**。
+
 <sub>短片 00:20 / [查看七巧界面原图 ↗](assets/clipboard-cards.png)</sub>
 
 <a name="tool-5" id="tool-5"></a>
@@ -90,7 +92,7 @@
 
 ![把音乐图标拖进收起组，其余图标自动补位](assets/bar.gif?v=pulse)
 
-在「始终显示」和「收起」里左右拖动图标就能排序，松手后自动应用。把七巧拖到「始终显示」最左边，展开时，收起的图标就会排在七巧左侧。应用退出后，图标会自动隐藏，下次启动时恢复原来的位置。
+在「始终显示」和「收起」里左右拖动图标就能排序，松手后自动应用。七巧固定在「始终显示」组内，可以左右移动。把它拖到最左边，展开时，收起的图标就会排在七巧左侧。应用退出后，图标会自动隐藏，下次启动时恢复原来的位置。
 
 在 macOS 27 上，七巧会核对「始终显示」的图标顺序。开启「展开后自动收起」后，鼠标停在菜单栏也会按时收起，正在拖动图标时会等你松手。
 
@@ -104,7 +106,7 @@
 
 触控板用着正顺手，一换鼠标，页面怎么往反方向跑？
 
-在鼠标增强里单独调整 **纵向反向**。滚一下鼠标，再用两根手指划一下触控板，两边都按你习惯的方向走。
+在「鼠标增强」里打开 **滚轮增强**，再调整 **纵向反向**。滚一下鼠标，再用两根手指划一下触控板，两边都按你习惯的方向走。
 
 ![两条刻度带并排滚动，只有鼠标滚轮改变方向](assets/mouse.gif?v=pulse)
 
@@ -134,13 +136,13 @@
 
 ## 开始使用
 
-[七巧官网](https://qiqiao-azx.pages.dev/) / [1.0.1 正式版（构建 317）发布说明](https://qiqiao-azx.pages.dev/updates/317/release.txt) / [公开源代码](https://qiqiao-azx.pages.dev/updates/317/source.zip)
+[七巧官网](https://qiqiao-azx.pages.dev/) / [1.0.1 正式版（构建 318）发布说明](https://qiqiao-azx.pages.dev/updates/318/release.txt) / [公开源代码](https://qiqiao-azx.pages.dev/updates/318/source.zip)
 
 ![把七巧拖到应用程序](assets/installer.png)
 
-**检查更新**　构建 310 及更早版本仍使用旧站。如果没有检测到新版，请从[新官网](https://qiqiao-azx.pages.dev/#download)下载，退出七巧后再替换。从七巧菜单打开「软件更新」，点「检查更新」。构建 310 起，安装包按系统地区优先从 Gitee 或 GitHub 下载，失败时自动切换线路。自动检查只提醒，下载由你决定。若提示无法确认签名一致，请核对来源和 SHA-256。点「保存到下载」后，再退出七巧并手动替换。构建 298 请在退出前先将新版复制到「下载」。旧版若无法连接 GitHub，可先[直接下载通用 ZIP](https://qiqiao-azx.pages.dev/updates/317/Qiqiao-1.0.1-universal.zip)。
+**检查更新**　构建 310 及更早版本仍使用旧站。如果没有检测到新版，请从[新官网](https://qiqiao-azx.pages.dev/#download)下载，退出七巧后再替换。从七巧菜单打开「软件更新」，点「检查更新」。构建 310 起，安装包按系统地区优先从 Gitee 或 GitHub 下载，失败时自动切换线路。自动检查只提醒，下载由你决定。若提示无法确认签名一致，请核对来源和 SHA-256。点「保存到下载」后，再退出七巧并手动替换。构建 298 请在退出前先将新版复制到「下载」。旧版若无法连接 GitHub，可先[直接下载通用 ZIP](https://qiqiao-azx.pages.dev/updates/318/Qiqiao-1.0.1-universal.zip)。
 
-**签名与安装**　七巧未经 Apple Developer ID 签名或公证，macOS 可能阻止首次打开。构建 317 采用固定自签名证书。从旧版切换时，可能需要在「隐私与安全性」中重新授权一次。你可以从下方源码自行构建。请保留系统安全设置。
+**签名与安装**　七巧未经 Apple Developer ID 签名或公证，macOS 可能阻止首次打开。构建 318 采用固定自签名证书。从旧版切换时，可能需要在「隐私与安全性」中重新授权一次。你可以从下方源码自行构建。请保留系统安全设置。
 
 **首次运行**　公开版使用独立的应用标识，不会自动读取开发版的数据。已有内部版本的用户请先导出剪贴板备份，退出旧版，再打开新版导入。暂存架请先保存需要的文件和内容。
 
@@ -216,7 +218,7 @@
 <details>
 <summary><strong>我的 Mac 该选哪个安装包？</strong></summary>
 
-打开苹果菜单的「关于本机」，确认系统为 macOS 15 或以上。推荐下载 DMG，打开后把七巧拖进「应用程序」。DMG 和 ZIP 都支持 Apple 芯片与 Intel，任选一个即可。
+打开苹果菜单的「关于本机」查看系统版本。七巧已在 macOS 27 测试，其他版本尚未验证。推荐下载 DMG，打开后把七巧拖进「应用程序」。DMG 和 ZIP 都支持 Apple 芯片与 Intel，任选一个即可。
 
 </details>
 

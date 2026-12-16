@@ -187,10 +187,10 @@ struct QuickControls: View {
           } else { message = "请输入 1–1440 的整数" }
         }.buttonStyle(PanelAction(primary: true))
       }
-      let tip = power.end.map { "结束时间 " + $0.formatted(date: .abbreviated, time: .shortened) } ?? "退出七巧即停止"
-      let status = message.isEmpty ? power.idleReason ?? (power.active ? tip : "") : message
+      let status = message.isEmpty ? (power.active ? power.sessionSummary : (power.idleReason ?? "")) : message
       if !status.isEmpty { Text(status).font(.caption).foregroundStyle(.secondary).lineLimit(2).help(status) }
     }
+    .onChange(of: power.sessionID) { message = "" }
   }
 
   private var mouse: some View {
@@ -232,9 +232,9 @@ struct QuickControls: View {
           }
         }
       }
-      WheelSampleTape(feel: model.wheel.feel, tuning: model.wheel.tuning, width: 398, height: 108)
+      WheelSampleTape(width: 398, height: 108)
       HStack {
-        if !wheel.enabled {
+        if !wheel.enabled && !wheel.waitingForMouseTool {
           Button("开启滚轮增强") {
             message = wheel.start(trialOnly: false)
             if wheel.enabled { message = "" }
@@ -243,16 +243,18 @@ struct QuickControls: View {
         if wheel.trial.remaining > 0 {
           Button("继续使用 · \(wheel.trial.remaining) 秒") { wheel.keepTrial(); message = "" }.monospacedDigit().buttonStyle(PanelAction(primary: true))
         }
-        Button(wheel.enabled ? "恢复系统滚动" : "试滚 10 秒") {
-          if wheel.enabled { wheel.disableEnhancement(); message = "" }
+        Button(wheel.waitingForMouseTool ? "取消自动恢复" : wheel.enabled ? "恢复系统滚动" : "试滚 10 秒") {
+          if wheel.enabled || wheel.waitingForMouseTool { wheel.disableEnhancement(); message = "" }
           else { message = wheel.start(); if wheel.enabled { message = "" } }
         }.buttonStyle(PanelAction(primary: false))
-          .panelHint(wheel.enabled ? "关闭滚轮增强，恢复系统滚动" : "试滚 10 秒，到期自动恢复")
+          .panelHint(wheel.waitingForMouseTool ? "取消自动恢复滚轮增强" :
+            wheel.enabled ? "关闭滚轮增强，恢复系统滚动" : "试滚 10 秒，到期自动恢复")
       }
-      let state = wheel.trial.remaining > 0 ? "临时试滚 · 到期自动停止" : wheel.enabled ? "滚轮增强已开启" : "当前使用系统滚动"
+      let state = wheel.waitingForMouseTool ? "其他鼠标增强工具退出后自动恢复" : wheel.trial.remaining > 0 ? "临时试滚 · 到期自动停止" : wheel.enabled ? "滚轮增强已开启" : "当前使用系统滚动"
       let warning = wheel.damagedPreset ? " · 无法读取设置" : wheel.changedPreset ? " · 设置未保存" : ""
       Text(state + warning).font(.callout.bold())
-      let status = message.isEmpty ? (wheel.recovery ?? "") : message
+      let feedback = wheel.enabled ? wheel.lastFeedback.map { "上次滚轮 · " + $0.message } : nil
+      let status = message.isEmpty ? (wheel.recovery ?? feedback ?? "") : message
       if !status.isEmpty { Text(status).font(.caption).foregroundStyle(.secondary).lineLimit(2).help(status) }
     }.toggleStyle(.switch).controlSize(.small).disabled(wheel.showingEditor)
   }

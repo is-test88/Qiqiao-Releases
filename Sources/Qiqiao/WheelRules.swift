@@ -73,3 +73,37 @@ struct WheelRules: Equatable {
     anyProfile(global: global, matches: \.needsOutput)
   }
 }
+
+// Keep one in-memory decision, never event data, application IDs or window titles.
+enum WheelFeedback: Equatable {
+  enum Origin: String {
+    case global = "全局设置"
+    case device = "设备规则"
+    case app = "应用规则"
+  }
+  enum Bypass: String {
+    case unknownDevice = "未匹配到设备"
+    case unknownApp = "未识别前台应用"
+    case excluded = "应用不在启用列表"
+    case system = "应用规则"
+    case modifier = "组合键或临时跳过"
+    case switched = "滚动目标已变化"
+  }
+  case bypass(Bypass)
+  case routed(Origin, reversed: Bool, smoothed: Bool)
+
+  var message: String {
+    switch self {
+    case .bypass(let reason):
+      return reason.rawValue + " · 使用系统滚动"
+    case .routed(let origin, let reversed, let smoothed):
+      let effect = switch (reversed, smoothed) {
+      case (true, true): "反向并平滑"
+      case (true, false): "仅反向"
+      case (false, true): "仅平滑"
+      case (false, false): "使用系统滚动"
+      }
+      return origin.rawValue + " · " + effect
+    }
+  }
+}

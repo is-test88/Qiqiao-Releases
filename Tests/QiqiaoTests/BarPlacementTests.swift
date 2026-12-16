@@ -85,9 +85,6 @@ private func chip(_ bundle: String) -> Target {
   let pinned = try original.placing(rows[2], in: .always, before: "a", visible: rows)
   let reordered = try pinned.placing(rows[1], in: .always, before: "a", visible: pinned.sortedLive(rows))
   let ordinary = ["music", "cloud"].map(chip)
-  #expect(!original.hasPlacementOrder(owner: "owner"))
-  #expect(try original.placing(ordinary[1], in: .ordinary, before: "music", visible: ordinary)
-    .hasPlacementOrder(owner: "owner"))
   let both = try reordered.placing(ordinary[1], in: .ordinary, before: "music", visible: ordinary)
   let rules = try BarRules.decode(both.encoded())
   #expect(rules.sortedLive(ordinary).map(\.bundle) == ["cloud", "music"])
@@ -118,4 +115,85 @@ private func chip(_ bundle: String) -> Target {
   #expect(BarPlacement.participates("orb", rules: rules, mode: .expanded, hidingPrivate: true))
   #expect(!BarPlacement.participates("secret", rules: rules, mode: .expanded, hidingPrivate: true))
   #expect(BarPlacement.participates("secret", rules: rules, mode: .expanded, hidingPrivate: false))
+}
+
+private func barFrames(_ ids: [String]) -> [BarPlacement] {
+  ids.enumerated().map { index, id in
+    BarPlacement(bundle: id, pid: Int32(index + 1),
+      frame: CGRect(x: index * 32, y: 3, width: 28, height: 24))
+  }
+}
+
+@Test func barPlacementInterleavedGroupsConvergeAtOwnerForEveryStartingOrder() throws {
+  // Exercise both unranked imports and a user who pinned another app to the left of Qiqiao.
+  let ordinary = ["mail", "music"]
+  let imported = BarRules(["arrOfNormalHidden": ["Mail >>> mail", "Music >>> music"]])
+  let ranked = BarRules(["arrOfNormalHidden": ["Mail >>> mail", "Music >>> music"],
+    "arrOfAlwaysDisplay": ["A >>> a", "Q >>> owner", "B >>> b"]])
+  func permutations(_ ids: [String]) -> [[String]] {
+    guard !ids.isEmpty else { return [[]] }
+    return ids.flatMap { id in permutations(ids.filter { $0 != id }).map { [id] + $0 } }
+  }
+  for input in permutations(["a", "owner", "b", "music", "mail"]) {
+    for rules in [imported, ranked] {
+      var order = input
+      var expected = rules.always.isEmpty ? input.filter { !ordinary.contains($0) } : rules.always
+      expected.insert(contentsOf: ordinary, at: try #require(expected.firstIndex(of: "owner")))
+      for _ in input.indices {
+        let items = barFrames(order)
+        let target = BarPlacement.ordered(items, rules: rules, owner: "owner").map(\.bundle)
+        #expect(target == expected)
+        if order == expected { break }
+        let step = try #require(BarPlacement.step(items, desired: target))
+        let source = Int(step.source) - 1
+        let neighbor = Int(step.move.neighbor) - 1
+        #expect(items[source].frame.contains(step.move.start))
+        #expect(items[neighbor].frame.contains(step.move.end))
+        let moved = order.remove(at: source)
+        order.insert(moved, at: neighbor)
+      }
+      #expect(order == expected)
+    }
+  }
+}
+
+@Test func barPlacementWaitsForLateIconsAndRechecksChangedFrames() {
+  var samples = BarPlacementSamples()
+  func stable(_ icons: [BarPlacement], expecting: Set<pid_t>) -> Bool {
+    samples.stable(icons, expecting: expecting)
+  }
+  let pinned = barFrames(["owner", "a"])
+  let visible = barFrames(["owner", "a", "music", "music"])
+  #expect(!stable(pinned, expecting: [3]))
+  #expect(!stable(pinned, expecting: [3]))
+  #expect(!stable(visible, expecting: [3]))
+  #expect(stable(visible, expecting: [3]))
+  samples.reset()
+  #expect(!stable(visible, expecting: [3]))
+  let reordered = barFrames(["music", "music", "owner", "a"])
+  #expect(!stable(reordered, expecting: [1]))
+  #expect(stable(reordered, expecting: [1]))
+  var headless = BarPlacementSamples()
+  #expect((0..<6).map { _ in headless.stable(pinned, expecting: [3]) } ==
+    [false, false, false, false, false, true])
+}
+
+@Test func barPlacementMovesOneBlockingItemAndRejectsDifferentRows() throws {
+  let input = barFrames(["owner", "music", "mail", "drive", "pin"])
+  let goal = ["music", "mail", "drive", "owner", "pin"]
+  let step = try #require(BarPlacement.step(input, desired: goal))
+  #expect(step.source == 1 && step.move.neighbor == 4)
+  #expect(step.move.end.x > input[3].frame.midX)
+  var mismatched = input
+  mismatched[3] = .init(bundle: "drive", pid: 4, frame: input[3].frame.offsetBy(dx: 0, dy: 60))
+  #expect(BarPlacement.step(mismatched, desired: goal) == nil)
+}
+
+@Test func barGroupEditsApplyMembershipBeforeMouseIdleOrSorting() {
+  #expect(CompactGroupEdit.action(mode: .off, grouped: true) == .startAndCollapse)
+  #expect(CompactGroupEdit.action(mode: .expanded, grouped: true) == .collapse)
+  #expect(CompactGroupEdit.action(mode: .collapsed, grouped: true) == .refresh)
+  #expect(CompactGroupEdit.action(mode: .collapsed, grouped: false) == .release)
+  #expect(CompactGroupEdit.action(mode: .expanded, grouped: false) == .release)
+  #expect(CompactGroupEdit.action(mode: .off, grouped: false) == .none)
 }

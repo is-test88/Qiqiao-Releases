@@ -138,7 +138,8 @@ struct CycleView: View {
         HStack(spacing: 5) {
           Image(systemName: "magnifyingglass").foregroundStyle(colors.accent)
           if owner.list.explicitSearch {
-            TextField("输入名称或拼音", text: Binding(get: { owner.list.query }, set: owner.updateSearch))
+            TextField(owner.applicationOnly ? "输入名称或拼音" : "应用名、标题或拼音，空格组合",
+              text: Binding(get: { owner.list.query }, set: owner.updateSearch))
               .textFieldStyle(.plain).focused($editing).foregroundStyle(colors.ink)
               .accessibilityLabel("搜索应用或窗口")
               .onAppear { editing = true }
@@ -179,7 +180,8 @@ struct CycleView: View {
             .foregroundStyle(colors.secondary)
             .background(colors.recessed, in: RoundedRectangle(cornerRadius: 8))
 
-        }.buttonStyle(.plain).disabled(!owner.list.loading && !owner.list.hasCandidates).fixedSize().panelHint("按 / 后松开 ⌥，输入名称或拼音。Home / End 跳至首尾，⌘⌫ 清空，回车确认")
+        }.buttonStyle(.plain).disabled(!owner.list.loading && !owner.list.hasCandidates).fixedSize()
+          .panelHint("按 / 后松开 ⌥，输入名称或拼音，空格组合多个关键词。Home / End 跳至首尾，⌘⌫ 清空，回车确认")
           .accessibilityLabel("搜索应用或窗口")
       }
       if owner.list.searching, let reason = owner.searchLimit {

@@ -298,19 +298,12 @@ final class Popup: NSPanel {
     model.toggleBarStrip = { [weak self] in self?.toggleBarStrip(collapsedOnly: self?.model.presentsBarStrip == true) }
     model.recoverBar = { [weak self] in self?.recoverMenuBar() }
     model.barStrip.showManagement = { [weak self] in self?.showBarArrangement() }
-    model.divider.alignBoundary = { [weak self] in
-      guard let self else { return }
-      if let rules = model.divider.visibilityRules?(), !rules.normal.isEmpty,
-        rules.hasPlacementOrder(owner: Bundle.main.bundleIdentifier ?? "") {
-        placement?.cancel()
-        model.arrangeStatusItems(onReveal: true)
-      } else { alignBoundary() }
-    }
+    model.divider.alignBoundary = { [weak self] in self?.alignBoundary() }
     model.divider.visibilityRules = { [weak self] in self?.model.catalog.barLibrary.layouts.selected?.rules }
     model.catalog.barLayoutChanged = { [weak self] in
       self?.model.barStrip.changed()
-      // A direct edit schedules placement in the same turn. Avoid collapsing
-      // the intermediate groups before the last drag has settled.
+      // Direct edits apply visibility immediately. Other changes (e.g. a
+      // restored profile) may still need to refresh the active selection.
       Task { @MainActor [weak self] in
         guard let self, !model.divider.arranging else { return }
         model.divider.refreshVisibility()
@@ -1235,7 +1228,6 @@ final class Popup: NSPanel {
     item.autosaveName = "Item-0"
     status = item
     model.divider.changed = { [weak self] in
-      if self?.model.divider.canAlignBoundary != true { self?.placement?.cancel() }
       self?.refreshPowerStatus()
     }
     model.divider.didCollapse = { [weak self] in self?.scheduleVisibleOrderCheck() }
@@ -1294,7 +1286,15 @@ final class Popup: NSPanel {
     barAppObservation = NSWorkspace.shared.observe(\.runningApplications, options: [.new]) { [weak self] _, _ in
       Task { @MainActor [weak self] in
         guard let self else { return }
-        guard panel.isVisible, model.tab == .bar, model.observingCatalog else {
+        // Input utilities often have no Dock icon and no regular launch notification.
+        let wheel = model.wheel
+        if wheel.enabled || wheel.buttons.enabled || wheel.waitingForMouseTool {
+          wheel.reconcileMouseTool()
+        }
+        // LSUIElement launches need to update the allowlist even with settings closed.
+        guard (panel.isVisible && model.tab == .bar && model.observingCatalog)
+          || (model.divider.compact && model.divider.applicationMode && model.divider.mode != .off)
+        else {
           barAccessories = nil
           return
         }
@@ -1303,7 +1303,12 @@ final class Popup: NSPanel {
         })
         guard accessories != barAccessories else { return }
         barAccessories = accessories
-        refreshCatalog()
+        if panel.isVisible && model.tab == .bar && model.observingCatalog {
+          refreshCatalog()
+        } else {
+          model.divider.refreshVisibility()
+          scheduleVisibleOrderCheck()
+        }
       }
     }
     for name in [
@@ -1353,7 +1358,6 @@ final class Popup: NSPanel {
   private var barAccessories: Set<pid_t>?
   private var pendingRefresh: Task<Void, Never>?
   @objc func clearDesktopContent(_ notification: Notification) {
-    placement?.cancel()
     visibleOrderCheck?.cancel()
     model.divider.cancelArrangement()
     if notification.name != NSWorkspace.activeSpaceDidChangeNotification { model.clipExchange.stop() }
@@ -1369,7 +1373,7 @@ final class Popup: NSPanel {
       }
       if !model.barStrip.pinned { model.barStrip.close() }
       model.divider.recheck()
-      alignBoundary()
+      if model.divider.automaticExpansion { alignBoundary() }
     } else if model.divider.mode == .collapsed {
       model.divider.expand(automatic: false)
     }
@@ -1488,8 +1492,7 @@ final class Popup: NSPanel {
     var state = "七巧"
     if power.active {
       state += power.display ? " · 保持屏幕常亮" : " · 保持系统唤醒"
-      state +=
-        power.end.map { "至 " + $0.formatted(date: .abbreviated, time: .shortened) } ?? " · 持续"
+      state += " · " + power.sessionSummary
     } else if let reason = power.lastReason {
       state += " · " + reason
     }
@@ -1562,62 +1565,27 @@ final class Popup: NSPanel {
     if model.divider.compact && statusReachable {
       model.divider.recheck()
       model.divider.refreshVisibility()
-      alignBoundary()
+      if model.divider.automaticExpansion { alignBoundary() }
     } else if model.divider.showingAllTemporarily {
       model.divider.recheck()
     } else {
       model.divider.expand(automatic: false)
     }
   }
-  private var placement: Task<Void, Never>?
   @objc private func boundaryChanged(_ notification: Notification) {
+    if model.wheel.waitingForMouseTool {
+      model.wheel.reconcileMouseTool()
+    }
     scheduleVisibleOrderCheck()
-    alignBoundary()
   }
 
   private func alignBoundary() {
-    placement?.cancel()
-    let divider = model.divider
-    guard divider.canAlignBoundary, !AppEnvironment.sandboxed,
-      AXIsProcessTrusted(), CGPreflightPostEventAccess(),
-      let rules = divider.visibilityRules?(), !rules.normal.isEmpty,
-      !rules.hasPlacementOrder(owner: Bundle.main.bundleIdentifier ?? "") else { return }
-    placement = Task { [weak self] in
-      var check = BoundaryCheck()
-      while !Task.isCancelled {
-        do { try await Task.sleep(for: .milliseconds(check.delay)) } catch { return }
-        guard let self, divider.canAlignBoundary, divider.visibilityRules?() == rules,
-          !model.busy, model.editing == nil, model.scrolling == nil else { return }
-        var reading = BarBoundary.Reading.pending
-        if BarBoundary.idle, let screen = status?.button?.window?.screen,
-          let display = ShotDisplay.read(screen) {
-          let pids = NSWorkspace.shared.runningApplications.compactMap { app -> pid_t? in
-            guard let id = app.bundleIdentifier, !id.lowercased().hasPrefix("com.apple."),
-              app.processIdentifier != getpid(), rules.section(id) == .ordinary else { return nil }
-            return app.processIdentifier
-          }
-          if !pids.isEmpty {
-            reading = await model.catalog.desktop.boundaryReading(pids: pids, screen: display.quartz)
-          }
-          guard !Task.isCancelled, divider.canAlignBoundary, divider.visibilityRules?() == rules,
-            !model.busy, model.editing == nil, model.scrolling == nil,
-            status?.button?.window?.screen === screen, display.current else { return }
-          if !BarBoundary.idle { reading = .pending }
-        }
-        switch check.observe(reading) {
-        case .wait: continue
-        case .finish: return
-        case .move(let move):
-          guard await move.perform() else { return }
-        case .unresolved:
-          model.say("菜单栏顺序未能调整，下次展开时重试")
-          return
-        }
-      }
-    }
+    guard model.divider.compact, model.divider.applicationMode, model.divider.mode == .expanded,
+      let rules = model.divider.visibilityRules?(), !rules.normal.isEmpty || !rules.hidden.isEmpty
+    else { return }
+    model.arrangeStatusItems(onReveal: true)
   }
   @objc func appStarted(_ n: Notification) {
-    alignBoundary()
     if InputConflict.menuBar.matches((n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier), model.divider.mode != .off
     {
       model.divider.stop()
@@ -1982,9 +1950,7 @@ final class Popup: NSPanel {
     if model.power.active {
       let item = addCommand(.stop, to: menu, icon: "stop.circle", shortcut: .toggleAwake)
       item.representedObject = session
-      if let end = model.power.end {
-        item.title += " · 至 " + end.formatted(date: .omitted, time: .shortened)
-      }
+      item.title += " · " + model.power.sessionSummary
       stop = { [weak self, item] in self?.performMenu(item) }
     } else {
       menu.addItem(.sectionHeader(title: "保持电脑唤醒"))

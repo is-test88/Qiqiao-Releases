@@ -7,6 +7,13 @@ enum BarSection: String, CaseIterable {
 }
 
 struct BarRules: Equatable, Sendable {
+  static let ownerBundle = Bundle.main.bundleIdentifier ?? "io.github.is-test88.Qiqiao"
+
+  static func isOwner(_ bundle: String) -> Bool {
+    let id = bundle.lowercased()
+    return id == ownerBundle.lowercased() || id == "io.github.is-test88.qiqiao"
+  }
+
   static let maxBytes = 1_048_576
   private static let normalKey = "arrOfNormalHidden"
   private static let hiddenKey = "arrOfForEverHidden"
@@ -66,7 +73,20 @@ struct BarRules: Equatable, Sendable {
   }
 
   init(_ values: [String: Any] = [:]) {
-    let groups = values.filter { Self.keys.contains($0.key) }.compactMapValues { $0 as? [String] }
+    var groups = values.filter { Self.keys.contains($0.key) }.compactMapValues { $0 as? [String] }
+    // Repair stale/imported membership before deriving ranks or visibility.
+    // Preserve the explicit anchor slot when the display list already has one.
+    func anchor(_ entry: String) -> Bool {
+      Self.parse(entry).map { Self.isOwner($0.bundle) } ?? false
+    }
+    for key in [Self.hiddenKey, Self.normalKey] {
+      guard let owner = groups[key]?.first(where: anchor) else { continue }
+      groups[key]?.removeAll(where: anchor)
+      let order = groups[Self.orderKey] ?? []
+      if order.count < 1024, !order.contains(where: anchor) {
+        groups[Self.orderKey] = order + [owner]
+      }
+    }
     entries = groups
     var names: [String: String] = [:]
     var ids: [String: String] = [:]
@@ -166,6 +186,7 @@ extension BarRules {
 
   func moving(bundle: String, name: String, to section: BarSection) throws -> BarRules {
     try Self.validateBundle(bundle)
+    guard section == .always || !Self.isOwner(bundle) else { return self }
     if contains(bundle), self.section(bundle) == section { return self }
     let key: String
     switch section {
@@ -191,7 +212,7 @@ extension BarRules {
     var selected = Set<String>()
     var additions: [String] = []
     let available = 1024 - entries[Self.normalKey, default: []].count
-    for row in rows {
+    for row in rows where !Self.isOwner(row.bundle) {
       try Self.validateBundle(row.bundle)
       let id = row.bundle.lowercased()
       guard sections[id] == nil, selected.insert(id).inserted else { continue }
@@ -402,19 +423,12 @@ extension BarProfiles {
 }
 
 extension BarRules {
-  func hasPlacementOrder(owner: String) -> Bool {
-    if contains(owner) { return true }
-    return entries[Self.orderKey, default: []].contains {
-      guard let entry = Self.parse($0) else { return false }
-      return section(entry.bundle) == .ordinary
-    }
-  }
-
   // Default-visible applications have no order slot until the first explicit sort.
   // Keep linked labels and the membership of unobserved applications intact.
   func placing(_ row: Target, in destination: BarSection, before neighbor: String?,
                visible: [Target]) throws -> BarRules {
     let key = row.bundle.lowercased()
+    guard destination == .always || !Self.isOwner(key) else { return self }
     let next = try moving(bundle: row.bundle, name: row.name, to: destination)
     var seen = Set<String>()
     var ids = [String]()

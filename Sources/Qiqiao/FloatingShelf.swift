@@ -86,23 +86,26 @@ enum ShelfOffer: Equatable {
   var contentOnly = false
   var armed = false
   var action: ShelfAction?
-  var receipt = ""
-  private var receiptReset: Task<Void, Never>?
-  func sent(_ text: String) {
-    receipt = text
-    receiptReset?.cancel()
-    receiptReset = Task { [weak self] in
-      do { try await Task.sleep(for: .seconds(2)) } catch { return }
-      self?.receipt = ""
-    }
-  }
-  var feedback = ""
+  // One transient message per panel. A successful retry must replace a refusal
+  // immediately, and neither receipt may resurface when the other expires.
+  private(set) var feedback = ""
   private(set) var reset: Task<Void, Never>?
+  func clearFeedback() {
+    reset?.cancel()
+    reset = nil
+    feedback = ""
+  }
+  func sent(_ text: String) {
+    show(text, for: .seconds(2))
+  }
   func report(_ text: String) {
+    show(text, for: .seconds(3))
+  }
+  private func show(_ text: String, for duration: Duration) {
     feedback = text
     reset?.cancel()
     reset = Task { [weak self] in
-      try? await Task.sleep(for: .seconds(3))
+      try? await Task.sleep(for: duration)
       if !Task.isCancelled { self?.feedback = "" }
     }
   }
@@ -154,15 +157,20 @@ struct FloatingShelfCard: View {
       let dropLabel = hover.incomingFiles > 1 ? "松手暂存 \(hover.incomingFiles) 项" : "松手加入此架"
       let drag: ShelfDrag.Callback = { began, operation in
         retraction?.drag(began, operation)
-        if !began && operation != .generic {
-          hover.sent(operation == .copy ? "已接收 \(files.count) 项" : "未确认接收")
+        if began {
+          hover.clearFeedback()
+        } else if operation == .copy {
+          hover.sent("已送出 \(files.count) 项")
+        } else if operation.isEmpty {
+          hover.report("未送出，可重试")
         }
       }
       VStack(spacing: 4) {
         HStack(spacing: 6) {
           HStack(spacing: 6) {
-            Text(hover.active ? page.name : !hover.feedback.isEmpty ? hover.feedback : hover.receipt.isEmpty ? page.name : hover.receipt).font(.system(size: 13, weight: .semibold))
-              .lineLimit(1).truncationMode(.middle).help(page.name)
+            let status = !hover.active && !files.isEmpty && !hover.feedback.isEmpty
+            Text(status ? hover.feedback : page.name).font(.system(size: 13, weight: .semibold))
+              .lineLimit(1).truncationMode(.middle).help(status ? hover.feedback : page.name)
             Spacer(minLength: 0)
             if !page.shelf.urls.isEmpty {
               Text("\(page.shelf.urls.count) 项").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -363,6 +371,7 @@ struct FloatingShelfCard: View {
       source: sender.draggingSource.map { ObjectIdentifier($0 as AnyObject) },
       model: ObjectIdentifier(model), window: ObjectIdentifier(window), kind: kind, favorites: favorites)
     retraction.receiving(true)
+    hover.clearFeedback()
     hover.incomingFiles = kind == .files ? board.pasteboardItems?.count ?? 0 : 0
     hover.contentOnly = kind != .files
     hover.active = true
@@ -394,7 +403,11 @@ struct FloatingShelfCard: View {
     let board = sender.draggingPasteboard
     guard active, bounds.contains(point), hit == action, matches(sender, current), let model,
       ShelfContentBoard.kind(board) == current.kind, board.changeCount == current.version
-    else { return false }
+    else {
+      hover.report("拖放目标已变化，请重试")
+      rejection = hover.reset
+      return false
+    }
     do {
       let accepted: Bool
       if let action {
@@ -458,6 +471,8 @@ struct FloatingShelfCard: View {
       manage: { [weak host] in close(); host?.openShelf(id) }, close: close,
       hover: receiver.hover, onDrag: { [weak receiver] began, operation in
         receiver?.retraction.drag(began, operation)
+        if began { receiver?.hover.clearFeedback() }
+        else if operation.isEmpty { receiver?.hover.report("未送出，可重试") }
       })
       .frame(maxWidth: .infinity, maxHeight: .infinity))
     receiver.subviews.first?.isHidden = true

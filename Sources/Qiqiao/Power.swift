@@ -40,7 +40,12 @@ enum PowerLimit: Equatable {
   private(set) var fromLaunch = false
   var changed: (() -> Void)?
   var protect = true { didSet { reconcile() } }
-  var unplug = false { didSet { reconcile() } }
+  var unplug = false {
+    didSet {
+      reconcile()
+      if active && !sourceAC && end == nil { changed?() }
+    }
+  }
   var autoAC = false {
     didSet {
       guard oldValue != autoAC else { return }
@@ -62,8 +67,26 @@ enum PowerLimit: Equatable {
     return sample
   }
   var idleReason: String? {
+    guard !active else { return nil }
     if autoAC && !batteryAvailable { return "未读到内置电池，接电启动暂不可用" }
     return lastReason ?? (autoAC ? "等待下一次接电，手动停止后不会立即重启" : nil)
+  }
+
+  // A status-button tooltip can outlive midnight. Use the actual date when
+  // the end crosses a day, so it stays accurate without another timer.
+  static func cutoff(_ date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
+    let clock = String(format: "%02d:%02d", calendar.component(.hour, from: date),
+                       calendar.component(.minute, from: date))
+    if calendar.isDate(date, inSameDayAs: now) { return clock }
+    return "\(calendar.component(.month, from: date))月\(calendar.component(.day, from: date))日 " + clock
+  }
+
+  var sessionSummary: String {
+    guard active else { return "" }
+    if sourceAC { return "接电自动开启 · 拔电时结束" }
+    let origin = fromLaunch ? "启动时开启" : "手动开启"
+    if let end { return "至 " + Self.cutoff(end) + " · " + origin }
+    return origin + (unplug ? " · 拔电时结束" : " · 持续唤醒")
   }
   private var saverTokens: [NSObjectProtocol] = []
   private var saverSession: UUID?
@@ -155,7 +178,9 @@ enum PowerLimit: Equatable {
   }
   var active: Bool { lease != 0 }
   var selectedMinutes: Int? {
-    guard active else { return nil }
+    // The automatic session ends on unplug. Don't mark the manual
+    // continuous preset as selected, since choosing it changes that rule.
+    guard active, !sourceAC else { return nil }
     if end == nil { return 0 }
     guard let sessionLength else { return nil }
     return WakeMenuTimes.options.first { $0 > 0 && abs(Double($0 * 60) - sessionLength) < 1 }
@@ -233,7 +258,7 @@ enum PowerLimit: Equatable {
     fromLaunch = launch
     lastReason = nil
     limit = next
-    rules.lastPlugged = supply?.plugged
+    if let supply { rules.lastPlugged = supply.plugged }
     observe()
     if let remaining = next.remaining() {
       if case .until(let date) = next {
@@ -269,7 +294,12 @@ enum PowerLimit: Equatable {
     fromLaunch = false
   }
   func stop(reason: String? = nil) {
-    if autoAC, let supply = refreshBattery() { rules.lastPlugged = supply.plugged }
+    if autoAC {
+      // A missing reading at manual stop must not make recovery of the same
+      // AC connection look like a fresh plug-in. Require an observed unplug.
+      if let supply = refreshBattery() { rules.lastPlugged = supply.plugged }
+      else if active && reason == nil { rules.lastPlugged = true }
+    }
     let wasActive = active
     release()
     lastReason = reason

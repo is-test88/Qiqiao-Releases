@@ -37,27 +37,29 @@ const facets=[
  ['227,326 276,276 323,370 275,419',274,351,'#ffe07c','#ff6a0b'],
  ['102,326 211,326 157,381 48,381',129,352,'#ffc555','#ff550a']
 ]
-// Each region has its own hit area, label, gradient and keyboard link.
-const bird=facets.map(([points,x,y,a,b],i)=>`<a href="#tool-${i+1}" aria-label="${tools[i][0]}" data-part="${i}">
+// Each region has its own hit area, label, gradient, preview metadata and keyboard link.
+const bird=facets.map(([points,x,y,a,b],i)=>`<a href="#tool-${i+1}" aria-label="${tools[i][0]}" data-part="${i}" data-title="${tools[i][0]}" data-slogan="${tools[i][1]}" data-key="${tools[i][2]}" data-preview="assets/${tools[i][6]}.png">
 <linearGradient id="g${i}" x1="0" x2=".36" y2="1"><stop stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient>
 <polygon points="${points}" fill="url(#g${i})"/><path transform="translate(${x-12} ${y-12})" d="${tools[i][7]}"/></a>`).join('')
+const minibird=facets.map(([points],i)=>`<a href="#tool-${i+1}" aria-label="${tools[i][0]}" data-mini-part="${i}"><polygon points="${points}"/></a>`).join('')
 const icon=i=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${tools[i][7]}"/></svg>`
-const controls=tools.map(([title],i)=>`<a href="#tool-${i+1}" data-select="${i}">${icon(i)}${title}</a>`).join('')
-// These media files stay pinned across app releases.
+const controls=tools.map(([title],i)=>`<a href="#tool-${i+1}" data-select="${i}">${icon(i)}<span>${title}</span></a>`).join('')
+const dots=tools.map(([title],i)=>`<button type="button" data-dot="${i}" aria-label="切换到${title}"></button>`).join('')
+// Keep video & fallback GIF paths pinned across app releases.
 const releases='https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/'
 const media=releases+'v1.0.0-309/'
 const panels=tools.map(([title,slogan,key,description,extra,gif,png],i)=>`
 <article id="tool-${i+1}" class="panel">
  <div class="copy"><div class="eyebrow">0${i+1} / 07 <span>${title}</span></div>
- <h3>${slogan}</h3><p>${description}</p><div class="meta"><kbd>${key}</kbd><a href="assets/${png}.png">查看界面原图 ↗</a></div>
+ <h3>${slogan}</h3><p>${description}</p><div class="meta"><kbd>${key}</kbd><a href="assets/${png}.png" data-lightbox="${title} · 界面原图">查看界面原图 ↗</a></div>
  <details><summary>更多用法</summary><p>${extra}</p></details></div>
- <figure><template><img loading="lazy" width="800" height="450" src="${media}${gif}.gif" data-backup="assets/${gif}.gif" alt="${title}操作演示"></template><noscript><img loading="lazy" width="800" height="450" src="${media}${gif}.gif" alt="${title}操作演示"></noscript></figure>
+ <figure class="stage-media"><template><video autoplay muted loop playsinline preload="metadata" width="800" height="450" poster="assets/${gif}-poster.jpg" src="assets/${gif}.mp4" data-backup="${media}${gif}.gif" data-local-gif="assets/${gif}.gif" aria-label="${title}操作演示"></video></template><noscript><img loading="lazy" width="800" height="450" src="assets/${gif}-poster.jpg" alt="${title}操作演示"></noscript><div class="media-bar"><button type="button" data-media-toggle aria-label="暂停或播放演示">暂停</button><button type="button" data-media-replay aria-label="重播演示">重播 ↺</button></div></figure>
 </article>`).join('')
 const release=releases+'v'+version+'-'+build+'/'
 const standalone=process.argv.includes('--standalone')
 const source=standalone ? dir+'source.zip' : release+'Qiqiao-'+version+'-'+build+'-source.zip'
 const domestic=standalone ? base : release+'Qiqiao-'+version+'-universal.'
-const values={version,build,base,dir,domestic,media,source,bird,controls,panels,dmg:sha('dmg'),zip:sha('zip')}
+const values={version,build,base,dir,domestic,media,source,bird,minibird,controls,dots,panels,dmg:sha('dmg'),zip:sha('zip')}
 let html=readFileSync('website/index.html','utf8').replace(/\{\{(\w+)\}\}/g,(_,k)=>{
  if(!(k in values))throw Error(k)
  return values[k]
