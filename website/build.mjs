@@ -53,13 +53,15 @@ const panels=tools.map(([title,slogan,key,description,extra,gif,png],i)=>`
  <div class="copy"><div class="eyebrow">0${i+1} / 07 <span>${title}</span></div>
  <h3>${slogan}</h3><p>${description}</p><div class="meta"><kbd>${key}</kbd><a href="assets/${png}.png" data-lightbox="${title} · 界面原图">查看界面原图 ↗</a></div>
  <details><summary>更多用法</summary><p>${extra}</p></details></div>
- <figure class="stage-media"><template><video autoplay muted loop playsinline preload="metadata" width="800" height="450" poster="assets/${gif}-poster.jpg" src="assets/${gif}.mp4" data-backup="${media}${gif}.gif" data-local-gif="assets/${gif}.gif" aria-label="${title}操作演示"></video></template><noscript><img loading="lazy" width="800" height="450" src="assets/${gif}-poster.jpg" alt="${title}操作演示"></noscript><div class="media-bar"><button type="button" data-media-toggle aria-label="暂停或播放演示">暂停</button><button type="button" data-media-replay aria-label="重播演示">重播 ↺</button></div></figure>
+ <figure class="stage-media"><video autoplay muted loop playsinline preload="${i===0?'auto':'none'}" width="800" height="450" poster="assets/${gif}-poster.jpg" ${i===0?`src="assets/${gif}.mp4" `:''}data-src="assets/${gif}.mp4" data-backup="${media}${gif}.gif" data-local-gif="assets/${gif}.gif" aria-label="${title}操作演示"></video><div class="media-bar"><button type="button" data-media-toggle aria-label="暂停或播放演示">暂停</button><button type="button" data-media-replay aria-label="重播演示">重播 ↺</button></div></figure>
 </article>`).join('')
 const release=releases+'v'+version+'-'+build+'/'
 const standalone=process.argv.includes('--standalone')
 const source=standalone ? dir+'source.zip' : release+'Qiqiao-'+version+'-'+build+'-source.zip'
 const domestic=standalone ? base : release+'Qiqiao-'+version+'-universal.'
-const values={version,build,base,dir,domestic,media,source,bird,minibird,controls,dots,panels,dmg:sha('dmg'),zip:sha('zip')}
+const github='https://github.com/is-test88/Qiqiao-Releases'
+const gitee='https://gitee.com/fantasy0114/Qiqiao-Releases'
+const values={version,build,base,dir,domestic,media,source,github,gitee,bird,minibird,controls,dots,panels,dmg:sha('dmg'),zip:sha('zip')}
 let html=readFileSync('website/index.html','utf8').replace(/\{\{(\w+)\}\}/g,(_,k)=>{
  if(!(k in values))throw Error(k)
  return values[k]

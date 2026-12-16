@@ -4,7 +4,7 @@
 
 **七件工具，一个入口。**
 
-**[下载七巧 1.0.1 通用 DMG](https://qiqiao-azx.pages.dev/updates/318/Qiqiao-1.0.1-universal.dmg)** / [首次安装图解](#install-help) / [ZIP](https://qiqiao-azx.pages.dev/updates/318/Qiqiao-1.0.1-universal.zip) / [下载《别停》高清版 / 1080p / 60 帧](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.0-309/Qiqiao.mp4) / [轻量版 / 720p](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.0-309/Qiqiao-720p.mp4) / [动图速览](assets/overview.gif?v=pulse)
+**[下载七巧 1.0.1 DMG](https://qiqiao-azx.pages.dev/updates/318/Qiqiao-1.0.1-universal.dmg)** / [首次安装图解](#install-help) / [ZIP](https://qiqiao-azx.pages.dev/updates/318/Qiqiao-1.0.1-universal.zip) / [下载《别停》高清版 / 1080p / 60 帧](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.0-309/Qiqiao.mp4) / [轻量版 / 720p](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.0-309/Qiqiao-720p.mp4) / [动图速览](assets/overview.gif?v=pulse)
 
 一张海报，两份附件，五扇窗口。你只是想约朋友去海边。
 
@@ -140,7 +140,7 @@
 
 ![把七巧拖到应用程序](assets/installer.png)
 
-**检查更新**　构建 310 及更早版本仍使用旧站。如果没有检测到新版，请从[新官网](https://qiqiao-azx.pages.dev/#download)下载，退出七巧后再替换。从七巧菜单打开「软件更新」，点「检查更新」。构建 310 起，安装包按系统地区优先从 Gitee 或 GitHub 下载，失败时自动切换线路。自动检查只提醒，下载由你决定。若提示无法确认签名一致，请核对来源和 SHA-256。点「保存到下载」后，再退出七巧并手动替换。构建 298 请在退出前先将新版复制到「下载」。旧版若无法连接 GitHub，可先[直接下载通用 ZIP](https://qiqiao-azx.pages.dev/updates/318/Qiqiao-1.0.1-universal.zip)。
+**检查更新**　构建 310 及更早版本仍使用旧站。如果没有检测到新版，请从[新官网](https://qiqiao-azx.pages.dev/#download)下载，退出七巧后再替换。从七巧菜单打开「软件更新」，点「检查更新」。构建 310 起，安装包按系统地区优先从 Gitee 或 GitHub 下载，失败时自动切换线路。自动检查只提醒，下载由你决定。若提示无法确认签名一致，请核对来源和 SHA-256。点「保存到下载」后，再退出七巧并手动替换。构建 298 请在退出前先将新版复制到「下载」。旧版若无法连接 GitHub，可先[直接下载 ZIP](https://qiqiao-azx.pages.dev/updates/318/Qiqiao-1.0.1-universal.zip)。
 
 **签名与安装**　七巧未经 Apple Developer ID 签名或公证，macOS 可能阻止首次打开。构建 318 采用固定自签名证书。从旧版切换时，可能需要在「隐私与安全性」中重新授权一次。你可以从下方源码自行构建。请保留系统安全设置。
 
@@ -218,7 +218,7 @@
 <details>
 <summary><strong>我的 Mac 该选哪个安装包？</strong></summary>
 
-打开苹果菜单的「关于本机」查看系统版本。七巧已在 macOS 27 测试，其他版本尚未验证。推荐下载 DMG，打开后把七巧拖进「应用程序」。DMG 和 ZIP 都支持 Apple 芯片与 Intel，任选一个即可。
+打开苹果菜单的「关于本机」查看系统版本。七巧已在 macOS 27（Apple 芯片）测试，其他系统版本尚未验证。推荐下载 DMG，打开后把七巧拖进「应用程序」。DMG 和 ZIP 任选一个即可。
 
 </details>
 
@@ -268,6 +268,6 @@ shasum -a 256 -c Qiqiao-1.0.1-universal.zip.sha256
 
 ## 许可与隐私
 
-七巧源代码使用 [MIT 许可](LICENSE)。标题字体为经过子集化处理的字体，适用 [SIL Open Font License 1.1](Store/QiqiaoTitle-OFL.txt)。仓库中的演示视频、音乐和宣传图片不在代码许可范围内。
+七巧源代码使用 [MIT 许可](Store/Release-LICENSE)。标题字体为经过子集化处理的字体，适用 [SIL Open Font License 1.1](Store/QiqiaoTitle-OFL.txt)。仓库中的演示视频、音乐和宣传图片不在代码许可范围内。
 
 [隐私说明](Store/Privacy.txt) / 文件拖入暂存架后不会自动上传。你确认云分享时，所选服务会接收文件。使用外部工具读取剪贴板前，请先确认授权范围。第三方硬件和服务名称仅用于说明兼容性，七巧与相关厂商没有隶属关系。

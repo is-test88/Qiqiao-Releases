@@ -63,42 +63,50 @@ const counter=qs('.stepper output')
 let current=0
 
 function mountMedia(panel){
- const template=panel.querySelector('template')
- if(!template)return
- const video=template.content.querySelector('video')
- if(!video){
-  const img=template.content.querySelector('img')
-  if(img)template.replaceWith(img)
-  return
- }
- video.addEventListener('error',()=>{
-  const img=document.createElement('img')
-  img.width=800
-  img.height=450
-  img.alt=video.getAttribute('aria-label')||''
-  img.src=video.dataset.localGif||video.dataset.backup||video.poster
-  img.addEventListener('error',()=>{
-   if(video.dataset.backup&&img.src!==video.dataset.backup)img.src=video.dataset.backup
-  },{once:true})
-  video.replaceWith(img)
-  const bar=panel.querySelector('.media-bar')
-  if(bar)bar.hidden=true
- },{once:true})
- template.replaceWith(video)
+ const video=panel.querySelector('video')
+ if(!video)return
+ video.muted=true
+ video.defaultMuted=true
+ video.loop=true
+ video.playsInline=true
+ video.autoplay=true
  const toggle=panel.querySelector('[data-media-toggle]')
  const replay=panel.querySelector('[data-media-replay]')
- if(toggle){
-  toggle.addEventListener('click',()=>{
-   if(video.paused){video.play().catch(()=>{});toggle.textContent='暂停'}
-   else{video.pause();toggle.textContent='继续'}
-  })
+ if(!video.dataset.bound){
+  video.dataset.bound='1'
+  video.addEventListener('play',()=>{if(toggle)toggle.textContent='暂停'})
+  video.addEventListener('pause',()=>{if(toggle)toggle.textContent='播放'})
+  video.addEventListener('error',()=>{
+   const img=document.createElement('img')
+   img.width=800
+   img.height=450
+   img.alt=video.getAttribute('aria-label')||''
+   img.src=video.dataset.localGif||video.dataset.backup||video.poster
+   img.addEventListener('error',()=>{
+    if(video.dataset.backup&&img.src!==video.dataset.backup)img.src=video.dataset.backup
+   },{once:true})
+   video.replaceWith(img)
+   const bar=panel.querySelector('.media-bar')
+   if(bar)bar.hidden=true
+  },{once:true})
+  if(toggle){
+   toggle.addEventListener('click',()=>{
+    if(video.paused){video.muted=true;video.play().catch(()=>{})}
+    else{video.pause()}
+   })
+  }
+  if(replay){
+   replay.addEventListener('click',()=>{
+    video.muted=true
+    video.currentTime=0
+    video.play().catch(()=>{})
+   })
+  }
  }
- if(replay){
-  replay.addEventListener('click',()=>{
-   video.currentTime=0
-   video.play().catch(()=>{})
-   if(toggle)toggle.textContent='暂停'
-  })
+ if(!video.getAttribute('src')&&video.dataset.src){
+  video.preload='auto'
+  video.src=video.dataset.src
+  video.load()
  }
 }
 
@@ -113,10 +121,12 @@ function show(i,scroll=false){
    dots[n]?.setAttribute('aria-current','true')
    mountMedia(panel)
    const v=panel.querySelector('video')
-   if(v&&v.paused){
-    v.play().catch(()=>{})
-    const btn=panel.querySelector('[data-media-toggle]')
-    if(btn)btn.textContent='暂停'
+   if(v){
+    v.muted=true
+    v.play().catch(()=>{
+     const btn=panel.querySelector('[data-media-toggle]')
+     if(btn)btn.textContent='播放'
+    })
    }
   }else{
    tabs[n]?.removeAttribute('aria-current')
@@ -541,3 +551,32 @@ if(nonMacTip&&!isMac)nonMacTip.hidden=false
 qs('[data-copy-url]')?.addEventListener('click',e=>{
  copyText(location.origin+location.pathname,e.currentTarget,'✓ 链接已复制')
 })
+
+/* 9. Finale Star Constellation Card (GitHub & Gitee) */
+const starCard=qs('[data-star-card]')
+const starThanks=qs('[data-star-thanks]')
+if(starCard){
+ const markStarred=(platform,burst)=>{
+  starCard.dataset.starred='true'
+  if(starThanks){
+   starThanks.textContent=platform==='gitee'
+    ?'✦ 收到你的 Gitee 星光啦！感谢你替这只小鸟照亮了一段夜路。'
+    :'✦ 收到你的 GitHub 星光啦！感谢你替这只小鸟照亮了一段夜路。'
+  }
+  if(burst){
+   starCard.dataset.burst='false'
+   void starCard.offsetWidth
+   starCard.dataset.burst='true'
+  }
+  try{localStorage.setItem('qiqiao-starred',platform||'github')}catch{}
+ }
+ try{
+  const prev=localStorage.getItem('qiqiao-starred')
+  if(prev)markStarred(prev,false)
+ }catch{}
+ all('[data-star-link]').forEach(link=>{
+  link.addEventListener('mouseenter',()=>{starCard.dataset.hovering='true'})
+  link.addEventListener('mouseleave',()=>{starCard.dataset.hovering='false'})
+  link.addEventListener('click',()=>markStarred(link.dataset.starLink,true))
+ })
+}

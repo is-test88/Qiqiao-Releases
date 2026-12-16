@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#0b0c11">
 <title>七巧｜灵感来了，别停。</title>
-<meta name="description" content="七巧把截图取色、暂存架、窗口切换、剪贴板、菜单栏、鼠标增强和保持唤醒装进一个 Mac 菜单栏图标。支持 macOS 27，Apple 芯片与 Intel 通用。">
+<meta name="description" content="七巧把截图取色、暂存架、窗口切换、剪贴板、菜单栏、鼠标增强和保持唤醒装进一个 Mac 菜单栏图标。支持 macOS 27（Apple 芯片）。">
 <meta property="og:type" content="website">
 <meta property="og:title" content="七巧｜灵感来了，别停。">
 <meta property="og:description" content="七件 Mac 效率工具，住进一个菜单栏图标。纯原生 Swift，本机加密零上传，MIT 开源免费。">
@@ -29,7 +29,7 @@
 <main id="top">
 <section class="hero">
 <div class="intro">
-<div class="version"><i></i> 支持 macOS 27 <span>/</span> Apple 芯片与 Intel</div>
+<div class="version"><i></i> 支持 macOS 27 <span>/</span> Apple 芯片</div>
 <h1>灵感来了，<em>别停。</em></h1>
 <p>七件 Mac 小工具，住进一个菜单栏图标。<br>从截下第一张图，到发出最后一份文件。</p>
 </div>
@@ -221,7 +221,7 @@
 
 <section id="download">
 <div class="pack"><img src="assets/icon.png" width="105" height="105" loading="lazy" alt="">
-<div><b>04 / 下载七巧</b><h2>给 Mac 添只小鸟。</h2><p>支持 macOS 27，安装包包含 Apple 芯片和 Intel 两种架构。</p></div></div>
+<div><b>04 / 下载七巧</b><h2>给 Mac 添只小鸟。</h2><p>支持 macOS 27（Apple 芯片）。</p></div></div>
 <div class="actions"><a class="hot" href="{{domestic}}dmg" data-dl="dmg">下载 DMG ↓</a><a class="soft" href="{{domestic}}zip" data-dl="zip">下载 ZIP ↓</a></div>
 <div class="domestic"><strong>备用线路</strong><a href="{{base}}dmg" data-dl="dmg">DMG ↓</a><a href="{{base}}zip" data-dl="zip">ZIP ↓</a></div>
 <p class="fine">正式版 {{version}} / 构建 {{build}} · 主线路 Gitee <br><a href="{{dir}}release.txt">更新说明</a>　<a href="{{source}}">MIT 源代码</a></p>
@@ -255,12 +255,39 @@
 <details><summary>怎样重新打开权限引导？</summary><p>进入「七巧设置」→「隐私与数据」→「查看权限与说明」→「首次使用引导」。部分鼠标功能还需输入监控。窗口预览首次使用时，系统可能另行确认屏幕访问，仅在确认请求来自七巧并愿意授权时允许。</p></details>
 <details><summary>剪贴板内容会上传吗？</summary><p>剪贴板历史和暂存架存档在本机加密保存。密钥与存档在同一目录，请勿分享数据目录。拖出内容可能生成未加密的临时副本。复制敏感信息时请先暂停记录。</p></details>
 <details><summary>菜单栏分组在所有系统上都一样吗？</summary><p>部分系统的原位收展依赖非公开 macOS 接口，系统更新可能影响效果。你也可以使用分组与浮条查找图标。</p></details>
-<details><summary>无法访问 GitHub，怎样更新？</summary><p>进入「软件更新」→「检查更新」。构建 311 起优先通过新官网获取签名清单，下载后先保存新版，再退出旧版并替换。更早版本可直接从<a href="#download">官网下载</a>。从临时签名的旧版升级到正式版时，可能需要在「隐私与安全性」中重新允许「七巧」使用辅助功能和屏幕录制。开关已开启但未生效时，请关闭再开启，并按系统提示重启七巧。</p></details>
+<details><summary>无法访问 GitHub，怎样更新？</summary><p>进入「软件更新」→「检查更新」，会自动根据国内外网络选择合适的更新源。</p></details>
 <details><summary>七巧开源吗？</summary><p><a href="{{source}}">下载源代码</a>，解压后按 README 构建。代码采用 <a href="LICENSE">MIT 许可</a>，标题字体适用 <a href="Store/QiqiaoTitle-OFL.txt">SIL OFL</a>。音乐、短片与宣传图片不包含在代码许可内。</p></details>
 </div></section>
+
+<section id="star" class="star-section">
+<div class="star-card" data-star-card>
+<div class="star-sky" aria-hidden="true">
+<span class="twinkle t1">✦</span><span class="twinkle t2">★</span><span class="twinkle t3">✦</span>
+<span class="twinkle t4">★</span><span class="twinkle t5">✦</span><span class="twinkle t6">★</span><span class="twinkle t7">✦</span>
+<div class="star-bird"><img src="assets/icon.png" alt="" width="64" height="64"></div>
+<div class="star-burst" aria-hidden="true"><i>★</i><i>✦</i><i>★</i><i>✦</i><i>★</i><i>✦</i><i>★</i></div>
+</div>
+<div class="star-copy">
+<b>★ OPEN SOURCE · 用代码做减法，靠星光走更远</b>
+<h2>给这只小鸟，<em>加一颗星。</em></h2>
+<p>七巧以 MIT 协议开源、永久免费、无广告无追踪。如果它曾帮你留住过一次灵感，欢迎去 GitHub 或 Gitee 点亮一颗 Star——让更多被菜单栏折磨的 Mac 用户，早一点遇见它。</p>
+<div class="star-actions">
+<a class="star-btn star-gh" href="{{github}}" target="_blank" rel="noopener noreferrer" data-star-link="github">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.23c0 4.52 2.87 8.35 6.84 9.7.5.1.68-.22.68-.49 0-.24-.01-.88-.01-1.73-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.49-1.11-1.49-.91-.64.07-.63.07-.63 1 .07 1.53 1.05 1.53 1.05.89 1.56 2.34 1.11 2.91.85.09-.66.35-1.11.63-1.37-2.22-.26-4.56-1.14-4.56-5.07 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.27 2.75 1.05a9.35 9.35 0 0 1 5 0c1.91-1.32 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.94-2.34 4.81-4.57 5.06.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.6.69.49A10.22 10.22 0 0 0 22 12.23C22 6.58 17.52 2 12 2Z"/></svg>
+<span>去 GitHub 点亮 Star</span><em class="star-glyph" aria-hidden="true">★</em>
+</a>
+<a class="star-btn star-gitee" href="{{gitee}}" target="_blank" rel="noopener noreferrer" data-star-link="gitee">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2Zm4.78 14.44a.75.75 0 0 1-.75.75H7.97a.75.75 0 0 1-.75-.75V11.2a4.43 4.43 0 0 1 4.43-4.42h4.38a.75.75 0 0 1 .75.75v1.34a.75.75 0 0 1-.75.75h-4.38c-.87 0-1.58.71-1.58 1.58v3.15h3.88c.41 0 .75-.34.75-.75v-.48h-2.5a.75.75 0 0 1-.75-.75v-1.15a.75.75 0 0 1 .75-.75h3.83c.41 0 .75.34.75.75v4.22Z"/></svg>
+<span>去 Gitee 点亮 Star</span><em class="star-glyph" aria-hidden="true">★</em>
+</a>
+</div>
+<p class="star-thanks" data-star-thanks aria-live="polite">两座星门任选其一，国内访问推荐 Gitee，国际线路推荐 GitHub</p>
+</div>
+</div>
+</section>
 </main>
 
-<footer><a class="brand" href="#top"><img src="assets/icon.png" alt="">七巧</a><a href="Store/Privacy.txt">隐私说明</a><a href="{{source}}">MIT 源码</a><a href="#feedback">问题反馈</a><a href="#top">回到顶部 ↑</a></footer>
+<footer><a class="brand" href="#top"><img src="assets/icon.png" alt="">七巧</a><a href="{{github}}" target="_blank" rel="noopener noreferrer">GitHub ★</a><a href="{{gitee}}" target="_blank" rel="noopener noreferrer">Gitee ★</a><a href="Store/Privacy.txt">隐私说明</a><a href="{{source}}">MIT 源码</a><a href="#feedback">问题反馈</a><a href="#top">回到顶部 ↑</a></footer>
 
 <dialog class="video-dialog" aria-label="七巧音乐短片《别停》"><form method="dialog"><button aria-label="关闭短片">×</button></form><video controls playsinline preload="none" src="{{media}}Qiqiao-720p.mp4" data-backup="Qiqiao-720p.mp4"></video></dialog>
 
@@ -280,5 +307,6 @@
 <button type="button" class="copy-sha" data-copy-verify="Qiqiao-{{version}}-universal.dmg" data-sha="{{dmg}}">复制 DMG 验签命令</button>
 <a href="#install-help" data-dl-close>查看详细图解 ↗</a>
 </div>
+<div class="dl-star">喜欢七巧？去 <a href="{{github}}" target="_blank" rel="noopener noreferrer" data-star-link="github">GitHub</a> 或 <a href="{{gitee}}" target="_blank" rel="noopener noreferrer" data-star-link="gitee">Gitee</a> 送小鸟一颗 ★ Star</div>
 </aside>
 </body></html>
