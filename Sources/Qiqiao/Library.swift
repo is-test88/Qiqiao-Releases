@@ -171,28 +171,36 @@ struct Clip: Identifiable, Codable, Sendable {
         return nil
       }
       var part: Part = [:]
-      let alternateText = sheet && !types.contains(.color)
+      var gridFallback: Part?
+      let alternateText = items.count == 1 && !types.contains(.color) && !types.contains(.fileURL)
         && types.contains { $0 == tsv || $0 == utf16 || $0 == externalUTF16 }
       for type in supported where types.contains(type) || (type == .string && alternateText) {
         guard board.changeCount == version else { return nil }
-        let value = sheet && type == .string
+        let value = (sheet || (alternateText && !types.contains(.string))) && type == .string
           ? sheetText(board, types: types, limit: SheetBlocks.maxInput) : item.data(forType: type)
-        if sheet, type == .string, let value,
+        // A suite may publish only plain text and a huge HTML rendering.
+        // After a switch the foreground bundle ID may already be the paste target.
+        if type == .string, let value, items.count == 1,
           !types.contains(.fileURL), !types.contains(.URL), !types.contains(.color),
-          !value.isEmpty {
-          if let packed = SheetBlocks.pack(value) {
-            return board.changeCount == version ? [[SheetBlocks.tag: packed]] : nil
-          }
-          // Rendering a bitmap or HTML can block the *source* application, even
-          // when requested in a helper process. Never request it for a large grid.
-          if SheetBlocks.prefersText(value) {
+          SheetBlocks.prefersText(value), sheet || SheetBlocks.looksLikeGrid(value) {
+          // Narrow ranges can resemble ordinary formatted text. Keep all
+          // representations when they fit, falling back to complete text only.
+          if sheet || value.count > remaining || SheetBlocks.looksLikeGrid(value, minimumTabs: 3) {
+            if let packed = SheetBlocks.pack(value) {
+              return board.changeCount == version ? [[SheetBlocks.tag: packed]] : nil
+            }
             guard value.count <= remaining, String(validating: value, as: UTF8.self) != nil,
               board.changeCount == version else { return nil }
             return [[type.rawValue: value]]
           }
+          gridFallback = [type.rawValue: value]
         }
         guard let data = value, data.count <= remaining,
-          type != .color || data.count <= 65536 else { return nil }
+          type != .color || data.count <= 65536 else {
+          guard let gridFallback, let text = gridFallback[NSPasteboard.PasteboardType.string.rawValue],
+            String(validating: text, as: UTF8.self) != nil, board.changeCount == version else { return nil }
+          return [gridFallback]
+        }
         remaining -= data.count
         part[type.rawValue] = data
       }
@@ -663,6 +671,7 @@ struct Shelf {
   }
   @ObservationIgnored private var watch: Watch?
   @ObservationIgnored private var copyRevision: UInt64 = 0
+  @ObservationIgnored private var foregroundRevision: UInt64 = 0
   @ObservationIgnored private var foregroundID: String?
   private struct EmptyCopy {
     let source: String
@@ -943,7 +952,7 @@ struct Shelf {
   func recordingForegroundChanged(_ id: String?) {
     guard watch?.trackForeground == true else { return }
     if foregroundID != id {
-      copyRevision &+= 1
+      foregroundRevision &+= 1
       pendingEmptyCopy = nil
     }
     if !exclusions.allows(id) || !exclusions.allows(foregroundID) { skipPendingCopy() }
@@ -999,9 +1008,23 @@ struct Shelf {
           retry == nil || retry?.source == id, current == board.changeCount
         else { continue }
         let revision = copyRevision
+        let activation = foregroundRevision
         guard let parts = await Clip.observe(name: board.name.rawValue, version: current, sourceID: id),
           !Task.isCancelled, revision == copyRevision, current == board.changeCount,
           !historyStorage.merging, exclusions.allows(id) else { continue }
+        // An unchanged, complete grid can finish after the user switches to
+        // another allowed app. Private transitions still invalidate copyRevision.
+        if parts.isEmpty && activation != foregroundRevision { continue }
+        if trackForeground && !parts.isEmpty {
+          let currentID = source()?.0
+          guard exclusions.allows(currentID) else { continue }
+          if activation != foregroundRevision || currentID != id {
+            guard parts.count == 1, let part = parts.first, part.count == 1,
+              part[SheetBlocks.tag] != nil ||
+                part[NSPasteboard.PasteboardType.string.rawValue].map({ SheetBlocks.looksLikeGrid($0) }) == true
+            else { continue }
+          }
+        }
         if parts.isEmpty {
           var pending = retry ?? EmptyCopy(
             source: id, deadline: .now.advanced(by: .milliseconds(160)), remaining: 2)
@@ -1010,8 +1033,7 @@ struct Shelf {
             pendingEmptyCopy = pending
           }
         }
-        guard let item = Clip.assemble(parts, source: name), current == board.changeCount,
-          !trackForeground || source()?.0 == id
+        guard let item = Clip.assemble(parts, source: name), current == board.changeCount
         else { continue }
         if !history.add(item) {
           record(false)

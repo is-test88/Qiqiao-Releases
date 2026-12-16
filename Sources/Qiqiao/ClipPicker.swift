@@ -753,7 +753,7 @@ struct PickerReading: View {
         item: item, navigation: session, groupName: session.model.history.boards.first { $0.id == item.boardID }?.name,
         close: { session.preview = nil },
         copy: { session.use(session.index, expected: preview, copyOnly: true) },
-        paste: session.target == nil ? nil : { session.use(session.index, expected: preview) })
+        paste: session.target == nil ? nil : { session.use(session.index, expected: preview, plain: $0 == .plain) })
         .padding(10).menuBarGlass()
     }
   }
@@ -843,7 +843,9 @@ struct PickerList: View {
                         if session.renaming == nil {
                           Button("仅复制") { session.copyItem(item) }
                           if session.target != nil {
-                            Button("粘贴到原应用") { session.use(i, expected: ClipVersion(item)) }
+                            ClipPasteActions(item: item) {
+                              session.use(i, expected: ClipVersion(item), plain: $0 == .plain)
+                            }
                           }
                           Divider()
                           Button(item.starred ? "取消星标" : "加星标") {
@@ -913,7 +915,9 @@ struct PickerList: View {
                         }.contextMenu {
                           Button("仅复制") { session.copyItem(clip) }
                           if session.target != nil {
-                            Button("粘贴到原应用") { session.use(i, expected: ClipVersion(clip)) }
+                            ClipPasteActions(item: clip) {
+                              session.use(i, expected: ClipVersion(clip), plain: $0 == .plain)
+                            }
                           }
                           Divider()
                           Button("预览") { session.select(clip, previewing: true) }

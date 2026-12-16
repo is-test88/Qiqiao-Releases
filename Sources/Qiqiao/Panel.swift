@@ -1076,9 +1076,12 @@ struct Panel: View {
   @ViewBuilder private func clipActions(_ item: Clip, footer: Bool = false) -> some View {
     if !footer { Button("预览") { choose(item, preview: true) } }
     if model.pasteTarget != nil {
-      if !footer { Button("粘贴") { model.pasteToPrevious(item) } }
-      Button("粘贴纯文本") { model.pasteToPrevious(item, format: .plain) }.disabled(
-        !item.hasTextRepresentation)
+      if footer {
+        Button("粘贴为文本") { model.pasteToPrevious(item, format: .plain) }
+          .disabled(!item.hasTextRepresentation)
+      } else {
+        ClipPasteActions(item: item) { model.pasteToPrevious(item, format: $0) }
+      }
     }
     if !footer || model.pasteTarget != nil { Button("复制") { model.copy(item) } }
     ClipFileMenu(model: model, item: item)
@@ -1266,7 +1269,7 @@ struct Panel: View {
       if let version = model.clipPreview, let item = model.history.entries.first(where: version.matches) {
         ClipPreviewView(item: item, close: { model.clipPreview = nil },
           copy: { model.copy(item) },
-          paste: model.pasteTarget.map { _ in { model.pasteToPrevious(item) } })
+          paste: model.pasteTarget.map { _ in { model.pasteToPrevious(item, format: $0) } })
           .id(item.id)
       } else if selecting {
         ClipBatchView(model: model, rows: shown, request: request, ready: ready, initialSelection: initialBatch) {

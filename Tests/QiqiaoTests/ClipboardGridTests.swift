@@ -54,3 +54,61 @@ import Testing
     #expect(miss?.offsets == [])
   }
 }
+
+@MainActor @Test func largeRichGridWithoutVendorTagsKeepsCells() async throws {
+  let board = NSPasteboard.withUniqueName()
+  defer { board.releaseGlobally() }
+  let row = String(repeating: "行列1234\t", count: 125) + "末列\r\n"
+  let text = Data(String(repeating: row, count: 11277).utf8)
+  let item = NSPasteboardItem()
+  try #require(item.setData(text, forType: .string))
+  try #require(item.setData(Data(count: 17 << 20), forType: .html))
+  try #require(board.writeObjects([item]))
+  for source in ["com.kingsoft.wpsoffice.mac", "com.microsoft.Excel", "com.apple.iWork.Numbers", "other.editor"] {
+    let parts = await Clip.observe(name: board.name.rawValue, version: board.changeCount, sourceID: source)
+    let clip = try #require(parts.flatMap { Clip.assemble($0, source: source) })
+    let restored = clip.sheetBlocks?.unpack()
+    #expect(restored == text)
+  }
+}
+
+@MainActor @Test func unmarkedGridFallbackPreservesTextAndRichProse() throws {
+  let board = NSPasteboard.withUniqueName()
+  defer { board.releaseGlobally() }
+  for (row, rich) in [("甲\t乙\r", false), ("这段是正文，没有表格。\n", true)] {
+    let bytes = Data(String(repeating: row, count: 11000).utf8)
+    let item = NSPasteboardItem()
+    let html = rich ? Data("<p>正文</p>".utf8) : Data(count: 17 << 20)
+    try #require(item.setData(bytes, forType: .string))
+    try #require(item.setData(html, forType: .html))
+    board.clearContents()
+    try #require(board.writeObjects([item]))
+    let clip = try #require(Clip.read(board, source: "编辑器"))
+    #expect(clip.plainText == String(decoding: bytes, as: UTF8.self))
+    #expect((clip.parts.first?[NSPasteboard.PasteboardType.html.rawValue] != nil) == rich)
+  }
+}
+
+@MainActor @Test func pickerPlainUsesClickedCardAndRetainsOriginalHistoryFormat() async throws {
+  let model = Model()
+  let board = NSPasteboard.withUniqueName()
+  defer { board.releaseGlobally() }
+  let text = "中文\t42\r\n下一行\t007"
+  let html = Data("<table><tr><td>中文</td></tr></table>".utf8)
+  let clip = Clip(parts: [[NSPasteboard.PasteboardType.string.rawValue: Data(text.utf8),
+    NSPasteboard.PasteboardType.html.rawValue: html]], title: "表格", source: "测试", size: text.utf8.count + html.count)
+  let other = Clip(parts: [[NSPasteboard.PasteboardType.string.rawValue: Data("x".utf8)]],
+    title: "x", source: "测试", size: 1)
+  model.history.entries = [other, clip]
+  var closed = false
+  let session = PickerSession(model: model, target: nil, copy: { item, format in
+    model.writeForPaste(item, format: format, to: board)
+  }) { closed = true }
+  await session.refresh(session.request)
+  session.use(1, expected: ClipVersion(clip), plain: true)
+  #expect(closed)
+  #expect(board.string(forType: .string) == text)
+  #expect(board.data(forType: .html) == nil)
+  #expect(model.history.entries.first?.id == clip.id)
+  #expect(model.history.entries.first?.parts.first?[NSPasteboard.PasteboardType.html.rawValue] == html)
+}

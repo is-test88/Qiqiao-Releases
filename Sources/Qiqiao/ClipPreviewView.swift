@@ -1,12 +1,23 @@
 import SwiftUI
 
+struct ClipPasteActions: View {
+  let item: Clip
+  let paste: (PasteFormat) -> Void
+
+  var body: some View {
+    Button("粘贴") { paste(.automatic) }
+    Button("粘贴为文本") { paste(.plain) }
+      .disabled(!item.hasTextRepresentation)
+  }
+}
+
 struct ClipPreviewView: View {
   let item: Clip
   var navigation: PickerSession? = nil
   var groupName: String? = nil
   let close: () -> Void
   let copy: () -> Void
-  let paste: (() -> Void)?
+  let paste: ((PasteFormat) -> Void)?
 
   private var kind: String {
     if item.parts.count > 1 { return "\(item.parts.count) 项" }
@@ -52,7 +63,7 @@ struct ClipPreviewView: View {
         .background(Color(nsColor: .controlBackgroundColor).opacity(0.68), in: RoundedRectangle(cornerRadius: 10))
         .contextMenu {
           Button("仅复制", action: copy)
-          if let paste { Button("粘贴到原应用", action: paste) }
+          if let paste { ClipPasteActions(item: item, paste: paste) }
         }
         .accessibilityAction(named: "复制", copy)
     }.foregroundStyle(.primary).panelHintLayer()

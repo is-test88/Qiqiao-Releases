@@ -25,18 +25,35 @@ struct SheetBlocks {
     return false
   }
 
+  // Require repeated column counts. A single tab in styled prose is not a grid.
+  static func looksLikeGrid(_ data: Data, minimumTabs: Int = 1) -> Bool {
+    var tabs = 0, previous = 0
+    for byte in data.prefix(65536) {
+      if byte == 9 { tabs += 1 }
+      if byte == 10 || byte == 13 {
+        if tabs >= minimumTabs && previous == tabs { return true }
+        if tabs != 0 { previous = tabs }
+        tabs = 0
+      }
+    }
+    return tabs >= minimumTabs && previous == tabs && data.count <= 65536
+  }
+
   static func pack(_ data: Data) -> Data? {
     guard data.count <= maxInput, data.count >= 2 << 20,
-      data.prefix(65536).contains(9), data.prefix(65536).contains(10) else { return nil }
+      data.prefix(65536).contains(9), data.prefix(65536).contains(where: { $0 == 10 || $0 == 13 }) else { return nil }
     return data.withUnsafeBytes { (src: UnsafeRawBufferPointer) -> Data? in
       let input = src.bindMemory(to: UInt8.self).baseAddress!
+      // Growing a multi-MiB Data frame by frame leaves large allocations
+      // resident after history eviction. Bound scratch space to one export.
       var out = Data()
+      out.reserveCapacity(min(data.count, budget))
       var buffer = [UInt8](repeating: 0, count: stride + 4096)
       var offset = 0
       while offset < src.count {
         var end = min(offset + stride, src.count)
         if end < src.count {
-          while end > offset && src[end-1] != 9 && src[end-1] != 10 { end -= 1 }
+          while end > offset && src[end-1] != 9 && src[end-1] != 10 && src[end-1] != 13 { end -= 1 }
           guard end - offset >= stride / 2 else { return nil }
         }
         let length = end - offset
@@ -56,7 +73,9 @@ struct SheetBlocks {
         out.append(buffer, count: n)
         offset = end
       }
-      return out.count < data.count ? out : nil
+      guard out.count < data.count else { return nil }
+      // Do not keep the scratch capacity for every small compressed entry.
+      return out.withUnsafeBytes { Data($0) }
     }
   }
 
