@@ -199,9 +199,14 @@ enum Flatten {
     return c.makeImage()
   }
   @concurrent static func png(_ source: CGImage, marks: [Mark]) async throws -> Data {
+    guard let flat = image(source, marks: marks) else { throw CocoaError(.fileWriteUnknown) }
+    return try encodePNG(flat)
+  }
+
+  // A stitched image is already flat. Avoid allocating a second full-size canvas.
+  nonisolated static func encodePNG(_ flat: CGImage) throws -> Data {
     let output = NSMutableData()
-    guard let flat = image(source, marks: marks),
-      let dest = CGImageDestinationCreateWithData(output, UTType.png.identifier as CFString, 1, nil)
+    guard let dest = CGImageDestinationCreateWithData(output, UTType.png.identifier as CFString, 1, nil)
     else { throw CocoaError(.fileWriteUnknown) }
     CGImageDestinationAddImage(dest, flat, nil)
     guard CGImageDestinationFinalize(dest) else { throw CocoaError(.fileWriteUnknown) }

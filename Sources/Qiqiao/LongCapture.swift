@@ -25,16 +25,55 @@ extension Model {
   private let panel: Popup
   var quiet: Bool { model?.reduced == true }
   private var task: Task<Void, Never>?
+  @ObservationIgnored private var driverTask: Task<Void, Never>?
   @ObservationIgnored private var previewTask: Task<Void, Never>?
   private var preview: NSPanel?
+  private var outline: NSPanel?
+  private(set) var limited = false
+
+  static func selectionPanel(screen: CGRect, selection: CGRect) -> NSPanel {
+    let window = NSPanel(contentRect: screen, styleMask: [.borderless, .nonactivatingPanel],
+      backing: .buffered, defer: false)
+    window.animationBehavior = .none
+    window.isReleasedWhenClosed = false
+    window.isOpaque = false
+    window.backgroundColor = .clear
+    window.hasShadow = false
+    window.ignoresMouseEvents = true
+    window.hidesOnDeactivate = false
+    window.level = .screenSaver
+    window.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
+    window.sharingType = .none
+    let view = NSView(frame: CGRect(origin: .zero, size: screen.size))
+    view.wantsLayer = true
+    let local = selection.offsetBy(dx: -screen.minX, dy: -screen.minY)
+    let mask = CAShapeLayer()
+    mask.frame = view.bounds
+    let path = CGMutablePath()
+    path.addRect(view.bounds)
+    path.addRect(local)
+    mask.path = path
+    mask.fillRule = .evenOdd
+    mask.fillColor = NSColor.black.withAlphaComponent(0.22).cgColor
+    view.layer?.addSublayer(mask)
+    let edge = CAShapeLayer()
+    edge.frame = view.bounds
+    edge.path = CGPath(rect: local.insetBy(dx: 1, dy: 1), transform: nil)
+    edge.fillColor = nil
+    edge.strokeColor = NSColor.systemOrange.cgColor
+    edge.lineWidth = 2
+    view.layer?.addSublayer(edge)
+    window.contentView = view
+    return window
+  }
   private var selection = CGRect.zero
   private var target: ScrollTarget?
   private var center = CGPoint.zero
   private(set) var automatic = false
+  private(set) var upward = false
   private var region = CGRect.zero
-  private(set) var stitch = Stitch()
-  private(set) var candidate: CGImage?
-  private var toolbarFrame: CGRect?
+  private(set) var stitch = ScrollCanvas()
+  private(set) var reconnecting = false
   private(set) var paused = false
   private(set) var exporting = false
   private(set) var hint = "正在获取首帧…"
@@ -53,7 +92,7 @@ extension Model {
     panel.hidesOnDeactivate = false
     panel.level = .screenSaver
     panel.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
-    panel.dismissAction = { [weak self] in self?.dismiss() }
+    panel.dismissAction = { [weak self] in self?.close() }
     NotificationCenter.default.addObserver(
       self, selector: #selector(interrupted),
       name: NSApplication.didChangeScreenParametersNotification, object: nil)
@@ -90,6 +129,8 @@ extension Model {
     panel.isMovableByWindowBackground = true
     panel.hasShadow = true
     if !panel.isVisible { panel.orderFrontRegardless() }
+    outline = Self.selectionPanel(screen: screen.frame, selection: selection)
+    outline?.order(.below, relativeTo: panel.windowNumber)
     center = CGPoint(
       x: screen.frame.minX + rect.midX,
       y: CGDisplayBounds(CGMainDisplayID()).height - screen.frame.minY - rect.midY)
@@ -105,7 +146,7 @@ extension Model {
   }
 
   private func updatePreview() {
-    guard !selection.isEmpty, toolbarFrame == nil, stitch.last != nil else { return }
+    guard !selection.isEmpty, stitch.last != nil else { return }
     // Coalesce redraws, never the frames consumed by the matcher. Let an in-flight
     // render finish so continuous scrolling cannot starve the preview.
     guard previewTask == nil else { return }
@@ -116,7 +157,7 @@ extension Model {
       defer {
         if !Task.isCancelled {
           previewTask = nil
-          if snapshot.last !== stitch.last { updatePreview() }
+          if snapshot.height != stitch.height || snapshot.count != stitch.count { updatePreview() }
         }
       }
       guard let image = try? await snapshot.overview(), !Task.isCancelled else { return }
@@ -146,140 +187,58 @@ extension Model {
       }
       view.show(image)
       window.setFrame(frame, display: true)
+      view.mark(position: stitch.position, rows: last.height, total: stitch.height)
       if !window.isVisible { window.order(.below, relativeTo: panel.windowNumber) }
     }
   }
 
-  private static let alignmentHint = "画面难以对齐，已保留前段。\n回到预览位置后小幅滚动。"
+  private static let alignmentHint = "已暂停，可复制已截部分"
 
-  private func dismiss() {
-    if toolbarFrame != nil { returnToControls() } else { close() }
-  }
-  func review() {
-    guard let candidate, let previous = stitch.last, !exporting, toolbarFrame == nil else {
-      return
-    }
-    if !paused { pause("已暂停，点继续可自动寻找接缝") }
-    hidePreview()
-    toolbarFrame = panel.frame
-    let visible = screen.visibleFrame
-    let frame = CGRect(x: visible.midX - 300, y: visible.midY - 210, width: 600, height: 420)
-    panel.contentView = NSHostingView(
-      rootView: SeamReview(session: self, previous: previous, next: candidate))
-    panel.setFrame(frame, display: true)
-    panel.makeKeyAndOrderFront(nil)
-  }
-  func returnToControls() {
-    guard let frame = toolbarFrame else { return }
-    toolbarFrame = nil
-    panel.contentView = NSHostingView(rootView: LongControls(session: self))
-    panel.setFrame(frame, display: true)
-    updatePreview()
-  }
-  func accept(_ image: CGImage, delta: Int) {
-    guard paused, !exporting, candidate === image, model?.scrolling === self else { return }
+  func collect(_ image: CGImage, valid: () -> Bool) async throws -> Bool {
+    let updated: ScrollCanvas
     do {
-      try stitch.appendManual(image, delta: delta)
-      hint = "已拼接，点继续后再向下滚动"
-    } catch StitchError.limit {
-      hint = "已到容量上限，请完成或回退"
-    } catch {
-      hint = "未能拼接，已保留前段"
-    }
-    candidate = nil
-    returnToControls()
-  }
-  func collect(_ image: CGImage, compactAfter: Int? = nil, valid: () -> Bool) async throws -> Bool {
-    do {
-      let updated = try await stitch.adding(image, compactAfter: compactAfter)
-      try Task.checkCancellation()
-      guard valid() else { return false }
-      if updated.height != stitch.height {
-        stitch = updated
-        updatePreview()
-        hint = "向下滚动，截到需要的位置后点完成"
-        return true
-      }
-      return false
+      updated = try await stitch.adding(image)
     } catch StitchError.ambiguous {
       try Task.checkCancellation()
-      guard let last = stitch.last, image.width == last.width, image.height == last.height else {
-        throw StitchError.changedSize
-      }
       guard valid() else { return false }
-      try stitch.validateManual(image, delta: 1)
-      candidate = image
+      reconnecting = true
+      hint = "未接上，请往回滚动至已截区域"
       throw StitchError.ambiguous
     }
+    try Task.checkCancellation()
+    guard valid() else { return false }
+    if reconnecting {
+      reconnecting = false
+      hint = "已接上，可继续滚动"
+    }
+    guard updated.last !== stitch.last else { return false }
+    let grew = updated.height > stitch.height
+    stitch = updated
+    if grew { updatePreview() }
+    else {
+      (preview?.contentView as? ScrollPreview)?.mark(position: stitch.position, rows: image.height, total: stitch.height)
+    }
+    hint = grew ? "上下滚动，截好后点复制" : "已截取，越界自动续接"
+    return true
   }
 
   #if PREVIEW_FIXTURES
-    @ObservationIgnored fileprivate var observedDelta: Int?
-    static func verifySeamPanel() async throws {
+    static func verifyLongCopy() async throws {
       let model = Model()
       guard let screen = NSScreen.main else { throw StitchError.render }
       let session = LongCapture(model: model, screen: screen)
       model.scrolling = session
-      defer { session.close() }
-      let panel = session.panel
-      panel.alphaValue = 0
-      panel.ignoresMouseEvents = true
-      let original = CGRect(
-        x: screen.frame.midX - 250, y: screen.frame.midY, width: 500, height: 56)
-      panel.contentView = try session.alignmentPreview(review: false)
-      panel.setFrame(original, display: false)
-      func press(_ characters: String, code: UInt16, flags: NSEvent.ModifierFlags = [],
-                 repeating: Bool = false, handled: Bool = true) async throws {
-        try await Task.sleep(for: .milliseconds(200))
-        guard
-          let event = NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: flags,
-            timestamp: 0, windowNumber: panel.windowNumber, context: nil, characters: characters,
-            charactersIgnoringModifiers: characters, isARepeat: repeating, keyCode: code),
-          panel.performKeyEquivalent(with: event) || !handled
-        else { throw StitchError.render }
-        try await Task.sleep(for: .milliseconds(120))
-      }
-      session.review()
-      try await press("\u{1b}", code: 53)
-      guard session.candidate != nil, session.stitch.count == 1, panel.frame == original else {
-        throw StitchError.ambiguous
-      }
-      session.review()
-      try await press("\u{f703}", code: 124)
-      try await press("\r", code: 36)
-      guard session.stitch.height == 501, session.candidate == nil, panel.frame == original,
-        session.paused, session.stitch.count == 2
-      else { throw StitchError.changedSize }
-      session.undo()
-      guard session.stitch.height == 400 else { throw StitchError.limit }
-      print("seam sandbox=1 esc=retained right=101 return=applied toolbar=restored undo=400")
-
-      session.stitch = Stitch()
-      panel.contentView = try session.alignmentPreview(review: false, repeating: true)
-      guard let pending = session.candidate,
-        try await session.stitch.manualDistances(pending) == [30, 110, 190]
-      else { throw StitchError.ambiguous }
-      session.review()
-      try await press("\u{f703}", code: 124, flags: [.option, .function])
-      guard session.observedDelta == 110 else { throw StitchError.changedSize }
-      try await press("\u{f703}", code: 124, flags: .option, repeating: true)
-      guard session.observedDelta == 190 else { throw StitchError.changedSize }
-      try await press("\u{f703}", code: 124, flags: .option, handled: false)
-      guard session.observedDelta == 190, session.candidate === pending else { throw StitchError.render }
-      print("seam function=110 repeat=190 boundary=190 candidate=retained")
-      try await press("\u{f702}", code: 123, flags: .option)
-      try await press("\u{f703}", code: 124)
-      guard session.candidate === pending, session.stitch.count == 1 else { throw StitchError.render }
-      try await press("\r", code: 36)
-      guard session.stitch.height == 511, session.candidate == nil, panel.frame == original,
-        session.paused, session.stitch.count == 2
-      else { throw StitchError.changedSize }
-      session.undo()
-      guard session.stitch.height == 400 else { throw StitchError.limit }
-      print("seam alternatives=30,110,190 preview=retained applied=111 undo=400")
+      let board = NSPasteboard.withUniqueName()
+      defer { session.close(); board.releaseGlobally() }
+      _ = try session.alignmentPreview()
+      await session.finish(.copy(ShotClipboard(board)), onCopied: { _ in })?.value
+      guard let png = board.data(forType: .png), let rep = NSBitmapImageRep(data: png),
+        rep.pixelsWide == 520, rep.pixelsHigh == 400, model.editing == nil, model.scrolling == nil
+      else { throw StitchError.render }
+      print("long sandbox=1 privateBoard=1 png=520x400 editor=0")
     }
-    func alignmentPreview(review: Bool, repeating: Bool = false) throws -> NSView {
+
+    func alignmentPreview() throws -> NSView {
       let sample = ImageRenderer(
         content: VStack(alignment: .leading, spacing: 12) {
           Text("行程安排").font(.largeTitle.bold())
@@ -288,41 +247,36 @@ extension Model {
           }
         }.padding(18).frame(width: 260, height: 250).foregroundStyle(Color.ink).background(Color.studioPanel))
       sample.scale = 2
-      let rows = ImageRenderer(
-        content: VStack(spacing: 0) {
-          ForEach(0..<6, id: \.self) { _ in
-            Label("待办事项", systemImage: "circle").font(.title2)
-              .frame(width: 260, height: 40)
-              .overlay(alignment: .bottom) { Rectangle().frame(height: 1) }
-          }
-        }.foregroundStyle(Color.ink).background(Color.studioPanel))
-      rows.scale = 2
-      guard let image = repeating ? rows.cgImage : sample.cgImage else { throw StitchError.render }
-      guard let first = image.cropping(to: CGRect(x: 0, y: 0, width: 520, height: 400)),
-        let second = image.cropping(to: CGRect(x: 0, y: repeating ? 30 : 100, width: 520, height: 400))
+      guard let first = sample.cgImage?.cropping(to: CGRect(x: 0, y: 0, width: 520, height: 400))
       else { throw StitchError.render }
       _ = try stitch.append(first)
-      candidate = second
       pause(Self.alignmentHint)
-      if review {
-        return NSHostingView(rootView: SeamReview(session: self, previous: first, next: second))
-      }
       return NSHostingView(rootView: LongControls(session: self))
     }
   #endif
   func pause(_ reason: String) {
+    driverTask?.cancel()
+    driverTask = nil
     task?.cancel()
     automatic = false
     paused = true
     hint = reason
   }
   func undo() {
-    pause("往回滚到预览位置，再继续")
-    candidate = nil
+    limited = false
+    pause("已撤回，点继续可续接")
+    reconnecting = false
     stitch.undo()
     updatePreview()
   }
-  func resume(auto: Bool = false) {
+  func stopAtLimit() {
+    limited = true
+    reconnecting = false
+    pause(stitch.limitHint)
+  }
+
+  func resume(auto: Bool = false, upward: Bool = false) {
+    guard !limited, !exporting else { return }
     if auto {
       guard target != nil else {
         pause("选区中心需对准窗口，请手动滚动")
@@ -334,11 +288,14 @@ extension Model {
       }
       guard model?.scrolling === self else { return }
     }
-    candidate = nil
+    reconnecting = false
+    self.upward = upward
     automatic = auto
+    driverTask?.cancel()
+    driverTask = nil
     task?.cancel()
     paused = false
-    hint = stitch.count == 0 ? "正在获取首帧…" : "向下滚动，截到需要的位置后点完成"
+    hint = stitch.count == 0 ? "正在获取首帧…" : "上下滚动，截好后点复制"
     task = Task {
       do {
         let content = try await SCShareableContent.excludingDesktopWindows(
@@ -356,75 +313,74 @@ extension Model {
         config.height = Int(region.height * screen.backingScaleFactor)
         config.showsCursor = false
         config.pixelFormat = kCVPixelFormatType_32BGRA
-        var driver = ScrollDriver()
         let foreground = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        if stitch.count == 0 { target = ScrollTarget.at(center) }
+        // The transparent hole still has a full-screen entry in the window list.
+        let overlay = outline.map { CGWindowID($0.windowNumber) }
+        if stitch.count == 0 { target = ScrollTarget.at(center, ignoring: overlay) }
         @MainActor func valid() -> Bool {
           target != nil && NSWorkspace.shared.frontmostApplication?.processIdentifier == foreground
-            && CGPreflightPostEventAccess() && ScrollTarget.at(center) == target
+            && CGPreflightPostEventAccess() && ScrollTarget.at(center, ignoring: overlay) == target
         }
-        if !auto {
-          let frames = ScrollFrames(width: config.width, height: config.height)
-          let stream = try await frames.start(filter: filter, configuration: config)
-          defer { frames.stop(stream) }
+        // The wheel timer drives only input. Capture every intermediate frame,
+        // including inertia and reversals between two automatic wheel pulses.
+        let frames = ScrollFrames(width: config.width, height: config.height)
+        let stream = try await frames.start(filter: filter, configuration: config)
+        var startedDriver = false
+        defer {
+          frames.stop(stream)
+        }
+        var motion = 0
+        for try await image in frames.images {
           try Task.checkCancellation()
-          let baseline = stitch.count
-          for try await image in frames.images {
-            try Task.checkCancellation()
-            guard CGPreflightScreenCaptureAccess() else {
-              close("录屏权限已关闭")
-              return
-            }
-            do {
-              _ = try await collect(image, compactAfter: baseline) { true }
-              if candidate != nil {
-                candidate = nil
-                hint = "已接上，继续向下滚动"
-              }
-            } catch StitchError.ambiguous {
-              // Keep the last verified frame as the reference. A transient repaint
-              // or a small scroll back can reconnect without stopping the session.
-              let above = try await stitch.isAboveEnd(image)
-              try Task.checkCancellation()
-              hint = above ? "这段已截取，向下滚动可继续" : "滚回预览末尾，接上后会自动继续"
-            }
-          }
-          return
-        }
-        while !Task.isCancelled {
-          if !valid() {
-            pause("目标窗口已变化，已停止自动滚动")
-            return
-          }
           guard CGPreflightScreenCaptureAccess() else {
             close("录屏权限已关闭")
             return
           }
-          let image = try await SCScreenshotManager.captureImage(
-            contentFilter: filter, configuration: config)
-          try Task.checkCancellation()
-          let moved = try await collect(image) { valid() }
-          if !valid() {
+          if automatic && !valid() {
             pause("目标窗口已变化，已停止自动滚动")
             return
           }
-          switch driver.next(moved: moved) {
-          case .advance:
-            guard let target, CGPreflightScreenCaptureAccess(),
-              let event = ScrollDriver.event(center: center, height: region.height)
-            else {
-              pause("无法滚动，可手动继续")
-              return
-            }
-            event.postToPid(target.pid)
-            hint = "正在自动向下滚动"
-          case .wait: hint = "等待页面更新…"
-          case .stop:
-            pause("页面未移动，可完成或手动继续")
-            return
+          do {
+            if try await collect(image, valid: { !automatic || valid() }) { motion += 1 }
+          } catch StitchError.ambiguous {
+            continue
           }
-          try await Task.sleep(for: .milliseconds(540))
+          guard auto, !startedDriver, !Task.isCancelled else { continue }
+          startedDriver = true
+          driverTask = Task { @MainActor in
+            var driver = ScrollDriver()
+            var previous = motion
+            while !Task.isCancelled {
+              guard valid(), let target, CGPreflightScreenCaptureAccess() else {
+                pause("目标窗口已变化，已停止自动滚动")
+                return
+              }
+              // Never scroll farther into a gap. Keep listening for a matching
+              // frame when the page settles or the user scrolls back.
+              if reconnecting {
+                automatic = false
+                hint = "未接上，请往回滚动至已截区域"
+                return
+              }
+              let action = driver.next(moved: motion != previous)
+              previous = motion
+              switch action {
+              case .advance:
+                guard let event = ScrollDriver.event(center: center, height: region.height, upward: upward)
+                else { pause("无法滚动，可手动继续"); return }
+                event.postToPid(target.pid)
+                hint = upward ? "正在自动向上滚动" : "正在自动向下滚动"
+              case .wait: hint = "等待页面更新…"
+              case .stop:
+                automatic = false
+                hint = "页面未移动，可继续手动滚动"
+                return
+              }
+              do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+            }
+          }
         }
+        if !Task.isCancelled { pause("采集已中断，可继续或复制") }
       } catch {
         guard !Task.isCancelled else { return }
         if stitch.count == 0 {
@@ -433,40 +389,69 @@ extension Model {
         }
         switch error as? StitchError {
         case .ambiguous: pause(Self.alignmentHint)
-        case .limit: pause("已到容量上限，请完成或回退")
-        default: pause("采集暂停，可重试或完成已有部分")
+        case .limit: stopAtLimit()
+        default: pause("采集暂停，可重试或复制已有部分")
         }
       }
     }
   }
-  func finish() {
-    candidate = nil
+  enum Destination { case copy(ShotClipboard), edit }
+
+  @discardableResult
+  func finish(_ destination: Destination, onCopied: @escaping @MainActor (Model) async -> Void = { model in
+    model.shotNotice("已复制长截图")
+    await model.shotFeedback.completed(.copied)
+  }) -> Task<Void, Never>? {
+    guard !exporting, stitch.count > 0, model?.scrolling === self else { return nil }
     pause("正在合成长图…")
     exporting = true
     hidePreview()
-    task = Task {
+    let export = Task {
       do {
-        let image = try await stitch.finish()
-        try Task.checkCancellation()
-        close()
-        model?.edit(image)
-      } catch {
-        if !Task.isCancelled {
-          exporting = false
-          updatePreview()
-          hint = "合成失败，请回退后重试"
+        switch destination {
+        case .copy(let clipboard):
+          let data = try await stitch.png()
+          try Task.checkCancellation()
+          guard let model, model.scrolling === self else { return }
+          switch clipboard.commit(data) {
+          case .copied:
+            task = nil
+            close()
+            await onCopied(model)
+          case .changed: retryExport("剪贴板已变化，请重新复制")
+          case .failed: retryExport("复制失败，请重试或编辑保存")
+          }
+        case .edit:
+          let image = try await stitch.finish()
+          try Task.checkCancellation()
+          task = nil
+          close()
+          model?.edit(image)
         }
+      } catch {
+        if !Task.isCancelled { retryExport("合成失败，请回退后重试") }
       }
     }
+    task = export
+    return export
+  }
+
+  private func retryExport(_ message: String) {
+    exporting = false
+    updatePreview()
+    hint = message
   }
   func close(_ message: String = "") {
     guard model?.scrolling === self else { return }
     escape.stop()
+    outline?.close()
+    outline = nil
+    driverTask?.cancel()
+    driverTask = nil
     task?.cancel()
-    candidate = nil
-    toolbarFrame = nil
+    reconnecting = false
     hidePreview()
-    stitch = Stitch()
+    stitch = ScrollCanvas()
     task = nil
     NotificationCenter.default.removeObserver(self)
     NSWorkspace.shared.notificationCenter.removeObserver(self)
@@ -479,67 +464,19 @@ extension Model {
   }
 }
 
-private struct SeamReview: View {
-  let session: LongCapture
-  let previous: CGImage
-  let next: CGImage
-  @State private var delta: Int
-  @State private var distances: [Int] = []
-  @State private var crowded = false
-  init(session: LongCapture, previous: CGImage, next: CGImage) {
-    self.session = session
-    self.previous = previous
-    self.next = next
-    _delta = State(initialValue: max(1, previous.height / 4))
-  }
-  var body: some View { panelContent.panelHintLayer() }
-
-  @ViewBuilder private var panelContent: some View {
-    ManualSeamView(
-      previous: previous, next: next,
-      preview: try? session.stitch.seamPreview(next, delta: delta),
-      delta: $delta, distances: distances, crowded: crowded,
-      onApply: { session.accept(next, delta: delta) },
-      onCancel: { session.returnToControls() }
-    )
-
-    .environment(\.clayQuiet, session.quiet)
-    #if PREVIEW_FIXTURES
-    .onChange(of: delta) { _, value in
-      session.observedDelta = value
-      print("seam preview", value, "alternatives", distances)
-    }
-    #endif
-    .task {
-      // Suggestions never move the seam, including if the user started adjusting it.
-      do {
-        let options = try await session.stitch.manualDistances(next)
-        guard !Task.isCancelled, session.candidate === next else { return }
-        distances = options
-      } catch StitchError.ambiguous {
-        guard !Task.isCancelled, session.candidate === next else { return }
-        crowded = true
-      } catch { return }
-    }
-  }
-}
-
 private struct LongControls: View {
   let session: LongCapture
   private var status: String {
     if session.exporting { return "正在合成…" }
-    if session.paused || session.candidate != nil || session.stitch.count == 0 {
-      return session.hint
-    }
-    return session.automatic ? "自动滚动中" : "向下滚动截长图"
+    return session.hint
   }
 
   var body: some View { panelContent.panelHintLayer() }
 
   @ViewBuilder private var panelContent: some View {
     HStack(spacing: 6) {
-      Image(systemName: session.candidate != nil ? "arrow.uturn.up" :
-        session.paused ? "pause.fill" : session.automatic ? "chevron.down.2" : "arrow.down")
+      Image(systemName: session.reconnecting ? "arrow.uturn.up" :
+        session.paused ? "pause.fill" : session.automatic ? (session.upward ? "chevron.up.2" : "chevron.down.2") : "arrow.up.arrow.down")
         .font(.system(size: 14, weight: .bold)).foregroundStyle(Color.studioAccent)
         .frame(width: 26, height: 32)
         .background(Color.studioAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 7))
@@ -552,31 +489,37 @@ private struct LongControls: View {
           }.frame(maxWidth: .infinity, alignment: .leading)
         }.accessibilityHidden(true)
       VStack(alignment: .leading, spacing: 1) {
-        Text(status).font(.system(size: 12, weight: .semibold)).lineLimit(2)
+        Text(status).foregroundStyle(session.limited || session.reconnecting ? Color.orange : Color.primary)
+          .font(.system(size: 12, weight: .semibold)).lineLimit(2)
         if session.stitch.count > 0 {
           Text("\(session.stitch.height) px").font(.system(size: 11))
             .monospacedDigit().foregroundStyle(.secondary)
         }
       }.frame(maxWidth: .infinity, alignment: .leading).help(session.hint)
       HStack(spacing: 6) {
-        if session.candidate != nil {
-          Button("调接缝", systemImage: "rectangle.split.1x2") { session.review() }
-        } else {
-          Button(session.automatic ? "转手动" : "自动滚动",
-            systemImage: session.automatic ? "hand.raised" : "play.circle.fill") {
-            session.resume(auto: !session.automatic)
+        HStack(spacing: 2) {
+          ForEach([true, false], id: \.self) { up in
+            let running = session.automatic && session.upward == up
+            let title = up ? "自动向上滚动" : "自动向下滚动"
+            PanelIcon(title: running ? "转为手动滚动" : title,
+              symbol: running ? "hand.raised.fill" : (up ? "arrow.up.circle" : "arrow.down.circle")) {
+              session.resume(auto: !running, upward: up)
+            }
           }
-            .panelHint(session.automatic ? "改用鼠标手动滚动" : "自动向下滚动并拼接")
-            .disabled(session.stitch.count == 0)
-        }
+        }.disabled(session.stitch.count == 0 || session.limited)
         PanelIcon(title: "撤回上一段", symbol: "arrow.uturn.backward") { session.undo() }
-          .disabled(session.stitch.count < 2)
+          .disabled(!session.stitch.canUndo)
         PanelIcon(title: session.paused ? "继续" : "暂停",
           symbol: session.paused ? "play.fill" : "pause.fill") {
           if session.paused { session.resume() } else { session.pause("已暂停采集") }
         }
+        .disabled(session.limited)
         Divider().frame(height: 18)
-        Button("完成", systemImage: "checkmark") { session.finish() }.buttonStyle(ScrollKey(primary: true)).panelHint("完成长截图")
+        PanelIcon(title: "编辑长截图", symbol: "pencil") { session.finish(.edit) }
+          .disabled(session.stitch.count == 0)
+        Button("复制", systemImage: "doc.on.doc") { session.finish(.copy(ShotClipboard(.general))) }
+          .buttonStyle(ScrollKey(primary: true)).panelHint("复制已拼接的长截图")
+          .keyboardShortcut("c", modifiers: .command)
           .disabled(session.stitch.count == 0)
       }.fixedSize().disabled(session.exporting)
       PanelIcon(title: "取消长截图 Esc", symbol: "xmark") { session.close() }.keyboardShortcut(.cancelAction)

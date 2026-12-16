@@ -227,35 +227,24 @@ private func minimumError(_ a: ScanLines, _ b: ScanLines) -> Int {
   #expect(try !stitch.append(first))
 }
 
-@MainActor @Test func manualSessionPreservesConfirmedFrames() async throws {
+@MainActor @Test func longCaptureReconnectsWithoutManualAlignment() async throws {
   let model = Model()
-  let screen = try #require(NSScreen.main)
-  let session = LongCapture(model: model, screen: screen)
+  let session = LongCapture(model: model, screen: try #require(NSScreen.main))
   model.scrolling = session
   defer { session.close() }
-  let first = try frame(0, period: 20)
-  let next = try frame(9, period: 20)
-  let moved = try await session.collect(first) { true }
-  #expect(moved)
-  let ignored = try await session.collect(next) { false }
-  #expect(!ignored && session.candidate == nil)
-  do {
-    _ = try await session.collect(next) { true }
-    Issue.record("Expected ambiguous match")
-  } catch StitchError.ambiguous {
-    session.pause("暂停")
+  let first = try frame(0)
+  let repaint = try frame(9, period: 20)
+  _ = try await session.collect(first) { true }
+  let ignored = try await session.collect(repaint) { false }
+  #expect(!ignored && !session.reconnecting)
+  await #expect(throws: StitchError.ambiguous) {
+    _ = try await session.collect(repaint) { true }
   }
-  #expect(session.candidate === next)
-  session.accept(first, delta: 9)
-  #expect(session.stitch.count == 1)
-  session.accept(next, delta: 9)
-  #expect(session.stitch.height == 249 && session.paused)
-  #expect(session.candidate == nil)
-  session.accept(next, delta: 9)
-  #expect(session.stitch.height == 249)
+  #expect(session.reconnecting && session.stitch.last === first)
+  let moved = try await session.collect(frame(30)) { true }
+  #expect(moved && !session.reconnecting && session.stitch.height == 270)
   session.undo()
-  #expect(session.stitch.height == 240)
-  #expect(session.stitch.last === first)
+  #expect(session.stitch.last === first && session.stitch.height == 240)
 }
 
 @Test func longJumpCannotMasqueradeAsShortPeriodicScroll() throws {
@@ -443,4 +432,130 @@ private func minimumError(_ a: ScanLines, _ b: ScanLines) -> Int {
       #expect(!preview.intersects(place(area)))
     }
   }
+}
+
+@MainActor @Test func longCaptureKeepsSelectionAndPassesThroughInput() throws {
+  let screen = CGRect(x: -1440, y: 120, width: 1440, height: 900)
+  let selection = CGRect(x: -1250, y: 290, width: 520, height: 400)
+  let panel = LongCapture.selectionPanel(screen: screen, selection: selection)
+  defer { panel.close() }
+  #expect(panel.ignoresMouseEvents && !panel.hidesOnDeactivate && !panel.isOpaque)
+  let layers = try #require(panel.contentView?.layer?.sublayers?.compactMap { $0 as? CAShapeLayer })
+  #expect(layers.count == 2)
+  let mask = try #require(layers.first?.path)
+  #expect(!mask.contains(CGPoint(x: 450, y: 370), using: .evenOdd))
+  #expect(mask.contains(CGPoint(x: 10, y: 10), using: .evenOdd))
+  #expect(layers.last?.path?.boundingBox == CGRect(x: 191, y: 171, width: 518, height: 398))
+}
+
+@MainActor @Test func longCaptureCopiesWithoutEditorAndRetainsFailedExport() async throws {
+  let model = Model()
+  let session = LongCapture(model: model, screen: try #require(NSScreen.main))
+  model.scrolling = session
+  model.busy = true
+  let board = NSPasteboard.withUniqueName()
+  defer { board.releaseGlobally(); session.close() }
+  for y in stride(from: 120, through: 30, by: -30) {
+    _ = try await session.collect(frame(y)) { true }
+  }
+  for y in stride(from: 0, through: 2370, by: 30) {
+    _ = try await session.collect(frame(y)) { true }
+  }
+  let crossed = try await session.collect(frame(2400)) { true }
+  #expect(crossed && !session.limited && session.stitch.height == 2640)
+  session.undo()
+  #expect(!session.limited && session.stitch.height == 2610)
+  let stale = ShotClipboard(board)
+  board.clearContents()
+  board.setString("newer", forType: .string)
+  let conflict = try #require(session.finish(.copy(stale)))
+  await conflict.value
+  #expect(board.string(forType: .string) == "newer")
+  #expect(session.paused && !session.exporting && session.hint.contains("重新复制"))
+  #expect(model.scrolling === session && model.editing == nil)
+  var notified = false
+  let copy = try #require(session.finish(.copy(ShotClipboard(board))) { _ in
+    notified = !Task.isCancelled
+  })
+  #expect(session.finish(.edit) == nil)
+  await copy.value
+  let data = try #require(board.data(forType: .png))
+  let image = try #require(NSBitmapImageRep(data: data))
+  #expect(image.pixelsWide == 192 && image.pixelsHigh == 2610)
+  #expect(notified && model.scrolling == nil && model.editing == nil && !model.busy)
+}
+
+@Test func canvasTracksReversalsAndFixedHeaders() throws {
+  var canvas = ScrollCanvas()
+  for offset in [120, 81, 45, 0, 35, 96, 145, 180, 134, 76, 26, 87, 141, 202] {
+    try canvas.append(frame(offset, height: 241, bars: true))
+  }
+  #expect(canvas.height == 443 && canvas.position == 202)
+  let expected = try frame(0, height: 443, bars: true)
+  let result = try canvas.rendered()
+  #expect(result.dataProvider?.data as Data? == expected.dataProvider?.data as Data?)
+  canvas.undo()
+  #expect(canvas.height == 421 && canvas.position == 180)
+  let restored = try canvas.rendered()
+  let prior = try frame(0, height: 421, bars: true)
+  #expect(restored.dataProvider?.data as Data? == prior.dataProvider?.data as Data?)
+}
+
+@Test func canvasCapacityCountsNewRowsOnly() throws {
+  var canvas = ScrollCanvas(pixelBudget: 192 * 300)
+  for y in [30, 0, 20, 50, 60, 12, 0] { try canvas.append(frame(y)) }
+  #expect(canvas.position == 0 && canvas.height == 300)
+  #expect(throws: StitchError.limit) { try canvas.append(frame(-1)) }
+  #expect(canvas.position == 0 && canvas.height == 300)
+  canvas.undo()
+  #expect(canvas.height == 290)
+  let pulse = try #require(ScrollDriver.event(center: .zero, height: 900, upward: true))
+  #expect(pulse.getIntegerValueField(.scrollWheelEventPointDeltaAxis1) == 225)
+}
+
+@Test func canvasExportsTallPNGFromMiddle() async throws {
+  let wide = ProcessInfo.processInfo.environment["QIQIAO_TALL_PROBE"] == "1"
+  let width = wide ? 1440 : 128, height = wide ? 101440 : 40960, view = 640
+  let ctx = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+    bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+  var seed: UInt64 = 12345
+  for y in 0..<height {
+    seed = seed &* 6364136223846793005 &+ 1
+    ctx.setFillColor(gray: CGFloat(seed >> 56) / 255, alpha: 1)
+    ctx.fill(CGRect(x: 0, y: y, width: width, height: 1))
+  }
+  let source = try #require(ctx.makeImage())
+  var canvas = ScrollCanvas()
+  func sample(_ y: Int) throws -> CGImage {
+    try #require(source.cropping(to: CGRect(x: 0, y: y, width: width, height: view)))
+  }
+  for y in stride(from: (height - view) / 2, through: 0, by: -210) { try canvas.append(sample(y)) }
+  for y in stride(from: 0, through: height - view, by: 210) { try canvas.append(sample(y)) }
+  #expect(canvas.height == height && canvas.count == (height - view) / 210 + 1)
+  try canvas.append(sample(0))
+  #expect(canvas.position == 0 && canvas.height == height)
+  try canvas.append(sample(height - view))
+  #expect(canvas.position == height - view && canvas.height == height)
+  let preview = try await canvas.overview()
+  #expect(preview.height <= 1192)
+  let png = try await canvas.png()
+  let decoded = try #require(CGImageSourceCreateWithData(png as CFData, nil))
+  let result = try #require(CGImageSourceCreateImageAtIndex(decoded, 0, nil))
+  try #require(result.width == width && result.height == height)
+  let expected = try #require(source.dataProvider?.data)
+  ctx.setBlendMode(.copy)
+  ctx.clear(CGRect(x: 0, y: 0, width: width, height: height))
+  ctx.draw(result, in: CGRect(x: 0, y: 0, width: width, height: height))
+  #expect(memcmp(ctx.data!, CFDataGetBytePtr(expected)!, width * height * 4) == 0)
+  print("Canvas PNG verified \(width)x\(height), \(canvas.count) segments")
+}
+
+@Test func canvasRejectsAmbiguousPeriodicRows() throws {
+  var canvas = ScrollCanvas()
+  try canvas.append(frame(0, height: 432, period: 122))
+  #expect(throws: StitchError.ambiguous) {
+    try canvas.append(frame(219, height: 432, period: 122))
+  }
+  #expect(canvas.height == 432)
 }

@@ -1,0 +1,90 @@
+// A floating control, a freshly painted attachment or a hover state may
+// invalidate an entire scanline. Match small neighborhoods independently.
+// Keep the x coordinate in the descriptor: scrolling is strictly vertical.
+extension ScanLines {
+  private func patches() throws -> [UInt64: Int] {
+    let n = Self.columns
+    var index = [UInt64: Int](minimumCapacity: height)
+    for y in 4..<(height - 4) {
+      if y.isMultiple(of: 128) { try Task.checkCancellation() }
+      for x in stride(from: 2, through: n - 10, by: 6) {
+        let center = y * n + x
+        var change = 0
+        for k in center..<(center + 8) {
+          change += abs(Int(pixels[k]) - Int(pixels[k - n]))
+        }
+        guard change >= 24 else { continue }
+        var sum = 0
+        for dy in [-4, -1, 0, 1, 4] {
+          let i = center + dy * n
+          for k in i..<(i + 8) { sum += Int(pixels[k]) }
+        }
+        let mean = sum / 40
+        var key = UInt64(x)
+        for dy in [-4, -1, 0, 1, 4] {
+          let i = center + dy * n
+          for k in i..<(i + 8) { key = (key << 1) | (pixels[k] > mean ? 1 : 0) }
+        }
+        if index.updateValue(center, forKey: key) != nil { index[key] = -1 }
+      }
+    }
+    return index
+  }
+
+  func featureOffset(to other: ScanLines) throws -> Int? {
+    guard height == other.height else { throw StitchError.changedSize }
+    // Flat scanlines have no horizontal structure. The existing vertical
+    // matcher can compare these directly without building patch indexes.
+    let n = Self.columns
+    guard (0..<height).contains(where: { row in
+      let i = row * n
+      return (3..<(n - 2)).contains { pixels[i + $0] != pixels[i + 2] }
+    }) else { return nil }
+    let a = try patches(), b = try other.patches()
+    // A repeated patch is not a landmark. Ignore stationary chrome and
+    // require support at multiple heights for the same signed displacement.
+    var votes = [Int: Int]()
+    for (key, i) in a where i >= 0 {
+      guard let j = b[key], j >= 0, i != j else { continue }
+      votes[(i - j) / n, default: 0] += 1
+    }
+    guard let (shift, count) = votes.max(by: { $0.value < $1.value }),
+      count >= 12, votes.allSatisfy({ $0.key == shift || $0.value * 4 < count })
+    else { return nil }
+    let overlap = height - abs(shift)
+    guard overlap >= max(72, height / 5) else { return nil }
+    let margin = min(height / 8, overlap / 5)
+    var rows = Set<Int>(), columns = Set<Int>()
+    for (key, i) in a where i >= 0 {
+      guard let j = b[key], j >= 0, i - j == shift * n else { continue }
+      let y = min(i, j) / n
+      if y >= margin && y < overlap - margin {
+        rows.insert(y)
+        columns.insert(i % n)
+      }
+    }
+    guard rows.count >= 8, let first = rows.min(), let last = rows.max(),
+      last - first >= max(20, overlap / 12) else { return nil }
+
+    // Independently verify the proposed motion against the unquantized
+    // overlap. Blank space must not outvote a mismatch in a text block.
+    var aligned = 0, changed = 0
+    for y in margin..<(overlap - margin) {
+      let i = (y + max(0, shift)) * n, j = (y + max(0, -shift)) * n
+      for x in 2..<(n - 2) {
+        let p = Int(pixels[i + x]), q = Int(other.pixels[j + x])
+        let da = p - Int(pixels[i + x - n]), db = q - Int(other.pixels[j + x - n])
+        guard max(abs(da), abs(db)) >= 8 else { continue }
+        if abs(p - q) <= 12 && abs(da - db) <= 16 { aligned += 1 }
+        else { changed += 1 }
+      }
+    }
+    if aligned >= 40 && aligned > changed * 2 { return shift }
+    // A virtualized list may replace one entire message mid-scroll. Trust
+    // the remaining text only when many distinct neighborhoods agree across
+    // both axes and the raw pixels independently support that displacement.
+    guard count >= 100, rows.count >= 32, columns.count >= 3,
+      aligned >= 200, aligned * 2 > changed else { return nil }
+    return shift
+  }
+}

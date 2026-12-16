@@ -29,6 +29,20 @@ struct ScrollPreviewPlacement {
 // One layer for the current thumbnail. Do not build a new view graph for
 // every stitched frame or animate between successive copies of the image.
 final class ScrollPreview: NSView {
+  private let viewport = CALayer()
+
+  func mark(position: Int, rows: Int, total: Int) {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+    viewport.isHidden = total <= rows
+    guard total > rows else { return }
+    let h = min(bounds.height, max(5, bounds.height * CGFloat(rows) / CGFloat(total)))
+    let fraction = CGFloat(position) / CGFloat(total - rows)
+    let y = (bounds.height - h) * (isFlipped ? fraction : 1 - fraction)
+    viewport.frame = CGRect(x: 0, y: y, width: bounds.width, height: h)
+  }
+
   override init(frame: NSRect) {
     super.init(frame: frame)
     let layer = CALayer()
@@ -37,6 +51,11 @@ final class ScrollPreview: NSView {
     layer.masksToBounds = true
     self.layer = layer
     wantsLayer = true
+    viewport.borderWidth = 2
+    viewport.borderColor = NSColor.systemOrange.cgColor
+    viewport.backgroundColor = NSColor.systemOrange.withAlphaComponent(0.12).cgColor
+    viewport.cornerRadius = 3
+    layer.addSublayer(viewport)
   }
 
   required init?(coder: NSCoder) { nil }

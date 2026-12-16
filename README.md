@@ -4,7 +4,7 @@
 
 **七件工具，一个入口。**
 
-**[下载七巧 1.0.1 通用 DMG](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.1-312/Qiqiao-1.0.1-universal.dmg)** / [首次安装图解](#install-help) / [ZIP](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.1-312/Qiqiao-1.0.1-universal.zip) / [下载《别停》高清版 / 1080p / 60 帧](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.0-309/Qiqiao.mp4) / [轻量版 / 720p](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.0-309/Qiqiao-720p.mp4) / [动图速览](assets/overview.gif?v=pulse)
+**[下载七巧 1.0.1 通用 DMG](https://qiqiao-azx.pages.dev/updates/316/Qiqiao-1.0.1-universal.dmg)** / [首次安装图解](#install-help) / [ZIP](https://qiqiao-azx.pages.dev/updates/316/Qiqiao-1.0.1-universal.zip) / [下载《别停》高清版 / 1080p / 60 帧](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.0-309/Qiqiao.mp4) / [轻量版 / 720p](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.0-309/Qiqiao-720p.mp4) / [动图速览](assets/overview.gif?v=pulse)
 
 一张海报，两份附件，五扇窗口。你只是想约朋友去海边。
 
@@ -26,7 +26,7 @@
 
 ![在白塔湾海报上框选灯塔，用箭头标出集合点](assets/capture.gif?v=pulse)
 
-也能从图里提取文字、取色，或把长网页滚动截成一张图。
+也能从图里提取文字、取色。长截图可以从页面中间开始，向上、向下滚动，七巧自动拼接。点「复制」就能粘贴整张长图。
 
 <sub>短片 00:08 / [查看七巧界面原图 ↗](assets/capture-region.png)</sub>
 
@@ -132,13 +132,13 @@
 
 ## 开始使用
 
-[七巧官网](https://qiqiao-azx.pages.dev/) / [1.0.1 正式版（构建 312）发布说明](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/tag/v1.0.1-312) / [公开源代码](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.1-312/Qiqiao-1.0.1-312-source.zip)
+[七巧官网](https://qiqiao-azx.pages.dev/) / [1.0.1 正式版（构建 316）发布说明](https://github.com/is-test88/Qiqiao-Releases/releases/tag/v1.0.1%2B316) / [公开源代码](https://github.com/is-test88/Qiqiao-Releases/archive/refs/tags/v1.0.1%2B316.zip)
 
 ![把七巧拖到应用程序](assets/installer.png)
 
-**检查更新**　构建 310 及更早版本仍使用旧站。如果没有检测到新版，请从[新官网](https://qiqiao-azx.pages.dev/#download)下载，退出七巧后再替换。从七巧菜单打开「软件更新」，点「检查更新」。构建 310 起，安装包按系统地区优先从 Gitee 或 GitHub 下载，失败时自动切换线路。自动检查只提醒，下载由你决定。若提示无法确认签名一致，请核对来源和 SHA-256。点「保存到下载」后，再退出七巧并手动替换。构建 298 请在退出前先将新版复制到「下载」。旧版若无法连接 GitHub，可先[直接下载通用 ZIP](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.1-312/Qiqiao-1.0.1-universal.zip)。
+**检查更新**　构建 310 及更早版本仍使用旧站。如果没有检测到新版，请从[新官网](https://qiqiao-azx.pages.dev/#download)下载，退出七巧后再替换。从七巧菜单打开「软件更新」，点「检查更新」。构建 310 起，安装包按系统地区优先从 Gitee 或 GitHub 下载，失败时自动切换线路。自动检查只提醒，下载由你决定。若提示无法确认签名一致，请核对来源和 SHA-256。点「保存到下载」后，再退出七巧并手动替换。构建 298 请在退出前先将新版复制到「下载」。旧版若无法连接 GitHub，可先[直接下载通用 ZIP](https://qiqiao-azx.pages.dev/updates/316/Qiqiao-1.0.1-universal.zip)。
 
-**签名与安装**　七巧未经 Apple Developer ID 签名或公证，macOS 可能阻止首次打开。构建 312 采用固定自签名证书。从旧版切换时，可能需要在「隐私与安全性」中重新授权一次。你可以从下方源码自行构建。请保留系统安全设置。
+**签名与安装**　七巧未经 Apple Developer ID 签名或公证，macOS 可能阻止首次打开。构建 316 采用固定自签名证书。从旧版切换时，可能需要在「隐私与安全性」中重新授权一次。你可以从下方源码自行构建。请保留系统安全设置。
 
 **首次运行**　公开版使用独立的应用标识，不会自动读取开发版的数据。已有内部版本的用户请先导出剪贴板备份，退出旧版，再打开新版导入。暂存架请先保存需要的文件和内容。
 

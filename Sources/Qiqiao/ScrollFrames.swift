@@ -10,14 +10,19 @@ final class ScrollFrames: NSObject, SCStreamOutput, SCStreamDelegate, Sendable {
 
   init(width: Int, height: Int) {
     // Absorb brief scheduling stalls, but never retain an unbounded burst of Retina frames.
-    let capacity = min(6, max(1, 12_000_000 / max(1, width * height * 4)))
+    let capacity = Self.capacity(width: width, height: height)
     (images, sink) = AsyncThrowingStream.makeStream(bufferingPolicy: .bufferingNewest(capacity))
     super.init()
   }
 
+  static func capacity(width: Int, height: Int) -> Int {
+    // Keep intermediate frames through a brief MainActor stall on Retina displays.
+    min(12, max(1, 96_000_000 / max(1, width * height * 4)))
+  }
+
   @MainActor func start(filter: SCContentFilter, configuration: SCStreamConfiguration) async throws -> SCStream {
     configuration.minimumFrameInterval = CMTime.zero
-    configuration.queueDepth = 4
+    configuration.queueDepth = 6
     configuration.capturesAudio = false
     let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
     try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)

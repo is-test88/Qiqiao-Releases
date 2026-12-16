@@ -5,7 +5,7 @@ struct ScrollTarget: Equatable {
   let window: CGWindowID
   let bounds: CGRect
 
-  static func at(_ point: CGPoint) -> Self? {
+  static func at(_ point: CGPoint, ignoring overlay: CGWindowID? = nil) -> Self? {
     guard
       let list = CGWindowListCopyWindowInfo(
         [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
@@ -15,6 +15,8 @@ struct ScrollTarget: Equatable {
         let frame = CGRect(dictionaryRepresentation: dict), frame.contains(point),
         let opacity = row[kCGWindowAlpha as String] as? Double, opacity > 0
       else { continue }
+      if let overlay, row[kCGWindowNumber as String] as? CGWindowID == overlay,
+        row[kCGWindowOwnerPID as String] as? pid_t == getpid() { continue }
       guard let pid = row[kCGWindowOwnerPID as String] as? pid_t, pid != getpid(),
         let number = row[kCGWindowNumber as String] as? CGWindowID,
         row[kCGWindowLayer as String] as? Int == 0
@@ -52,8 +54,8 @@ struct ScrollDriver {
     return unchanged >= 3 ? .stop : .wait
   }
   static let tag: Int64 = 0x5149_5343_524C
-  static func event(center: CGPoint, height: CGFloat) -> CGEvent? {
-    guard let event = PixelScrollEvent.make(vertical: -Int32(min(240, max(16, height / 4))))
+  static func event(center: CGPoint, height: CGFloat, upward: Bool = false) -> CGEvent? {
+    guard let event = PixelScrollEvent.make(vertical: (upward ? 1 : -1) * Int32(min(240, max(16, height / 4))))
     else { return nil }
     event.flags = []
     event.location = center

@@ -159,8 +159,10 @@ import Testing
   for count in 1...2 {
     board.clearContents()
     try #require(board.setString("重复", forType: .string))
-    let deadline = ContinuousClock.now + .seconds(1)
-    while model.queue.ids.count < count && ContinuousClock.now < deadline {
+    // Count opportunities for the main-actor watcher to run. Parallel UI tests
+    // can occupy that actor before its first poll. CopyCadenceTests measures latency.
+    for _ in 0..<50 {
+      if model.queue.ids.count >= count { break }
       try await Task.sleep(for: .milliseconds(20))
     }
     try #require(model.queue.ids.count == count)

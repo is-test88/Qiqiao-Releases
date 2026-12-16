@@ -23,7 +23,7 @@
       try await ShelfPromiseStudy.run()
       try await ShelfActionStudy.run()
       try await WatchStudy.run()
-      try await LongCapture.verifySeamPanel()
+      try await LongCapture.verifyLongCopy()
       try await deckRoundTrip(files, root: root)
       let board = NSPasteboard.withUniqueName()
       defer { board.releaseGlobally() }

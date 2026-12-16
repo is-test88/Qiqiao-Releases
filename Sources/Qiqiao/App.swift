@@ -981,13 +981,11 @@ final class Popup: NSPanel {
           panel.orderFrontRegardless()
           snapshotView = sample
         } else if CommandLine.arguments.contains("--long-paused") {
-          let review = CommandLine.arguments.contains("--manual-seam")
           guard let screen = NSScreen.main,
-            let controls = try? LongCapture(model: model, screen: screen).alignmentPreview(
-              review: review, repeating: CommandLine.arguments.contains("--seam-alternatives"))
+            let controls = try? LongCapture(model: model, screen: screen).alignmentPreview()
           else { exit(5) }
           panel.contentView = controls
-          panel.setContentSize(review ? NSSize(width: 600, height: 420) : NSSize(width: 500, height: 56))
+          panel.setContentSize(NSSize(width: 500, height: 56))
           panel.center()
           panel.orderFrontRegardless()
           snapshotView = controls
