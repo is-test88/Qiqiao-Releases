@@ -49,6 +49,12 @@ private final class StubUpdateService: UpdateService, @unchecked Sendable {
 }
 
 struct AppUpdaterTests {
+  @MainActor @Test func onlyReleaseBuildsUseThePublicFeed() {
+    #expect(UpdateController.supportsReleaseFeed(bundleID: "io.github.is-test88.Qiqiao"))
+    #expect(!UpdateController.supportsReleaseFeed(bundleID: "local.qiqiao.preview"))
+    #expect(!UpdateController.supportsReleaseFeed(bundleID: nil))
+  }
+
   @Test func versionParsingAndComparison() throws {
     let v190 = try #require(AppVersion("0.99.190"))
     let v191 = try #require(AppVersion("v0.99.191"))
@@ -237,14 +243,14 @@ struct AppUpdaterTests {
         expectedSHA256: nil, checksumAsset: nil)
     )
     controller.checkForUpdates(userInitiated: true)
-    try await Task.sleep(for: .milliseconds(50))
+    await controller.waitForCurrentOperation()
     #expect(controller.state == .upToDate(fixedNow))
     #expect(!controller.hasAvailableUpdate)
 
     // 2. Update available -> skip -> background ignores -> manual check reveals again
     service.fetchResult = .success(newer)
     controller.checkForUpdates(userInitiated: true)
-    try await Task.sleep(for: .milliseconds(50))
+    await controller.waitForCurrentOperation()
     #expect(controller.state == .available(newer))
     #expect(controller.hasAvailableUpdate)
 
@@ -253,17 +259,17 @@ struct AppUpdaterTests {
     #expect(controller.state == .idle)
 
     controller.checkForUpdates(userInitiated: false)
-    try await Task.sleep(for: .milliseconds(50))
+    await controller.waitForCurrentOperation()
     #expect(controller.state == .idle)
 
     controller.checkForUpdates(userInitiated: true)
-    try await Task.sleep(for: .milliseconds(50))
+    await controller.waitForCurrentOperation()
     #expect(controller.state == .available(newer))
     #expect(controller.skippedVersion == nil)
 
     // 3. Download -> readyToInstall -> disarm vs execute on terminate
     controller.downloadUpdate()
-    try await Task.sleep(for: .milliseconds(80))
+    await controller.waitForCurrentOperation()
     guard case .readyToInstall(let staged) = controller.state else {
       Issue.record("Expected readyToInstall, got \(controller.state)")
       return

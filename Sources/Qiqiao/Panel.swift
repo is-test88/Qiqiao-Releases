@@ -816,7 +816,13 @@ struct Panel: View {
           }.buttonStyle(.plain).panelHint("查看系统权限与数据保护说明")
         }
         if IssueService.endpoint != nil {
-          WorkspaceGroup("关于七巧") {
+          WorkspaceGroup("关于七巧", spacing: 6) {
+            StudioRow("七巧官网", "查看功能演示、安装说明和下载方式") {
+              Link(destination: URL(string: "https://qiqiao.netlify.app/")!) {
+                Label("访问官网", systemImage: "arrow.up.right")
+              }.accessibilityLabel("打开七巧官网")
+            }
+            Divider()
             StudioRow("问题反馈", "向开发者反馈问题或提出建议") {
               Button("填写反馈…") { openFeedback() }
             }

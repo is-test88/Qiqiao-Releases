@@ -4,7 +4,7 @@
 
 **七件工具，一个入口。**
 
-**[下载七巧 1.0.0 通用 DMG](https://qiqiao.netlify.app/updates/300/Qiqiao-1.0.0-universal.dmg)** / [首次安装图解](#install-help) / [ZIP](https://qiqiao.netlify.app/updates/300/Qiqiao-1.0.0-universal.zip) / [下载《别停》高清版 / 1080p / 60 帧](https://qiqiao.netlify.app/Qiqiao.mp4) / [轻量版 / 720p](https://qiqiao.netlify.app/Qiqiao-720p.mp4) / [动图速览](assets/overview.gif?v=pulse)
+**[下载七巧 1.0.0 通用 DMG](https://qiqiao.netlify.app/updates/301/Qiqiao-1.0.0-universal.dmg)** / [首次安装图解](#install-help) / [ZIP](https://qiqiao.netlify.app/updates/301/Qiqiao-1.0.0-universal.zip) / [下载《别停》高清版 / 1080p / 60 帧](https://qiqiao.netlify.app/Qiqiao.mp4) / [轻量版 / 720p](https://qiqiao.netlify.app/Qiqiao-720p.mp4) / [动图速览](assets/overview.gif?v=pulse)
 
 一张海报，两份附件，五扇窗口。你只是想约朋友去海边。
 
@@ -132,11 +132,11 @@
 
 ## 开始使用
 
-[七巧官网](https://qiqiao.netlify.app/) / [构建 300 更新说明](https://qiqiao.netlify.app/updates/300/release.txt) / [公开源代码](https://qiqiao.netlify.app/updates/300/source.zip)
+[七巧官网](https://qiqiao.netlify.app/) / [构建 301 更新说明](https://qiqiao.netlify.app/updates/301/release.txt) / [公开源代码](https://qiqiao.netlify.app/updates/301/source.zip)
 
 ![把七巧拖到应用程序](assets/installer.png)
 
-**检查更新**　从七巧菜单打开「软件更新」，点「检查更新」。构建 298 起，正式版优先使用独立下载线路，连接失败时尝试 GitHub。自动检查只提醒，下载由你决定。若提示无法确认签名一致，请核对来源和 SHA-256。点「保存到下载」后，再退出七巧并手动替换。构建 298 请在退出前先将新版复制到「下载」。旧版若无法连接 GitHub，可先[直接下载通用 ZIP](https://qiqiao-feedback.netlify.app/updates/300/Qiqiao-1.0.0-universal.zip)。
+**检查更新**　从七巧菜单打开「软件更新」，点「检查更新」。构建 298 起，正式版优先使用独立下载线路，连接失败时尝试 GitHub。自动检查只提醒，下载由你决定。若提示无法确认签名一致，请核对来源和 SHA-256。点「保存到下载」后，再退出七巧并手动替换。构建 298 请在退出前先将新版复制到「下载」。旧版若无法连接 GitHub，可先[直接下载通用 ZIP](https://qiqiao-feedback.netlify.app/updates/301/Qiqiao-1.0.0-universal.zip)。
 
 **签名与安装**　1.0.0 使用本地临时签名，未经 Apple Developer ID 签名或公证。macOS 可能阻止直接打开，更新后也可能需要重新授权。你可以从下方源码自行构建。请保留系统安全设置。
 

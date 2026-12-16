@@ -63,11 +63,46 @@ struct BarArrangement: View {
   private struct Drag {
     let id: UUID
     let location: CGPoint
+    let insertion: Insertion?
+  }
+  private struct Insertion {
+    let section: BarSection
+    let peers: [Target]
+    let next: Target?
+    let marker: CGPoint?
+  }
+  // Preview and commit use the same slot, skipping duplicate and fixed system items.
+  private func insertion(for row: Target, at point: CGPoint) -> Insertion? {
+    guard let section = destination(point), let lane = lanes[section],
+      row.id != c.barAnchor.id || section == .always, !c.loading, !c.barStorage.busy
+    else { return nil }
+    var seen = Set([row.bundle.lowercased()])
+    let peers = entries.filter {
+      let key = $0.bundle.lowercased()
+      return sectionOf($0) == section && !key.hasPrefix("com.apple.") && seen.insert(key).inserted
+    }
+    guard peers.allSatisfy({ chips[$0.id] != nil }) else { return nil }
+    let next = peers.first { peer in
+      guard let x = chips[peer.id]?.midX else { return false }
+      return point.x < x || (point.x == x && (chips[row.id]?.midX ?? point.x) > x)
+    }
+    let anchor = next ?? peers.last
+    let marker = anchor.flatMap { chips[$0.id] }.map { frame in
+      let x = next == nil ? frame.maxX + 3.5 : frame.minX - 3.5
+      return CGPoint(x: min(lane.maxX - 12, max(lane.minX + 116, x)), y: frame.midY)
+    }
+    let fixedOnly = peers.isEmpty && section == .always && sectionOf(row) != .always
+    let start = CGPoint(x: lane.minX + 116, y: lane.midY)
+    return Insertion(section: section, peers: peers, next: next, marker: fixedOnly ? start : marker)
   }
   private func destination(_ point: CGPoint) -> BarSection? {
     BarSection.allCases.first { lanes[$0]?.contains(point) == true }
   }
-  private var hover: BarSection? { drag.flatMap { destination($0.location) } }
+  private var insertionLine: some View {
+    Capsule().fill(Color.studioAccent).frame(width: 3, height: 32)
+      .overlay(alignment: .top) { Circle().fill(Color.studioAccent).frame(width: 7, height: 7).offset(y: -2) }
+      .allowsHitTesting(false).accessibilityHidden(true)
+  }
   private func canHide(_ bundles: [String]) -> Bool {
     BarVisibilityPlan(running: c.arrangementRows.map(\.bundle), hidden: bundles,
       owner: Bundle.main.bundleIdentifier ?? "", always: c.rules.always)?.hasTargets == true
@@ -182,12 +217,20 @@ struct BarArrangement: View {
       .coordinateSpace(name: "bar-lanes")
       .overlay(alignment: .topLeading) {
         if let drag, let row = items.first(where: { $0.id == drag.id }) {
+          if let marker = drag.insertion?.marker {
+            insertionLine.position(marker)
+          }
           Text(row.name).lineLimit(1).padding(7).background(.regularMaterial, in: Capsule())
-            .position(x: drag.location.x, y: drag.location.y - 22)
+            .position(x: drag.location.x, y: drag.location.y - 39)
             .allowsHitTesting(false).accessibilityHidden(true)
         }
       }
       .onAppear { model.loadBarArrangement() }
+      // Moving across lanes may remove the old view after the new one reported its frame.
+      .onChange(of: Set(items.map(\.id))) { _, live in
+        chips = chips.filter { live.contains($0.key) }
+        if let drag, !live.contains(drag.id) { self.drag = nil }
+      }
       .onDisappear { drag = nil; choosing = nil }
 
       HStack(spacing: 12) {
@@ -273,14 +316,13 @@ struct BarArrangement: View {
           ? "pin" : section == .ordinary ? "chevron.left.2" : "eye.slash"
       )
       .font(.system(size: 13, weight: .medium)).frame(width: 94, alignment: .leading)
-      if hover == section && rows.isEmpty {
-        Image(systemName: "plus").foregroundStyle(Color.studioAccent)
-          .frame(width: 32, height: 32)
-          .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.studioAccent, style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
-          .accessibilityHidden(true)
-      }
       if rows.isEmpty {
-        Text(c.loading ? "正在查找…" : "暂无应用").foregroundStyle(Color.studioDetail)
+        if drag?.insertion?.section == section {
+          insertionLine
+          Text("松开放入").foregroundStyle(Color.studioAccent)
+        } else {
+          Text(c.loading ? "正在查找…" : "暂无应用").foregroundStyle(Color.studioDetail)
+        }
         Spacer()
       } else {
         ClayScroll(.horizontal, mapsVerticalWheel: true) {
@@ -317,7 +359,6 @@ struct BarArrangement: View {
               .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("bar-lanes")) } action: {
                 chips[row.id] = $0
               }
-              .onDisappear { chips.removeValue(forKey: row.id) }
               .opacity(drag?.id == row.id ? 0.45 : 1)
               .accessibilityElement(children: .combine)
               .accessibilityAddTraits(.isButton)
@@ -328,19 +369,13 @@ struct BarArrangement: View {
                   BarChipInput(bundle: row.bundle, click: { choosing = row.id }, track: { point, ended in
                     let location = CGPoint(x: origin.x + point.x, y: origin.y + point.y)
                     if !ended {
-                      drag = Drag(id: row.id, location: location)
+                      drag = Drag(id: row.id, location: location, insertion: insertion(for: row, at: location))
                       return
                     }
                     defer { drag = nil }
                     guard drag?.id == row.id, revision == c.barLibrary.revision,
-                      let target = destination(location), !own || target == .always,
-                      !c.loading, !c.barStorage.busy else { return }
-                    let peers = entries.filter { sectionOf($0) == target && $0.bundle.lowercased() != row.bundle.lowercased()
-                      && !$0.bundle.lowercased().hasPrefix("com.apple.") }
-                    let next = peers.first { peer in
-                      guard let x = chips[peer.id]?.midX else { return false }
-                      return location.x < x || (origin.x > x && location.x == x)
-                    }
+                      let slot = insertion(for: row, at: location) else { return }
+                    let (target, peers, next) = (slot.section, slot.peers, slot.next)
                     if target == section {
                       let following = rows.drop(while: { $0.id != row.id }).dropFirst()
                         .first { !$0.bundle.lowercased().hasPrefix("com.apple.") }
@@ -391,8 +426,7 @@ struct BarArrangement: View {
       }
     }.padding(.horizontal, 12).frame(height: 58)
       .background(
-        (hover == section ? Color.foldOrange : Color.studioDetail)
-          .opacity(hover == section ? 0.16 : 0.065), in: RoundedRectangle(cornerRadius: 9)
+        Color.studioDetail.opacity(0.065), in: RoundedRectangle(cornerRadius: 9)
       )
       .contentShape(Rectangle())
       .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("bar-lanes")) } action: {
@@ -506,6 +540,15 @@ private struct BarChipInput: NSViewRepresentable {
         model.catalog.barLibrary.layouts.selected?.rules.section("calendar") == .ordinary,
         model.catalog.rows.map(\.id) == ids, ids.count == 6 else { return false }
       print("workspace bar-drag calendar=ordinary retained=6")
+      // A cross-lane move must not lose the moved chip's geometry for the next drag.
+      guard let mail = center(view, "mail"), let moved = center(view, "calendar"),
+        await drag(mail, CGPoint(x: moved.x - 12, y: moved.y)),
+        let a = center(view, "mail"), let b = center(view, "calendar"), a.x < b.x,
+        let last = center(view, "music"), await drag(a, CGPoint(x: last.x + 18, y: last.y)),
+        let restored = center(view, "mail"), let playerAfter = center(view, "music"),
+        restored.x > playerAfter.x
+      else { return false }
+      print("workspace bar-drag consecutive=before-moved,append")
       return true
     }
   }

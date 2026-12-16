@@ -4,7 +4,7 @@ struct UpdateControls: View {
   let model: Model
   @Environment(\.colorScheme) private var colorScheme
   @AppStorage("update.starPromptDismissed.v1") private var starDismissed = false
-  private static let publicPage = URL(string: "https://qiqiao.netlify.app/")!
+  private static let starPage = URL(string: "https://gitee.com/fantasy0114/Qiqiao-Releases")!
 
   private var updater: UpdateController { model.updater }
 
@@ -120,20 +120,20 @@ struct UpdateControls: View {
 
   private var starLink: some View {
     Button {
-      if !preview { NSWorkspace.shared.open(Self.publicPage) }
+      if !preview { NSWorkspace.shared.open(Self.starPage) }
     } label: {
       ViewThatFits(in: .horizontal) {
         HStack(spacing: 4) {
-          Image(systemName: "globe").foregroundStyle(.orange)
-          Text("七巧官网").foregroundStyle(colorScheme == .dark ? Color.orange : Color.studioAction)
+          Image(systemName: "star.fill").foregroundStyle(.orange)
+          Text("送我一颗小星星").foregroundStyle(colorScheme == .dark ? Color.orange : Color.studioAction)
         }.fixedSize()
-        Image(systemName: "globe").foregroundStyle(.orange)
+        Image(systemName: "star.fill").foregroundStyle(.orange)
       }
       .font(WorkspaceType.detail).contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .accessibilityLabel("打开七巧官网")
-    .panelHint("打开七巧官网")
+    .accessibilityLabel("前往 Gitee 给七巧点 Star")
+    .panelHint("前往 Gitee 给七巧点 Star")
   }
 
   private var detailCandidate: UpdateCandidate? {

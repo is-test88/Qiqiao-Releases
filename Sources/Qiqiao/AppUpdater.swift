@@ -1142,6 +1142,11 @@ struct DisabledUpdateService: UpdateService {
   let defaultRepository: UpdateRepository
   let isSupported: Bool
 
+  // The signed update feed distributes only the public application.
+  static func supportsReleaseFeed(bundleID: String?) -> Bool {
+    bundleID == "io.github.is-test88.Qiqiao"
+  }
+
   @ObservationIgnored private let defaults: UserDefaults
   @ObservationIgnored private let service: any UpdateService
   @ObservationIgnored private let now: () -> Date
@@ -1183,6 +1188,7 @@ struct DisabledUpdateService: UpdateService {
       let defaultSupported = false
     #else
       let defaultSupported = !AppEnvironment.sandboxed
+        && Self.supportsReleaseFeed(bundleID: Bundle.main.bundleIdentifier)
     #endif
     let resolvedSupported = supported ?? defaultSupported
     self.isSupported = resolvedSupported
@@ -1205,6 +1211,10 @@ struct DisabledUpdateService: UpdateService {
     self.skippedVersion = defaults.string(forKey: Self.skippedVersionKey)
     let ts = defaults.double(forKey: Self.lastCheckedKey)
     self.lastCheckedAt = ts > 0 ? Date(timeIntervalSince1970: ts) : nil
+  }
+
+  func waitForCurrentOperation() async {
+    await activeTask?.value
   }
 
   func checkForUpdates(userInitiated: Bool) {
@@ -1401,7 +1411,7 @@ struct DisabledUpdateService: UpdateService {
         if let self, self.now() >= next {
           let before = self.lastCheckedAt
           self.checkForUpdates(userInitiated: false)
-          await self.activeTask?.value
+          await self.waitForCurrentOperation()
           if let last = self.lastCheckedAt, last != before {
             next = last.addingTimeInterval(Self.automaticCheckInterval)
           } else {
