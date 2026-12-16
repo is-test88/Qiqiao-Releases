@@ -532,3 +532,78 @@ import Testing
   #expect(board.string(forType: .string) == "#FF0000")
   #expect(view.rect == rect && !bar.isHidden)
 }
+
+@MainActor @Test func pickerPromotesChosenRecordEvenWhenCopyFails() async throws {
+  _ = NSApplication.shared
+  let board = NSPasteboard.withUniqueName()
+  defer { board.releaseGlobally() }
+  let model = Model()
+  let clips = ["one", "two", "three"].map {
+    Clip(parts: [[NSPasteboard.PasteboardType.string.rawValue: Data($0.utf8)]],
+      title: $0, source: "fixture", size: $0.utf8.count)
+  }
+  var image = Clip(parts: [[NSPasteboard.PasteboardType.png.rawValue: Data([1,2])]],
+    title: "image", source: "fixture", size: 2)
+  image.nickname = "样图"
+  image.starred = true
+  model.history.entries = clips + [image]
+  model.queue.enqueue(contentsOf: [clips[1].id, image.id])
+  let queue = model.queue.ids
+  func picker() -> PickerSession {
+    PickerSession(model: model, target: nil, copy: {
+      model.writeForPaste($0, format: $1, to: board)
+    }, close: {})
+  }
+  let first = picker()
+  await first.refresh(first.request)
+  first.select(image)
+  #expect(model.history.entries.first?.id == clips[0].id)
+  let before = board.changeCount
+  first.use(3, expected: ClipVersion(image), plain: true)
+  #expect(first.active && board.changeCount == before)
+  await first.refresh(first.request)
+  #expect(first.index == 0 && first.rows.first?.id == image.id)
+  #expect(first.message == model.note && !first.message.isEmpty)
+  #expect(first.rows.first?.nickname == "样图" && first.rows.first?.starred == true)
+  #expect(first.rows.first?.created == image.created)
+  first.use(2, expected: ClipVersion(clips[1]), copyOnly: true)
+  #expect(board.string(forType: .string) == "two")
+  let second = picker()
+  await second.refresh(second.request)
+  #expect(second.rows.map(\.id) == [clips[1].id, image.id, clips[0].id, clips[2].id])
+  let generation = model.historyGeneration
+  second.use(0)
+  #expect(model.historyGeneration == generation)
+  #expect(model.queue.ids == queue)
+}
+
+@MainActor @Test func pickerRenameStaysInlineAndKeepsOrder() async throws {
+  _ = NSApplication.shared
+  let model = Model()
+  let clips = ["first", "second"].map {
+    Clip(parts: [[NSPasteboard.PasteboardType.string.rawValue: Data($0.utf8)]],
+      title: $0, source: "fixture", size: $0.utf8.count)
+  }
+  model.history.entries = clips
+  let session = PickerSession(model: model, target: nil, copy: { _,_ in
+    Issue.record("unexpected copy while renaming"); return nil
+  }, close: {})
+  var expanded = false
+  session.resizePreview = { if $0 { expanded = true } }
+  for cards in [true, false] {
+    session.cards = cards
+    await session.refresh(session.request)
+    session.beginWork("r", item: clips[1])
+    let draft = try #require(session.renaming)
+    #expect(!expanded && draft.source.id == clips[1].id)
+    session.use(0)
+    #expect(!session.saveEntry(String(repeating: "字", count: 81), renaming: draft.source))
+    #expect(session.handle(try toolKey(53)))
+    #expect(session.renaming == nil && model.history.entries[1].nickname == nil)
+  }
+  session.beginWork("r", item: clips[1])
+  #expect(session.saveEntry("新名称", renaming: clips[1]))
+  #expect(session.renaming == nil && model.history.entries[1].nickname == "新名称")
+  #expect(model.history.entries.map(\.id) == clips.map(\.id))
+  #expect(model.history.entries[1].parts == clips[1].parts)
+}

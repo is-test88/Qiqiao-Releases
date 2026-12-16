@@ -41,6 +41,19 @@ struct PasteFocus<Handle: Equatable>: Equatable {
 enum PasteAnchor<Handle: Equatable>: Equatable {
   case field(PasteFocus<Handle>)
   case window(Handle)
+  case direct(PasteFocus<Handle>)
+
+  // A manual picker choice can ask the exact control to paste. Never extend
+  // that permission to a queue, a background app or a window-only fallback.
+  static func anchored(_ focus: PasteFocus<Handle>, picker: Bool, protected: Bool) -> Self? {
+    if !protected { return .field(focus) }
+    return picker ? .direct(focus) : nil
+  }
+
+  var directOnly: Bool {
+    if case .direct = self { return true }
+    return false
+  }
 
   static func windowOnly(_ window: Handle, root: Handle, role: String?, missing: AXError,
                          picker: Bool) -> Self? {
@@ -50,8 +63,8 @@ enum PasteAnchor<Handle: Equatable>: Equatable {
   }
 
   var requiresForeground: Bool {
-    if case .window = self { return true }
-    return false
+    if case .field = self { return false }
+    return true
   }
 }
 
@@ -70,8 +83,9 @@ enum PasteAnchor<Handle: Equatable>: Equatable {
     return session[kCGSessionOnConsoleKey] as? Bool == true
       && session[kCGSessionLoginDoneKey] as? Bool == true
   }
-  private static func focused(_ pid: pid_t, allowWindow: Bool = false) -> Focus? {
-    guard !AppEnvironment.sandboxed, AXIsProcessTrusted(), !IsSecureEventInputEnabled()
+  private static func focused(_ pid: pid_t, picker: Bool = false) -> Focus? {
+    let secureInput = IsSecureEventInputEnabled()
+    guard !AppEnvironment.sandboxed, AXIsProcessTrusted(), picker || !secureInput
     else { return nil }
     let root = AXUIElementCreateApplication(pid)
     let deadline = ContinuousClock.now + .milliseconds(100)
@@ -97,25 +111,28 @@ enum PasteAnchor<Handle: Equatable>: Equatable {
       AXUIElementGetPid(window, &windowPID) == .success, windowPID == pid,
       let roles = read(window, [kAXRoleAttribute]) else { return nil }
     guard let field = element(pair[1]) else {
-      guard let missing = attributeError(pair[1]),
+      guard !secureInput, let missing = attributeError(pair[1]),
         let anchor = Focus.windowOnly(window, root: root, role: roles[0] as? String,
-                                      missing: missing, picker: allowWindow),
+                                      missing: missing, picker: picker),
         let latest = read(root, keys), element(latest[0]) == window,
         attributeError(latest[1]) == missing else { return nil }
       return anchor
     }
     guard AXUIElementGetPid(field, &fieldPID) == .success, fieldPID == pid,
       let attributes = read(field, [kAXRoleAttribute, kAXWindowAttribute, kAXSubroleAttribute]),
-      permitsSubrole(attributes[2]),
+      readableSubrole(attributes[2]),
       let latest = read(root, keys), element(latest[0]) == window, element(latest[1]) == field
     else { return nil }
+    let protected = secureInput || (attributes[2] as? String) == kAXSecureTextFieldSubrole
     return PasteFocus(pid: pid, root: root, window: window, field: field, owner: element(attributes[1]),
       windowPID: windowPID, fieldPID: fieldPID, windowRole: roles[0] as? String,
-      fieldRole: attributes[0] as? String).map(Focus.field)
+      fieldRole: attributes[0] as? String).flatMap {
+        Focus.anchored($0, picker: picker, protected: protected)
+      }
   }
 
-  static func permitsSubrole(_ value: AnyObject) -> Bool {
-    if let role = value as? String { return role != kAXSecureTextFieldSubrole }
+  static func readableSubrole(_ value: AnyObject) -> Bool {
+    if value is String { return true }
     guard let error = attributeError(value) else { return false }
     return error == .attributeUnsupported || error == .noValue
   }
@@ -130,7 +147,7 @@ enum PasteAnchor<Handle: Equatable>: Equatable {
   init?(source: Source = .strict) {
     guard !AppEnvironment.sandboxed, Self.sessionActive,
       let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid(),
-      let focus = Self.focused(app.processIdentifier, allowWindow: source == .picker), app.isActive
+      let focus = Self.focused(app.processIdentifier, picker: source == .picker), app.isActive
     else { return nil }
     self.app = app
     self.focus = focus
@@ -150,7 +167,7 @@ enum PasteAnchor<Handle: Equatable>: Equatable {
   var name: String { app.localizedName ?? "原应用" }
   func send(_ check: PasteCheck) async -> Bool {
     func ready() -> Bool {
-      !app.isTerminated && check.pid == pid && !IsSecureEventInputEnabled()
+      !app.isTerminated && check.pid == pid && (focus.directOnly || !IsSecureEventInputEnabled())
         && !lostForeground && (!focus.requiresForeground || app.isActive)
         && check.canActivate(
           front: NSWorkspace.shared.frontmostApplication?.processIdentifier,
@@ -172,7 +189,7 @@ enum PasteAnchor<Handle: Equatable>: Equatable {
         continue
       }
       returned = true
-      guard let field = Self.focused(pid, allowWindow: focus.requiresForeground), focus == field else { return false }
+      guard let field = Self.focused(pid, picker: focus.requiresForeground), focus == field else { return false }
       guard ready(), app.isActive else { return false }
       if !check.modifiersReleased(NSEvent.modifierFlags) { continue }
       guard
@@ -197,7 +214,7 @@ enum PasteAnchor<Handle: Equatable>: Equatable {
   }
   var stillFocused: Bool {
     !lostForeground && Self.sessionActive && app.isActive
-      && Self.focused(pid, allowWindow: focus.requiresForeground) == focus
+      && Self.focused(pid, picker: focus.requiresForeground) == focus
   }
   var pid: pid_t { app.processIdentifier }
 }

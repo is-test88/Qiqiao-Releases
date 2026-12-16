@@ -6,7 +6,7 @@
 <key>CFBundleIdentifier</key><string>io.github.is-test88.Qiqiao</string>
 <key>CFBundleExecutable</key><string>Qiqiao</string>
 <key>CFBundleShortVersionString</key><string>1.0.0</string>
-<key>CFBundleVersion</key><string>306</string>
+<key>CFBundleVersion</key><string>308</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>CFBundleDocumentTypes</key>

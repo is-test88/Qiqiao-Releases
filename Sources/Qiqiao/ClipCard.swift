@@ -140,10 +140,14 @@ struct ClipCard: View {
   private func pickerCard(_ session: PickerSession, kind: Kind, source: String, hint: String) -> some View {
     let board = model.history.boards.first { $0.id == item.boardID }
     let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+    let rename = session.renaming
     return VStack(spacing: 6) {
+      if let rename, rename.source.id == item.id {
+        InlineCardName(session: session, draft: rename)
+      }
       Button(action: select) {
         VStack(alignment: .leading, spacing: 8) {
-          if let name = item.nickname {
+          if let name = item.nickname, rename?.source.id != item.id {
             Text(verbatim: name)
               .font(.system(size: 14, weight: .semibold)).lineLimit(2).truncationMode(.middle)
               .frame(width: 176, alignment: .leading)
@@ -159,6 +163,7 @@ struct ClipCard: View {
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
           .multilineTextAlignment(.leading).contentShape(Rectangle())
       }
+      .disabled(rename != nil).allowsHitTesting(rename == nil)
       .simultaneousGesture(TapGesture(count: 2).onEnded { use() })
       .accessibilityAddTraits(active ? .isSelected : [])
       .accessibilityLabel((item.nickname ?? String(item.title.prefix(80))) + "，" + kind.badge.title + "，" + source)
@@ -178,6 +183,7 @@ struct ClipCard: View {
             .frame(width: 24, height: 24)
         }.accessibilityLabel(item.starred ? "取消星标" : "加星标").panelHint(item.starred ? "取消星标" : "加星标")
       }.font(.system(size: 12)).foregroundStyle(.secondary)
+        .disabled(rename != nil).allowsHitTesting(rename == nil)
     }
     .buttonStyle(.plain).foregroundStyle(Color(nsColor: .labelColor))
     .padding(10).frame(width: 198).frame(maxHeight: .infinity)

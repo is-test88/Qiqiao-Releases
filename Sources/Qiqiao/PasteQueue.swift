@@ -72,13 +72,25 @@ struct PasteQueue {
 }
 extension Model {
   func copyForPaste(_ item: Clip, format: PasteFormat = .automatic) -> Int? {
-    pasteTask?.cancel()
-    queue.invalidate()
     #if PREVIEW_FIXTURES
       let board = fixtureCopyBoard ?? NSPasteboard.general
     #else
       let board = NSPasteboard.general
     #endif
+    return writeForPaste(item, format: format, to: board)
+  }
+
+  func writeForPaste(_ item: Clip, format: PasteFormat, to board: NSPasteboard) -> Int? {
+    pasteTask?.cancel()
+    queue.invalidate()
+    // The user's choice counts even if writing or pasting fails. Reorder
+    // the existing record without resetting its age or changing its format.
+    if let index = history.entries.firstIndex(where: ClipVersion(item).matches), index > 0 {
+      var entries = history.entries
+      let used = entries.remove(at: index)
+      entries.insert(used, at: 0)
+      history.entries = entries
+    }
     guard let result = format.write(item, to: board, alwaysPlain: alwaysPlain) else {
       say(format == .plain ? "无法复制纯文本，请尝试原格式" : "复制失败或剪贴板已变化")
       return nil

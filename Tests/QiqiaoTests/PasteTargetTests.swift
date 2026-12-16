@@ -45,14 +45,14 @@ import Testing
   #expect(sample(fieldRole: nil) == nil)
 }
 
-@MainActor @Test func pasteFocusRejectsSecureAndUnreadableSubroles() throws {
-  #expect(!PasteTarget.permitsSubrole(kAXSecureTextFieldSubrole as NSString))
-  #expect(PasteTarget.permitsSubrole("AXSearchField" as NSString))
-  #expect(!PasteTarget.permitsSubrole(NSNull()))
+@MainActor @Test func pasteFocusRecognizesSecureAndRejectsUnreadableSubroles() throws {
+  #expect(PasteTarget.readableSubrole(kAXSecureTextFieldSubrole as NSString))
+  #expect(PasteTarget.readableSubrole("AXSearchField" as NSString))
+  #expect(!PasteTarget.readableSubrole(NSNull()))
   for status in [AXError.attributeUnsupported, .noValue, .cannotComplete, .invalidUIElement] {
     var error = status
     let value = try #require(AXValueCreate(.axError, &error))
-    #expect(PasteTarget.permitsSubrole(value) == (status == .attributeUnsupported || status == .noValue))
+    #expect(PasteTarget.readableSubrole(value) == (status == .attributeUnsupported || status == .noValue))
   }
 }
 
@@ -73,4 +73,20 @@ import Testing
   for error in [AXError.cannotComplete, .invalidUIElement, .apiDisabled, .failure, .success] {
     #expect(anchor(2, error: error) == nil)
   }
+}
+
+@Test func protectedFieldsRequireAnExplicitPickerChoiceWithTheSameFocus() throws {
+  typealias Anchor = PasteAnchor<Int>
+  func field(_ id: Int) throws -> PasteFocus<Int> {
+    try #require(PasteFocus(pid: 10, root: 1, window: 2, field: id, owner: 2,
+      windowPID: 10, fieldPID: 10, windowRole: kAXWindowRole, fieldRole: kAXTextFieldRole))
+  }
+  let first = try field(3)
+  let other = try field(4)
+  let choice = try #require(Anchor.anchored(first, picker: true, protected: true))
+  #expect(choice.directOnly && choice.requiresForeground)
+  #expect(choice != .direct(other))
+  #expect(choice != .window(2))
+  #expect(Anchor.anchored(first, picker: false, protected: true) == nil)
+  #expect(Anchor.anchored(first, picker: false, protected: false) == .field(first))
 }

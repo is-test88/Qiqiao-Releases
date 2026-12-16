@@ -298,6 +298,10 @@ final class PickerPanel: NSPanel {
     preview = nil
     batch = initial
   }
+  var renaming: CardRename? {
+    if case .rename(let draft) = work { return draft }
+    return nil
+  }
   var work: PickerWork? {
     didSet {
       if work != nil { preview = nil }
@@ -375,7 +379,7 @@ final class PickerPanel: NSPanel {
     let board: UUID?
     let name: String?
   }
-  private var undoFeedbackGeneration: Int?
+  private var feedbackGeneration: Int?
   private var undoMark: (Int, [PriorOrganization])?
   func rememberOrganization(_ items: [Clip]) {
     undoMark = (model.historyGeneration, items.map {
@@ -404,7 +408,7 @@ final class PickerPanel: NSPanel {
     }
     undoMark = nil
     model.history = next
-    undoFeedbackGeneration = model.historyGeneration
+    feedbackGeneration = model.historyGeneration
     message = "已撤销整理"
   }
 
@@ -455,7 +459,7 @@ final class PickerPanel: NSPanel {
   @ObservationIgnored var settings: (() -> Void)?
   @ObservationIgnored var adjustHeight: (() -> Void)?
   private func resizeForContent() {
-    resizePreview?(preview != nil || work != nil || batch != nil || destination != nil)
+    resizePreview?(preview != nil || (work != nil && renaming == nil) || batch != nil || destination != nil)
   }
   @ObservationIgnored var resizePreview: ((Bool) -> Void)?
   var preview: ClipVersion? {
@@ -521,6 +525,11 @@ final class PickerPanel: NSPanel {
       page = result
     }
     let current = rows
+    if let draft = renaming, !current.contains(where: ClipVersion(draft.source).matches) {
+      work = nil
+      feedbackGeneration = model.historyGeneration
+      message = "原记录已变化，未重命名"
+    }
     if changedScope || !sameSearch {
       let saved = Scope(key.criteria).flatMap { positions[$0] }
       index = saved.flatMap { stamp in current.firstIndex(where: stamp.matches) } ?? 0
@@ -537,7 +546,7 @@ final class PickerPanel: NSPanel {
           ? ClipVersion(current[index]) : nil
       }
     }
-    if changedScope || !sameSearch || (!canUndoOrganization && undoFeedbackGeneration != key.generation) {
+    if changedScope || !sameSearch || (!canUndoOrganization && feedbackGeneration != key.generation) {
       message = ""
     }
   }
@@ -713,12 +722,14 @@ final class PickerPanel: NSPanel {
     _ position: Int, expected: ClipVersion? = nil, plain: Bool = false, copyOnly: Bool = false
   ) {
     let current = rows
-    guard active, pendingUnpin == nil, draft == nil, batch == nil, !model.historyStorage.restoring,
+    guard active, work == nil, pendingUnpin == nil, draft == nil, batch == nil, !model.historyStorage.restoring,
       current.indices.contains(position),
       !current[position].expired(at: Date()), expected?.matches(current[position]) != false
     else { return }
+    selected = current[position].id
     guard let version = copy(current[position], plain ? .plain : .automatic)
     else {
+      feedbackGeneration = model.historyGeneration
       message = model.note
       return
     }
@@ -757,15 +768,15 @@ struct PickerList: View {
     let request = session.request
     let rows = session.rows
     VStack(spacing: 8) {
-      if let work = session.work {
+      if let work = session.work, session.renaming == nil {
         switch work {
         case .rich(let item, let bytes): PickerRichText(session: session, source: item, bytes: bytes)
         case .remove(let item, let generation):
           PickerRemoval(session: session, item: item, generation: generation)
         case .filters: PickerFilterForm(session: session)
         case .exchange: ClipExchangeView(session: session)
-        case .create: PickerEntryForm(session: session, source: nil)
-        case .rename(let item): PickerEntryForm(session: session, source: item)
+        case .create: PickerEntryForm(session: session)
+        case .rename: EmptyView() // Rendered inline in the selected card or row.
         case .edit(let editor):
           switch editor {
           case .text(let copy):
@@ -829,29 +840,31 @@ struct PickerList: View {
                         shortcutNumber: i < 9 ? i + 1 : nil, picker: session
                       )
                       .contextMenu {
-                        Button("仅复制") { session.copyItem(item) }
-                        if session.target != nil {
-                          Button("粘贴到原应用") { session.use(i, expected: ClipVersion(item)) }
-                        }
-                        Divider()
-                        Button(item.starred ? "取消星标" : "加星标") {
-                          session.organize(item, .star(!item.starred))
-                        }
-                        Menu("移到分组") { PickerDestinations(session: session, item: item) }
-                        Button("预览") { session.select(item, previewing: true) }
-                        Button("重命名…  ⌘R") { session.beginWork("r", item: item) }
-                        Button("编辑副本…  ⌘E") { session.beginWork("e", item: item) }
-                          .disabled(!ClipImage.supports(item) && !ClipDraft.supports(item) && !ClipKind.rich.includes(item))
-                        if ClipKind.file.includes(item) || ClipKind.url.includes(item) {
-                          Button(ClipKind.file.includes(item) ? "在访达显示  ⌘O" : "打开链接  ⌘O") {
-                            session.openItem(item)
+                        if session.renaming == nil {
+                          Button("仅复制") { session.copyItem(item) }
+                          if session.target != nil {
+                            Button("粘贴到原应用") { session.use(i, expected: ClipVersion(item)) }
                           }
-                        }
-                        Button("删除记录…  ⌫", role: .destructive) { session.beginWork("delete", item: item) }
-                          .disabled(item.pinned || !session.canOrganize)
-                        Button("加入粘贴队列") {
-                          if session.rows.contains(where: ClipVersion(item).matches) {
-                            session.model.queue.enqueue(item.id)
+                          Divider()
+                          Button(item.starred ? "取消星标" : "加星标") {
+                            session.organize(item, .star(!item.starred))
+                          }
+                          Menu("移到分组") { PickerDestinations(session: session, item: item) }
+                          Button("预览") { session.select(item, previewing: true) }
+                          Button("重命名…  ⌘R") { session.beginWork("r", item: item) }
+                          Button("编辑副本…  ⌘E") { session.beginWork("e", item: item) }
+                            .disabled(!ClipImage.supports(item) && !ClipDraft.supports(item) && !ClipKind.rich.includes(item))
+                          if ClipKind.file.includes(item) || ClipKind.url.includes(item) {
+                            Button(ClipKind.file.includes(item) ? "在访达显示  ⌘O" : "打开链接  ⌘O") {
+                              session.openItem(item)
+                            }
+                          }
+                          Button("删除记录…  ⌫", role: .destructive) { session.beginWork("delete", item: item) }
+                            .disabled(item.pinned || !session.canOrganize)
+                          Button("加入粘贴队列") {
+                            if session.rows.contains(where: ClipVersion(item).matches) {
+                              session.model.queue.enqueue(item.id)
+                            }
                           }
                         }
                       }.id(i)
@@ -864,51 +877,55 @@ struct PickerList: View {
                   LazyVStack(spacing: 3) {
                     ForEach(rows.indices, id: \.self) { i in
                       let clip = rows[i]
-                      HStack(spacing: 2) {
-                        Image(systemName: "line.3.horizontal").foregroundStyle(Color.clayDetail)
-                          .frame(width: 22, height: 32)
-                          .overlay(ClipDragHandle(model: session.model, item: clip, picker: session))
-                          .accessibilityLabel("按原格式拖出").panelHint("拖到分组或其他应用")
-                        Button {
-                          session.organize(clip, .star(!clip.starred))
-                        } label: {
-                          Image(systemName: clip.starred ? "star.fill" : "star")
-                        }.buttonStyle(.plain).panelHint(clip.starred ? "取消星标" : "加星标")
-                        PickerBoardMenu(session: session, item: clip)
-                        Button {
-                          session.click(clip, useImmediately: true)
-                        } label: {
-                          HStack(spacing: 10) {
-                            VStack(alignment: .leading, spacing: 1) {
-                              Text(verbatim: clip.cardName).font(.caption.bold()).lineLimit(1).truncationMode(.middle)
-                              Text(verbatim: clip.title).lineLimit(1).truncationMode(.middle)
-                            }.help(clip.cardName + " · " + clip.source)
-                            Spacer()
-                            Text(i < 9 ? "⌘\(i + 1)" : "").monospacedDigit().frame(width: 28)
-                          }.padding(.horizontal, 10).frame(height: 36)
-                            .foregroundStyle(i == session.index ? Color.clayActionInk : Color.ink)
-                            .background(
-                              i == session.index ? Color.honey : Color.clear,
-                              in: RoundedRectangle(cornerRadius: 9)
-                            )
-                            .contentShape(Rectangle())
-                        }.buttonStyle(.plain).accessibilityAddTraits(
-                          i == session.index ? .isSelected : [])
-                      }.contextMenu {
-                        Button("仅复制") { session.copyItem(clip) }
-                        if session.target != nil {
-                          Button("粘贴到原应用") { session.use(i, expected: ClipVersion(clip)) }
-                        }
-                        Divider()
-                        Button("预览") { session.select(clip, previewing: true) }
-                        Button("重命名…  ⌘R") { session.beginWork("r", item: clip) }
-                        Button("编辑副本…  ⌘E") { session.beginWork("e", item: clip) }
-                        Button("加入粘贴队列") {
-                          if session.rows.contains(where: ClipVersion(clip).matches) { session.model.queue.enqueue(clip.id) }
-                        }
-                        Button("删除记录…  ⌫", role: .destructive) { session.beginWork("delete", item: clip) }
-                          .disabled(clip.pinned || !session.canOrganize)
-                      }.id(i)
+                      if let draft = session.renaming, draft.source.id == clip.id {
+                        InlineCardName(session: session, draft: draft).padding(.horizontal, 8).frame(height: 36).id(i)
+                      } else {
+                        HStack(spacing: 2) {
+                          Image(systemName: "line.3.horizontal").foregroundStyle(Color.clayDetail)
+                            .frame(width: 22, height: 32)
+                            .overlay(ClipDragHandle(model: session.model, item: clip, picker: session))
+                            .accessibilityLabel("按原格式拖出").panelHint("拖到分组或其他应用")
+                          Button {
+                            session.organize(clip, .star(!clip.starred))
+                          } label: {
+                            Image(systemName: clip.starred ? "star.fill" : "star")
+                          }.buttonStyle(.plain).panelHint(clip.starred ? "取消星标" : "加星标")
+                          PickerBoardMenu(session: session, item: clip)
+                          Button {
+                            session.click(clip, useImmediately: true)
+                          } label: {
+                            HStack(spacing: 10) {
+                              VStack(alignment: .leading, spacing: 1) {
+                                Text(verbatim: clip.cardName).font(.caption.bold()).lineLimit(1).truncationMode(.middle)
+                                Text(verbatim: clip.title).lineLimit(1).truncationMode(.middle)
+                              }.help(clip.cardName + " · " + clip.source)
+                              Spacer()
+                              Text(i < 9 ? "⌘\(i + 1)" : "").monospacedDigit().frame(width: 28)
+                            }.padding(.horizontal, 10).frame(height: 36)
+                              .foregroundStyle(i == session.index ? Color.clayActionInk : Color.ink)
+                              .background(
+                                i == session.index ? Color.honey : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 9)
+                              )
+                              .contentShape(Rectangle())
+                          }.buttonStyle(.plain).accessibilityAddTraits(
+                            i == session.index ? .isSelected : [])
+                        }.contextMenu {
+                          Button("仅复制") { session.copyItem(clip) }
+                          if session.target != nil {
+                            Button("粘贴到原应用") { session.use(i, expected: ClipVersion(clip)) }
+                          }
+                          Divider()
+                          Button("预览") { session.select(clip, previewing: true) }
+                          Button("重命名…  ⌘R") { session.beginWork("r", item: clip) }
+                          Button("编辑副本…  ⌘E") { session.beginWork("e", item: clip) }
+                          Button("加入粘贴队列") {
+                            if session.rows.contains(where: ClipVersion(clip).matches) { session.model.queue.enqueue(clip.id) }
+                          }
+                          Button("删除记录…  ⌫", role: .destructive) { session.beginWork("delete", item: clip) }
+                            .disabled(clip.pinned || !session.canOrganize)
+                        }.disabled(session.renaming != nil).id(i)
+                      }
                     }
                   }
                 }.onAppear { reader.scrollTo(session.index) }.onChange(of: session.index) {
@@ -919,7 +936,9 @@ struct PickerList: View {
           }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
         .allowsHitTesting(session.draft == nil)
-        if session.draft != nil {
+        if let draft = session.renaming {
+          if !draft.error.isEmpty { Text(draft.error).font(.caption).foregroundStyle(.red) }
+        } else if session.draft != nil {
           if !session.boardError.isEmpty { Text(session.boardError).font(.caption).foregroundStyle(Color.studioAccent) }
         } else if session.pendingUnpin != nil {
           HStack {
@@ -940,8 +959,8 @@ struct PickerList: View {
               .textFieldStyle(.plain).focused($searching).font(.system(size: 13))
           }.padding(.horizontal, 8).frame(width: compact ? 110 : 176, height: 28)
             .background(.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 8))
-            .disabled(session.draft != nil)
-          PickerBoards(session: session, compact: compact)
+            .disabled(session.draft != nil || session.renaming != nil)
+          PickerBoards(session: session, compact: compact).disabled(session.renaming != nil)
           if let settings = session.settings {
             Button { session.close(); settings() } label: {
               Image(systemName: "gearshape").frame(width: 24, height: 24)

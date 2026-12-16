@@ -5,7 +5,7 @@ import SwiftUI
   case remove(Clip, Int)
   case create
   case rich(Clip, Data)
-  case rename(Clip)
+  case rename(CardRename)
   case edit(ClipEditor)
 }
 
@@ -34,7 +34,7 @@ extension PickerSession {
     if action == "delete", canOrganize {
       guard !live.pinned else { message = "请先取消固定，再删除"; return }
       work = .remove(live, model.historyGeneration)
-    } else if action == "r", canOrganize { work = .rename(live) }
+    } else if action == "r", canOrganize { work = .rename(CardRename(live)) }
     else if action == "e", live.parts.count == 1,
       let bytes = live.parts.first?[NSPasteboard.PasteboardType.rtf.rawValue] ?? live.parts.first?[NSPasteboard.PasteboardType.html.rawValue] {
       work = .rich(live, bytes)
@@ -76,38 +76,71 @@ extension PickerSession {
   }
 }
 
-struct PickerEntryForm: View {
+@MainActor @Observable final class CardRename {
+  let source: Clip
+  var text: String
+  var error = ""
+  init(_ item: Clip) {
+    source = item
+    text = item.nickname ?? ""
+  }
+}
+
+struct InlineCardName: View {
   let session: PickerSession
-  let source: Clip?
-  @State private var text = ""
-  @State private var problem = ""
+  @Bindable var draft: CardRename
   @FocusState private var focused: Bool
 
   var body: some View {
+    HStack(spacing: 4) {
+      TextField("卡片名称", text: $draft.text)
+        .textFieldStyle(.plain).font(.system(size: 13, weight: .semibold))
+        .focused($focused).onSubmit(save)
+        .onChange(of: draft.text) { draft.error = "" }
+        .padding(.horizontal, 6).frame(height: 26)
+        .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.studioAccent))
+        .help("最多 80 个字符，留空恢复来源名称")
+      Button { session.work = nil } label: {
+        Image(systemName: "xmark").frame(width: 22, height: 26)
+      }.accessibilityLabel("取消重命名").help("取消 Esc")
+      Button(action: save) {
+        Image(systemName: "checkmark").fontWeight(.bold).foregroundStyle(Color.studioAccent)
+          .frame(width: 22, height: 26)
+      }.accessibilityLabel("保存名称").help("保存 ↩")
+    }.buttonStyle(.plain)
+      .task { await Task.yield(); focused = true }
+  }
+
+  private func save() {
+    guard session.renaming === draft else { return }
+    if !session.saveEntry(draft.text, renaming: draft.source) {
+      draft.error = draft.text.count > 80 ? "名称最多 80 个字符" : "名称无效或原记录已变化"
+      focused = true
+    }
+  }
+}
+
+struct PickerEntryForm: View {
+  let session: PickerSession
+  @State private var text = ""
+  @State private var problem = ""
+
+  var body: some View {
     VStack(alignment: .leading, spacing: 16) {
-      Text(source == nil ? "新建文本" : "重命名卡片").font(.title2.bold())
-      if let source {
-        TextField("留空恢复来源名称", text: $text)
-          .focused($focused).onAppear { text = source.nickname ?? ""; focused = true }
-          .onSubmit(save)
-        Text("最多 80 个字符，原文及来源保持不变").foregroundStyle(.secondary)
-      } else {
-        DraftEditor(text: $text, title: "新建文本", close: { session.work = nil }).padding(12).bed(12)
-      }
+      Text("新建文本").font(.title2.bold())
+      DraftEditor(text: $text, title: "新建文本", close: { session.work = nil }).padding(12).bed(12)
       HStack {
         Text(problem).foregroundStyle(.red)
         Spacer()
         Button("取消") { session.work = nil }
-        Button("保存", action: save).buttonStyle(ClayButton(primary: true))
-          .keyboardShortcut(.return, modifiers: .command)
+        Button("保存") {
+          if !session.saveEntry(text, renaming: nil) {
+            problem = "请检查空白、重复内容、1 MiB 上限或分组状态"
+          }
+        }.buttonStyle(ClayButton(primary: true)).keyboardShortcut(.return, modifiers: .command)
       }
     }.padding().frame(maxWidth: 780)
-  }
-
-  private func save() {
-    if !session.saveEntry(text, renaming: source) {
-      problem = source == nil ? "请检查空白、重复内容、1 MiB 上限或分组状态" : "名称无效或原记录已变化"
-    }
   }
 }
 
