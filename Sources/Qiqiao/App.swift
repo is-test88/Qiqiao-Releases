@@ -1325,6 +1325,7 @@ final class Popup: NSPanel {
       openImage(file)
     } else {
       #if !PREVIEW_FIXTURES
+        FirstUse.shared.onStart = { [weak self] in self?.openStatusSettings() }
         FirstUse.shared.offer()
       #endif
       // AppKit may attach the button window one run loop after registration.

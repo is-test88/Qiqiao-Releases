@@ -23,21 +23,33 @@ import AppKit
   _ = NSApplication.shared
   let defaults = UserDefaults.standard
   let previous = defaults.object(forKey: FirstUse.seenKey)
-  let guide = FirstUse.shared
+  let guide = FirstUse()
   defer {
     NSApp.windows.first { $0.delegate === guide }?.close()
     defaults.set(previous, forKey: FirstUse.seenKey)
   }
   defaults.removeObject(forKey: FirstUse.seenKey)
-  guide.show()
-  guide.show()
-  let windows = NSApp.windows.filter { $0.delegate === guide && $0.isVisible }
-  #expect(windows.count == 1)
-  let window = try #require(windows.first)
-  window.performClose(nil)
-  #expect(!guide.isVisible)
+  let window = guide.prepareWindow()
+  #expect(guide.prepareWindow() === window)
+  #expect(!window.isVisible)
+  var starts = 0
+  guide.onStart = {
+    #expect(!guide.isVisible)
+    #expect(guide.window == nil)
+    starts += 1
+  }
+  defer { guide.onStart = {} }
+  guide.finish(ready: true)
+  guide.finish(ready: true)
+  #expect(starts == 1)
   #expect(defaults.bool(forKey: FirstUse.seenKey))
   #expect(!FirstUse.shouldOffer(defaults, trusted: false, recording: false))
-  guide.show()
-  #expect(guide.isVisible)
+  let reopened = guide.prepareWindow()
+  #expect(reopened !== window)
+  guide.finish(ready: false)
+  #expect(guide.window == nil)
+  #expect(starts == 1)
+  guide.prepareWindow().performClose(nil)
+  #expect(guide.window == nil)
+  #expect(starts == 1)
 }

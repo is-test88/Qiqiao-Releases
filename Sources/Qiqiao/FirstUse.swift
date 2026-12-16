@@ -4,7 +4,8 @@ import SwiftUI
 final class FirstUse: NSObject, NSWindowDelegate {
   static let shared = FirstUse()
   static let seenKey = "permissions.welcome.dismissed.v1"
-  private var window: NSWindow?
+  private(set) var window: NSWindow?
+  var onStart: () -> Void = {}
   var isVisible: Bool { window?.isVisible == true }
 
   static func shouldOffer(_ defaults: UserDefaults, trusted: Bool, recording: Bool) -> Bool {
@@ -20,37 +21,54 @@ final class FirstUse: NSObject, NSWindowDelegate {
   }
 
   func show() {
-    if window == nil {
-      let host = NSHostingController(rootView: FirstUsePage { [weak self] in self?.window?.close() })
-      let w = NSWindow(contentViewController: host)
-      w.styleMask = [.titled, .closable, .fullSizeContentView]
-      w.title = "欢迎使用七巧"
-      w.titleVisibility = .hidden
-      w.titlebarAppearsTransparent = true
-      w.isReleasedWhenClosed = false
-      w.delegate = self
-      w.center()
-      window = w
-    }
-    window?.makeKeyAndOrderFront(nil)
+    let guide = prepareWindow()
     NSApp.activate()
+    guide.makeKeyAndOrderFront(nil)
+  }
+
+  // Preparing the window must not activate a background test runner.
+  func prepareWindow() -> NSWindow {
+    if let window { return window }
+    let host = NSHostingController(rootView: FirstUsePage { [weak self] ready in
+      self?.finish(ready: ready)
+    })
+    let guide = NSWindow(contentViewController: host)
+    guide.styleMask = [.titled, .closable, .fullSizeContentView]
+    guide.title = "欢迎使用七巧"
+    guide.titleVisibility = .hidden
+    guide.titlebarAppearsTransparent = true
+    guide.isReleasedWhenClosed = false
+    guide.delegate = self
+    guide.center()
+    window = guide
+    return guide
+  }
+
+  func finish(ready: Bool) {
+    guard let guide = window else { return }
+    guide.orderOut(nil)
+    guide.close()
+    if ready { onStart() }
   }
 
   func windowWillClose(_ notification: Notification) {
+    guard let closing = notification.object as? NSWindow, closing === window else { return }
     UserDefaults.standard.set(true, forKey: Self.seenKey)
     window = nil
   }
 }
 
 private struct FirstUsePage: View {
-  let finish: () -> Void
+  let finish: (Bool) -> Void
   @State private var trusted = AXIsProcessTrusted()
   @State private var recording = CGPreflightScreenCaptureAccess()
   private var ready: Bool { trusted && recording }
 
   private func refresh() {
-    trusted = AXIsProcessTrusted()
-    recording = CGPreflightScreenCaptureAccess()
+    let access = AXIsProcessTrusted()
+    let capture = CGPreflightScreenCaptureAccess()
+    if trusted != access { trusted = access }
+    if recording != capture { recording = capture }
   }
 
   private func row(_ pane: PermissionPane, _ icon: String, _ purpose: String, _ allowed: Bool) -> some View {
@@ -89,7 +107,11 @@ private struct FirstUsePage: View {
       HStack {
         if !ready { Button("刷新状态", action: refresh) }
         Spacer()
-        Button(ready ? "开始使用" : "稍后设置", action: finish).keyboardShortcut(.defaultAction)
+        Button(ready ? "开始使用" : "稍后设置") { finish(ready) }
+          .controlSize(.large)
+          .buttonStyle(.borderedProminent)
+          .keyboardShortcut(.defaultAction)
+          .allowsWindowActivationEvents(true)
       }
     }.padding(28).padding(.top, 10).frame(width: 510)
       .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
