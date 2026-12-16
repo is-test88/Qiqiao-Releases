@@ -55,3 +55,22 @@ import Testing
     #expect(PasteTarget.permitsSubrole(value) == (status == .attributeUnsupported || status == .noValue))
   }
 }
+
+@Test func pickerRequiresStableWindowAndExplicitMissingFocus() {
+  typealias Anchor = PasteAnchor<Int>
+  func anchor(_ window: Int, role: String? = kAXWindowRole, error: AXError = .noValue,
+              picker: Bool = true) -> Anchor? {
+    Anchor.windowOnly(window, root: 1, role: role, missing: error, picker: picker)
+  }
+  #expect(anchor(2) == .window(2))
+  #expect(anchor(2)?.requiresForeground == true)
+  #expect(anchor(2) != anchor(3))
+  #expect(anchor(1) == nil)
+  #expect(anchor(2, role: kAXApplicationRole) == nil)
+  #expect(anchor(2, picker: false) == nil)
+  #expect(anchor(2, error: .attributeUnsupported) == .window(2))
+  #expect(anchor(2, error: .attributeUnsupported, picker: false) == nil)
+  for error in [AXError.cannotComplete, .invalidUIElement, .apiDisabled, .failure, .success] {
+    #expect(anchor(2, error: error) == nil)
+  }
+}

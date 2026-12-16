@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verify the standalone universal build without launching it."""
 import argparse
+from release_signing import verify_signature
 import hashlib
 import plistlib
 import runpy
@@ -19,14 +20,17 @@ def require(condition, subject):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--local", action="store_true", help="Independent local build without the official signing identity")
     parser.add_argument("app", type=Path)
-    app = parser.parse_args().app.resolve(strict=True)
-    subprocess.run(["codesign", "--verify", "--strict", "--all-architectures", app], check=True)
+    args = parser.parse_args()
+    app = args.app.resolve(strict=True)
+    verify_signature(app, args.local)
     contents = app / "Contents"
     resources = contents / "Resources"
     binary = contents / "MacOS/Qiqiao"
     info = plistlib.loads((contents / "Info.plist").read_bytes())
     expected = plistlib.loads((ROOT / "Store/Info.plist").read_bytes())
+    expected["CFBundleIdentifier"] = "io.github.is-test88.Qiqiao"
     for key, value in expected.items():
         require(info.get(key) == value, key)
     verify["verify_shelf_services"](info)
@@ -34,7 +38,7 @@ def main():
     verify["verify_intents"](resources)
     verify["verify_icon"](resources / "Clay.icns")
     for name in ("Privacy.txt", "Clay.png", "LICENSE"):
-        source = ROOT / name if name == "LICENSE" else ROOT / "Store" / name
+        source = ROOT / "LICENSE" if name == "LICENSE" else ROOT / "Store" / name
         require(source.read_bytes() == (resources / name).read_bytes(), name)
     manifest = plistlib.loads((resources / "PrivacyInfo.xcprivacy").read_bytes())
     require(manifest == plistlib.loads((ROOT / "Store/PrivacyInfo.xcprivacy").read_bytes()), "PrivacyInfo")

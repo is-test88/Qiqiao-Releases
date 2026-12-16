@@ -276,7 +276,7 @@ struct WorkspaceCapture: View {
       await settle()
       let expected = original + addition
       guard text.string == expected else { exit(120) }
-      capturePasteTarget = { nil }
+      capturePasteTarget = { _ in nil }
       let selection = NSRange(location: 1, length: 2)
       text.setSelectedRange(selection)
       for path in ["search", "settings", "module", "sleep", "close"] {
@@ -753,7 +753,7 @@ struct WorkspaceCapture: View {
       }
       var samples = 0
       var sampledInWorkspace = false
-      capturePasteTarget = { [weak self] in
+      capturePasteTarget = { [weak self] _ in
         samples += 1
         sampledInWorkspace = self?.panel.styleMask.isSuperset(of: WorkspaceWindow.style) == true
         return nil

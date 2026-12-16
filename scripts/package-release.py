@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Package a built 七巧.app into a GitHub Releases zip archive and SHA-256 checksum."""
 import argparse
+from release_signing import verify_signature
 import hashlib
 from pathlib import Path
 import plistlib
@@ -31,6 +32,7 @@ def sha256_file(path: Path) -> str:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--local", action="store_true", help="Independent local build without the official signing identity")
     parser.add_argument("app", type=Path, help="已构建并验签的 七巧.app 路径")
     parser.add_argument("--output-dir", type=Path, default=None, help="输出目录（默认与 .app 同级）")
     parser.add_argument("--repo", default="is-test88/Qiqiao-Releases", help="GitHub 仓库（owner/repo）")
@@ -40,7 +42,7 @@ def main():
     if not app.is_dir() or app.suffix != ".app":
         parser.error("请提供有效的 .app 目录路径")
 
-    run("/usr/bin/codesign", "--verify", "--strict", "--all-architectures", str(app))
+    verify_signature(app, args.local)
     info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
     short_version = info["CFBundleShortVersionString"]
     build_version = info["CFBundleVersion"]
@@ -72,6 +74,8 @@ def main():
     print(f"sha256:  {sha_path}")
     print(f"digest:  {digest}")
     print()
+    if args.local:
+        return
     print("发布到 GitHub Releases 参考命令：")
     print(
         f'gh release create "{tag}" "{zip_path}" "{sha_path}" '

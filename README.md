@@ -4,7 +4,7 @@
 
 **七件工具，一个入口。**
 
-**[下载七巧 1.0.0 通用 DMG](https://qiqiao.netlify.app/updates/301/Qiqiao-1.0.0-universal.dmg)** / [首次安装图解](#install-help) / [ZIP](https://qiqiao.netlify.app/updates/301/Qiqiao-1.0.0-universal.zip) / [下载《别停》高清版 / 1080p / 60 帧](https://qiqiao.netlify.app/Qiqiao.mp4) / [轻量版 / 720p](https://qiqiao.netlify.app/Qiqiao-720p.mp4) / [动图速览](assets/overview.gif?v=pulse)
+**[下载七巧 1.0.0 通用 DMG](https://qiqiao.netlify.app/updates/306/Qiqiao-1.0.0-universal.dmg)** / [首次安装图解](#install-help) / [ZIP](https://qiqiao.netlify.app/updates/306/Qiqiao-1.0.0-universal.zip) / [下载《别停》高清版 / 1080p / 60 帧](https://qiqiao.netlify.app/Qiqiao.mp4) / [轻量版 / 720p](https://qiqiao.netlify.app/Qiqiao-720p.mp4) / [动图速览](assets/overview.gif?v=pulse)
 
 一张海报，两份附件，五扇窗口。你只是想约朋友去海边。
 
@@ -132,13 +132,13 @@
 
 ## 开始使用
 
-[七巧官网](https://qiqiao.netlify.app/) / [构建 301 更新说明](https://qiqiao.netlify.app/updates/301/release.txt) / [公开源代码](https://qiqiao.netlify.app/updates/301/source.zip)
+[七巧官网](https://qiqiao.netlify.app/) / [构建 306 更新说明](https://qiqiao.netlify.app/updates/306/release.txt) / [公开源代码](https://qiqiao.netlify.app/updates/306/source.zip)
 
 ![把七巧拖到应用程序](assets/installer.png)
 
-**检查更新**　从七巧菜单打开「软件更新」，点「检查更新」。构建 298 起，正式版优先使用独立下载线路，连接失败时尝试 GitHub。自动检查只提醒，下载由你决定。若提示无法确认签名一致，请核对来源和 SHA-256。点「保存到下载」后，再退出七巧并手动替换。构建 298 请在退出前先将新版复制到「下载」。旧版若无法连接 GitHub，可先[直接下载通用 ZIP](https://qiqiao-feedback.netlify.app/updates/301/Qiqiao-1.0.0-universal.zip)。
+**检查更新**　从七巧菜单打开「软件更新」，点「检查更新」。构建 298 起，正式版优先使用独立下载线路，连接失败时尝试 GitHub。自动检查只提醒，下载由你决定。若提示无法确认签名一致，请核对来源和 SHA-256。点「保存到下载」后，再退出七巧并手动替换。构建 298 请在退出前先将新版复制到「下载」。旧版若无法连接 GitHub，可先[直接下载通用 ZIP](https://qiqiao-feedback.netlify.app/updates/306/Qiqiao-1.0.0-universal.zip)。
 
-**签名与安装**　1.0.0 使用本地临时签名，未经 Apple Developer ID 签名或公证。macOS 可能阻止直接打开，更新后也可能需要重新授权。你可以从下方源码自行构建。请保留系统安全设置。
+**签名与安装**　七巧未经 Apple Developer ID 签名或公证，macOS 可能阻止首次打开。构建 306 采用固定自签名证书。从旧版切换时，可能需要在「隐私与安全性」中重新授权一次。你可以从下方源码自行构建。请保留系统安全设置。
 
 **首次运行**　公开版使用独立的应用标识，不会自动读取开发版的数据。已有内部版本的用户请先导出剪贴板备份，退出旧版，再打开新版导入。暂存架请先保存需要的文件和内容。
 
@@ -241,15 +241,17 @@
 
 ```sh
 swift test --no-parallel
-python3 -B scripts/build-release.py dist
-python3 -B scripts/check-release.py dist/七巧.app
-python3 -B scripts/package-release.py dist/七巧.app
+python3 -B scripts/build-release.py --local dist
+python3 -B scripts/check-release.py --local dist/七巧.app
+python3 -B scripts/package-release.py --local dist/七巧.app
 ```
 
-如需生成带纸飞机背景的 DMG，请在独立 Python 环境安装 `dmgbuild==2.0.0`，在仓库根目录执行以下命令。
+上述 `--local` 用于个人临时签名构建，重新编译后可能需要重新授权。官方打包时，三个命令都省略 `--local`，构建机需要在钥匙串中持有与 `scripts/release_signing.py` 所列证书匹配的签名身份。校验失败时应停止发布。
+
+如需生成带纸飞机背景的 DMG，请在独立 Python 环境安装 `dmgbuild==2.0.0`，在仓库根目录执行以下命令。官方打包时省略 `-D local=1`。
 
 ```sh
-dmgbuild -s scripts/dmg-settings.py "七巧 1.0.0" dist/Qiqiao-1.0.0-universal.dmg
+dmgbuild -D local=1 -s scripts/dmg-settings.py "七巧 1.0.0" dist/Qiqiao-1.0.0-universal.dmg
 ```
 
 下载 DMG 或 ZIP 和对应的 `.sha256` 文件，放在同一目录下，可以用以下命令核对文件完整性。

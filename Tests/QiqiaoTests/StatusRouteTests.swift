@@ -117,3 +117,28 @@ import Testing
     }
   }
 }
+
+@MainActor @Test func statusSettingsReturnsToFirstModuleAfterMenuTracking() async throws {
+  _ = NSApplication.shared
+  let model = Model()
+  let host = Qiqiao.Host(model: model)
+  host.panel.isReleasedWhenClosed = false
+  defer { host.panel.close() }
+  let item = try #require(host.statusMenu().item(withTitle: "七巧设置…"))
+  model.configure(.mouse)
+  model.busy = true
+  host.openStatusSettings()
+  #expect(model.tab == .mouse && !host.panel.isVisible)
+  model.busy = false
+  for module in [Module.mouse, .paste, .windows] {
+    model.configure(module)
+    if module == .windows { model.openUpdate() }
+    host.performMenu(item)
+    #expect(model.tab == module)
+    for _ in 0..<50 where model.tab != .bar {
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    #expect(model.configuring && model.tab == .bar)
+    #expect(!model.editingUpdate && host.panel.isVisible)
+  }
+}

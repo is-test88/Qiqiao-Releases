@@ -371,7 +371,7 @@ final class Popup: NSPanel {
         model.expireHistory()
         model.pasteTask?.cancel()
         clipStack.dismiss()
-        clipPicker.present(model, target: model.invokingFromPreferences || UserDefaults.standard.bool(forKey: HistoryLifetime.copyKey) ? nil : capturePasteTarget()) { [weak self] in
+        clipPicker.present(model, target: model.invokingFromPreferences || UserDefaults.standard.bool(forKey: HistoryLifetime.copyKey) ? nil : capturePasteTarget(.picker)) { [weak self] in
           guard let self else { return }
           self.model.configure(.paste)
           self.show()
@@ -1671,7 +1671,7 @@ final class Popup: NSPanel {
     }
     show()
   }
-  var capturePasteTarget: () -> PasteTarget? = { PasteTarget() }
+  var capturePasteTarget: (PasteTarget.Source) -> PasteTarget? = { PasteTarget(source: $0) }
 
   private func recoverWorkspaceFrame() {
     guard !panel.isMiniaturized, !panel.inLiveResize,
@@ -1715,7 +1715,7 @@ final class Popup: NSPanel {
     model.pasteTask?.cancel()
     // Changing style or deminiaturizing can make this window key before we sample the caller.
     if !panel.isVisible || panel.isMiniaturized || backgroundWorkspace {
-      model.pasteTarget = model.modulePreferences || model.settings || UserDefaults.standard.bool(forKey: HistoryLifetime.copyKey) ? nil : capturePasteTarget()
+      model.pasteTarget = model.modulePreferences || model.settings || UserDefaults.standard.bool(forKey: HistoryLifetime.copyKey) ? nil : capturePasteTarget(.strict)
     }
     if workspaceDetached {
       // Keep the existing screen, frame and current module across explicit closes.
@@ -2104,11 +2104,42 @@ final class Popup: NSPanel {
     case .update:
       showUpdateSettings()
     case .open:
-      if !model.busy, model.editing == nil, panel.attachedSheet == nil, NSApp.modalWindow == nil,
-        !model.settings, !model.modulePreferences {
-        model.configure(model.tab)
+      // Menu tracking can restore the previous app after our action returns.
+      // Wait for the normal event loop before promoting the workspace to the Dock.
+      RunLoop.main.perform(inModes: [.default]) { [weak self] in
+        MainActor.assumeIsolated { self?.openStatusSettings() }
       }
-      openWorkspace()
+    }
+  }
+
+  func openStatusSettings() {
+    guard !isTerminating, !model.busy, model.editing == nil, NSApp.modalWindow == nil,
+      panel.attachedSheet == nil else { return }
+    let previous = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    let started = ProcessInfo.processInfo.systemUptime
+    showBarArrangement()
+    guard panel.isVisible, NSApp.delegate === self else { return }
+    if !NSApp.isActive { panel.orderFrontRegardless() }
+    // Dock registration is asynchronous. Retry once only if the user has not
+    // interacted since choosing Settings and the original app is still frontmost.
+    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(400)) { [weak self] in
+      guard let self, !self.isTerminating, self.panel.isVisible,
+        !self.panel.isMiniaturized, self.panel.isOnActiveSpace, self.panel.attachedSheet == nil,
+        NSApp.modalWindow == nil, !self.model.busy, self.model.editing == nil,
+        self.model.configuring, self.model.tab == .bar,
+        let previous, previous != getpid(), NSWorkspace.shared.frontmostApplication?.processIdentifier == previous
+      else { return }
+      let elapsed = ProcessInfo.processInfo.systemUptime - started
+      guard elapsed < 1, [CGEventType.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
+        .allSatisfy({ CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) > elapsed })
+      else { return }
+      // A second cooperative activate() can be ignored for the same reason as
+      // the first. Reopen the existing instance through Launch Services instead.
+      let config = NSWorkspace.OpenConfiguration()
+      config.activates = true
+      config.createsNewApplicationInstance = false
+      config.promptsUserIfNeeded = false
+      NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config) { _, _ in }
     }
   }
 }

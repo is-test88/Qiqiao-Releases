@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build a local Xcode archive without registering devices, fetching profiles or uploading."""
 import argparse
+from release_signing import sign, verify_signature
 from contextlib import contextmanager
 import errno
 import plistlib
@@ -117,7 +118,8 @@ def scratch(parent):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Build a universal macOS application with an ad hoc signature.")
+    parser = argparse.ArgumentParser(description="Build a universal macOS application using the fixed release identity.")
+    parser.add_argument("--local", action="store_true", help="Independent local build without the official signing identity")
     parser.add_argument("output", type=Path, help="New output directory for 七巧.app")
     args = parser.parse_args()
     dest = args.output.absolute()
@@ -125,13 +127,16 @@ def main():
     verify = runpy.run_path(str(ROOT / "scripts/verify-store.py"))
     run("python3", "-B", ROOT / "scripts/check-privacy.py", "--source-only")
     info = plistlib.loads((ROOT / "Store/Info.plist").read_bytes())
+    info["CFBundleIdentifier"] = "io.github.is-test88.Qiqiao"
     with scratch(dest) as work:
         project = generate(work, dict(PRODUCT_BUNDLE_IDENTIFIER=info["CFBundleIdentifier"], CODE_SIGN_IDENTITY="-"))
         run("xcodebuild", "-quiet", "-project", project, "-scheme", "Qiqiao",
             "-configuration", "Release", "-destination", "generic/platform=macOS",
             "-derivedDataPath", work / "DerivedData", "ARCHS=arm64 x86_64", "build")
         app = work / "DerivedData/Build/Products/Release/七巧.app"
-        run("/usr/bin/codesign", "--verify", "--strict", "--all-architectures", app)
+        if not args.local:
+            sign(app)
+        verify_signature(app, args.local)
         actual = plistlib.loads((app / "Contents/Info.plist").read_bytes())
         for key in ("CFBundleIdentifier", "CFBundleShortVersionString", "CFBundleVersion", "CFBundleExecutable", "LSUIElement"):
             if actual[key] != info[key]:

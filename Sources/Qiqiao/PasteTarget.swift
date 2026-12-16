@@ -36,16 +36,41 @@ struct PasteFocus<Handle: Equatable>: Equatable {
   }
 }
 
+// Custom editors may expose a focused window without exposing the input field.
+// Use this weaker anchor only for a direct choice in the nonactivating picker.
+enum PasteAnchor<Handle: Equatable>: Equatable {
+  case field(PasteFocus<Handle>)
+  case window(Handle)
+
+  static func windowOnly(_ window: Handle, root: Handle, role: String?, missing: AXError,
+                         picker: Bool) -> Self? {
+    guard picker, window != root, role == kAXWindowRole,
+      missing == .noValue || missing == .attributeUnsupported else { return nil }
+    return .window(window)
+  }
+
+  var requiresForeground: Bool {
+    if case .window = self { return true }
+    return false
+  }
+}
+
 @MainActor final class PasteTarget {
-  private typealias Focus = PasteFocus<AXUIElement>
+  private typealias Focus = PasteAnchor<AXUIElement>
   private let app: NSRunningApplication
   private let focus: Focus
+  private var lostForeground = false
+  private var deactivation: NSObjectProtocol?
+
+  isolated deinit {
+    if let deactivation { NSWorkspace.shared.notificationCenter.removeObserver(deactivation) }
+  }
   static var sessionActive: Bool {
     guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
     return session[kCGSessionOnConsoleKey] as? Bool == true
       && session[kCGSessionLoginDoneKey] as? Bool == true
   }
-  private static func focused(_ pid: pid_t) -> Focus? {
+  private static func focused(_ pid: pid_t, allowWindow: Bool = false) -> Focus? {
     guard !AppEnvironment.sandboxed, AXIsProcessTrusted(), !IsSecureEventInputEnabled()
     else { return nil }
     let root = AXUIElementCreateApplication(pid)
@@ -68,45 +93,73 @@ struct PasteFocus<Handle: Equatable>: Equatable {
     var fieldPID: pid_t = 0
     let keys = [kAXFocusedWindowAttribute, kAXFocusedUIElementAttribute]
     guard let pair = read(root, keys),
-      let window = element(pair[0]), let field = element(pair[1]),
+      let window = element(pair[0]),
       AXUIElementGetPid(window, &windowPID) == .success, windowPID == pid,
-      AXUIElementGetPid(field, &fieldPID) == .success, fieldPID == pid,
-      let roles = read(window, [kAXRoleAttribute]),
+      let roles = read(window, [kAXRoleAttribute]) else { return nil }
+    guard let field = element(pair[1]) else {
+      guard let missing = attributeError(pair[1]),
+        let anchor = Focus.windowOnly(window, root: root, role: roles[0] as? String,
+                                      missing: missing, picker: allowWindow),
+        let latest = read(root, keys), element(latest[0]) == window,
+        attributeError(latest[1]) == missing else { return nil }
+      return anchor
+    }
+    guard AXUIElementGetPid(field, &fieldPID) == .success, fieldPID == pid,
       let attributes = read(field, [kAXRoleAttribute, kAXWindowAttribute, kAXSubroleAttribute]),
       permitsSubrole(attributes[2]),
       let latest = read(root, keys), element(latest[0]) == window, element(latest[1]) == field
     else { return nil }
-    return Focus(pid: pid, root: root, window: window, field: field, owner: element(attributes[1]),
+    return PasteFocus(pid: pid, root: root, window: window, field: field, owner: element(attributes[1]),
       windowPID: windowPID, fieldPID: fieldPID, windowRole: roles[0] as? String,
-      fieldRole: attributes[0] as? String)
+      fieldRole: attributes[0] as? String).map(Focus.field)
   }
 
   static func permitsSubrole(_ value: AnyObject) -> Bool {
     if let role = value as? String { return role != kAXSecureTextFieldSubrole }
-    guard CFGetTypeID(value) == AXValueGetTypeID() else { return false }
-    var error = AXError.failure
-    guard AXValueGetValue(value as! AXValue, .axError, &error) else { return false }
+    guard let error = attributeError(value) else { return false }
     return error == .attributeUnsupported || error == .noValue
   }
-  init?() {
+  private static func attributeError(_ value: AnyObject) -> AXError? {
+    guard CFGetTypeID(value) == AXValueGetTypeID(), AXValueGetType(value as! AXValue) == .axError else { return nil }
+    var error = AXError.failure
+    guard AXValueGetValue(value as! AXValue, .axError, &error) else { return nil }
+    return error
+  }
+  enum Source { case picker, strict }
+
+  init?(source: Source = .strict) {
     guard !AppEnvironment.sandboxed, Self.sessionActive,
       let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid(),
-      let focus = Self.focused(app.processIdentifier), app.isActive
+      let focus = Self.focused(app.processIdentifier, allowWindow: source == .picker), app.isActive
     else { return nil }
     self.app = app
     self.focus = focus
+    if focus.requiresForeground {
+      deactivation = NSWorkspace.shared.notificationCenter.addObserver(
+        forName: NSWorkspace.didDeactivateApplicationNotification, object: nil, queue: .main
+      ) { [weak self] event in
+        guard let previous = event.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+        else { return }
+        let pid = previous.processIdentifier
+        MainActor.assumeIsolated {
+          if self?.pid == pid { self?.lostForeground = true }
+        }
+      }
+    }
   }
   var name: String { app.localizedName ?? "原应用" }
   func send(_ check: PasteCheck) async -> Bool {
     func ready() -> Bool {
       !app.isTerminated && check.pid == pid && !IsSecureEventInputEnabled()
+        && !lostForeground && (!focus.requiresForeground || app.isActive)
         && check.canActivate(
           front: NSWorkspace.shared.frontmostApplication?.processIdentifier,
           current: NSPasteboard.general.changeCount, active: Self.sessionActive,
           cancelled: Task.isCancelled)
         && ContinuousClock.now < check.deadline
     }
-    guard !Task.isCancelled, CGPreflightPostEventAccess(), ready(), app.activate() else {
+    guard !Task.isCancelled, CGPreflightPostEventAccess(), ready(),
+      app.isActive || (!focus.requiresForeground && app.activate()) else {
       return false
     }
     var returned = false
@@ -119,7 +172,7 @@ struct PasteFocus<Handle: Equatable>: Equatable {
         continue
       }
       returned = true
-      guard let field = Self.focused(pid), focus == field else { return false }
+      guard let field = Self.focused(pid, allowWindow: focus.requiresForeground), focus == field else { return false }
       guard ready(), app.isActive else { return false }
       if !check.modifiersReleased(NSEvent.modifierFlags) { continue }
       guard
@@ -143,7 +196,8 @@ struct PasteFocus<Handle: Equatable>: Equatable {
     return false
   }
   var stillFocused: Bool {
-    Self.sessionActive && app.isActive && Self.focused(pid) == focus
+    !lostForeground && Self.sessionActive && app.isActive
+      && Self.focused(pid, allowWindow: focus.requiresForeground) == focus
   }
   var pid: pid_t { app.processIdentifier }
 }

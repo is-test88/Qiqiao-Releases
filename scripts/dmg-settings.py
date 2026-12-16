@@ -1,5 +1,7 @@
 import os
-app=os.path.realpath('dist/七巧.app')
+import runpy
+app=os.path.realpath(defines.get('app', 'dist/七巧.app'))
+runpy.run_path("scripts/release_signing.py")["verify_signature"](app, local=defines.get("local") == "1")
 files=[app,os.path.abspath("安装说明.pdf")]
 symlinks={"Applications":"/Applications"}
 background=os.path.abspath("assets/installer.tiff")
