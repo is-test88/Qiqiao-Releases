@@ -43,15 +43,20 @@ const bird=facets.map(([points,x,y,a,b],i)=>`<a href="#tool-${i+1}" aria-label="
 <polygon points="${points}" fill="url(#g${i})"/><path transform="translate(${x-12} ${y-12})" d="${tools[i][7]}"/></a>`).join('')
 const icon=i=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${tools[i][7]}"/></svg>`
 const controls=tools.map(([title],i)=>`<a href="#tool-${i+1}" data-select="${i}">${icon(i)}${title}</a>`).join('')
+// These media files stay pinned across app releases.
+const releases='https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/'
+const media=releases+'v1.0.0-309/'
 const panels=tools.map(([title,slogan,key,description,extra,gif,png],i)=>`
 <article id="tool-${i+1}" class="panel">
  <div class="copy"><div class="eyebrow">0${i+1} / 07 <span>${title}</span></div>
  <h3>${slogan}</h3><p>${description}</p><div class="meta"><kbd>${key}</kbd><a href="assets/${png}.png">查看界面原图 ↗</a></div>
  <details><summary>更多用法</summary><p>${extra}</p></details></div>
- <figure><img loading="lazy" width="800" height="450" src="assets/${gif}.gif" alt="${title}操作演示"></figure>
+ <figure><template><img loading="lazy" width="800" height="450" src="${media}${gif}.gif" data-backup="assets/${gif}.gif" alt="${title}操作演示"></template><noscript><img loading="lazy" width="800" height="450" src="${media}${gif}.gif" alt="${title}操作演示"></noscript></figure>
 </article>`).join('')
-const domestic='https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v'+version+'-'+build+'/Qiqiao-'+version+'-universal.'
-const values={version,build,base,dir,domestic,bird,controls,panels,dmg:sha('dmg'),zip:sha('zip')}
+const release=releases+'v'+version+'-'+build+'/'
+const source=release+'Qiqiao-'+version+'-'+build+'-source.zip'
+const domestic=release+'Qiqiao-'+version+'-universal.'
+const values={version,build,base,dir,domestic,media,source,bird,controls,panels,dmg:sha('dmg'),zip:sha('zip')}
 const html=readFileSync('website/index.html','utf8').replace(/\{\{(\w+)\}\}/g,(_,k)=>{
  if(!(k in values))throw Error(k)
  return values[k]

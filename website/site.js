@@ -6,7 +6,15 @@ function show(i,scroll=false){
  current=(i+panels.length)%panels.length
  panels.forEach((panel,n)=>{
    panel.hidden=n!==current
-   if(n===current)tabs[n].setAttribute('aria-current','true')
+   if(n===current){
+     tabs[n].setAttribute('aria-current','true')
+     const template=panel.querySelector('template')
+     if(template){
+       const img=template.content.querySelector('img')
+       img.addEventListener('error',()=>{img.src=img.dataset.backup},{once:true})
+       template.replaceWith(img)
+     }
+   }
    else tabs[n].removeAttribute('aria-current')
  })
  counter.textContent='0'+(current+1)+' / 07'
@@ -42,6 +50,12 @@ stage.addEventListener('touchend',e=>{
  start=null
 },{passive:true})
 const dialog=document.querySelector('dialog'),video=dialog.querySelector('video')
+video.addEventListener('error',()=>{
+ if(!video.dataset.backup)return
+ video.src=video.dataset.backup
+ delete video.dataset.backup
+ if(dialog.open)video.play().catch(()=>{})
+})
 document.querySelector('[data-play]').addEventListener('click',e=>{
  if(!dialog.showModal)return
  e.preventDefault()
