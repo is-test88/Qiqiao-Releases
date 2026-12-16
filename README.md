@@ -4,7 +4,7 @@
 
 **七件工具，一个入口。**
 
-**[下载七巧 1.0.1 通用 DMG](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.1-310/Qiqiao-1.0.1-universal.dmg)** / [首次安装图解](#install-help) / [ZIP](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.1-310/Qiqiao-1.0.1-universal.zip) / [下载《别停》高清版 / 1080p / 60 帧](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.0-309/Qiqiao.mp4) / [轻量版 / 720p](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.0-309/Qiqiao-720p.mp4) / [动图速览](assets/overview.gif?v=pulse)
+**[下载七巧 1.0.1 通用 DMG](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.1-311/Qiqiao-1.0.1-universal.dmg)** / [首次安装图解](#install-help) / [ZIP](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.1-311/Qiqiao-1.0.1-universal.zip) / [下载《别停》高清版 / 1080p / 60 帧](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.0-309/Qiqiao.mp4) / [轻量版 / 720p](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.0-309/Qiqiao-720p.mp4) / [动图速览](assets/overview.gif?v=pulse)
 
 一张海报，两份附件，五扇窗口。你只是想约朋友去海边。
 
@@ -132,13 +132,13 @@
 
 ## 开始使用
 
-[七巧官网](https://qiqiao.netlify.app/) / [1.0.1 正式版（构建 310）发布说明](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/tag/v1.0.1-310) / [公开源代码](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.1-310/Qiqiao-1.0.1-310-source.zip)
+[七巧官网](https://qiqiao-azx.pages.dev/) / [1.0.1 正式版（构建 311）发布说明](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/tag/v1.0.1-311) / [公开源代码](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.1-311/Qiqiao-1.0.1-311-source.zip)
 
 ![把七巧拖到应用程序](assets/installer.png)
 
-**检查更新**　从七巧菜单打开「软件更新」，点「检查更新」。构建 310 起，安装包按系统地区优先从 Gitee 或 GitHub 下载，失败时自动切换线路。自动检查只提醒，下载由你决定。若提示无法确认签名一致，请核对来源和 SHA-256。点「保存到下载」后，再退出七巧并手动替换。构建 298 请在退出前先将新版复制到「下载」。旧版若无法连接 GitHub，可先[直接下载通用 ZIP](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.1-310/Qiqiao-1.0.1-universal.zip)。
+**检查更新**　构建 310 及更早版本仍使用旧站。如果没有检测到 311，请从[新官网](https://qiqiao-azx.pages.dev/#download)下载，退出七巧后再替换。从七巧菜单打开「软件更新」，点「检查更新」。构建 310 起，安装包按系统地区优先从 Gitee 或 GitHub 下载，失败时自动切换线路。自动检查只提醒，下载由你决定。若提示无法确认签名一致，请核对来源和 SHA-256。点「保存到下载」后，再退出七巧并手动替换。构建 298 请在退出前先将新版复制到「下载」。旧版若无法连接 GitHub，可先[直接下载通用 ZIP](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.1-311/Qiqiao-1.0.1-universal.zip)。
 
-**签名与安装**　七巧未经 Apple Developer ID 签名或公证，macOS 可能阻止首次打开。构建 310 采用固定自签名证书。从旧版切换时，可能需要在「隐私与安全性」中重新授权一次。你可以从下方源码自行构建。请保留系统安全设置。
+**签名与安装**　七巧未经 Apple Developer ID 签名或公证，macOS 可能阻止首次打开。构建 311 采用固定自签名证书。从旧版切换时，可能需要在「隐私与安全性」中重新授权一次。你可以从下方源码自行构建。请保留系统安全设置。
 
 **首次运行**　公开版使用独立的应用标识，不会自动读取开发版的数据。已有内部版本的用户请先导出剪贴板备份，退出旧版，再打开新版导入。暂存架请先保存需要的文件和内容。
 
@@ -163,7 +163,7 @@
 ### 首次打开只看到「完成」和「移到废纸篓」，怎么办？
 
 1. 打开 DMG，把左侧的七巧拖到右侧的「应用程序」（Applications）。如果下载的是 ZIP，先解压，再把七巧拖入「应用程序」。从「应用程序」双击七巧。
-2. 如果提示 Apple 无法验证七巧，**先点「完成」，不要点「移到废纸篓」**。请确认安装包来自[官方发布页](https://qiqiao.netlify.app/#download)，核对 SHA-256。只有确认来源可信、文件未被篡改时才继续。
+2. 如果提示 Apple 无法验证七巧，**先点「完成」，不要点「移到废纸篓」**。请确认安装包来自[官方发布页](https://qiqiao-azx.pages.dev/#download)，核对 SHA-256。只有确认来源可信、文件未被篡改时才继续。
 3. 点左上角苹果菜单 → **系统设置 → 隐私与安全性**，向下滚动到「安全性」。找到「七巧」被阻止的提示，点旁边的 **「仍要打开」**，按提示认证并确认打开。无需更改全局安全设置。
 4. 没看到按钮？重新双击七巧，在一小时内回到这一页。若 Mac 由组织管理，请联系管理员。若系统提示应用已损坏、将损坏电脑或检测到恶意软件，请停止安装。
 
@@ -233,7 +233,7 @@
 
 </details>
 
-**[查看安装包与更新说明 →](https://qiqiao.netlify.app/#download)** / [如何反馈问题](https://qiqiao.netlify.app/#feedback)
+**[查看安装包与更新说明 →](https://qiqiao-azx.pages.dev/#download)** / [如何反馈问题](https://qiqiao-azx.pages.dev/#feedback)
 
 ## 从源码构建
 

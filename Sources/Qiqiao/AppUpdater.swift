@@ -660,7 +660,7 @@ enum UpdateState: Equatable, Sendable {
       "Qiqiao/\(AppVersion.current().raw)"
     }
 
-    static let mirrorRoot = URL(string: "https://qiqiao-feedback.netlify.app/updates/")!
+    static let mirrorRoot = URL(string: "https://qiqiao-azx.pages.dev/updates/")!
     private struct SignedFeed: Decodable {
       let payload: Data
       let signature: Data

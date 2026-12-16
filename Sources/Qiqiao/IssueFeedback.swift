@@ -51,7 +51,7 @@ enum IssueService {
     #if QIQIAO_STORE
     return nil
     #else
-    return URL(string: "https://qiqiao-feedback.netlify.app/v1/feedback")
+    return URL(string: "https://qiqiao-azx.pages.dev/v1/feedback")
     #endif
   }
 

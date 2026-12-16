@@ -828,7 +828,7 @@ struct Panel: View {
         if IssueService.endpoint != nil {
           WorkspaceGroup("关于七巧") {
             StudioRow("七巧官网") {
-              Link(destination: URL(string: "https://qiqiao.netlify.app/")!) {
+              Link(destination: URL(string: "https://qiqiao-azx.pages.dev/")!) {
                 Label("访问官网", systemImage: "arrow.up.right")
               }.accessibilityLabel("打开七巧官网")
             }
