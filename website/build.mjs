@@ -58,7 +58,7 @@ const panels=tools.map(([title,slogan,key,description,extra,gif,png],i)=>`
 </article>`).join('')
 const release=releases+'v'+version+'-'+build+'/'
 const standalone=process.argv.includes('--standalone')
-const source=standalone ? dir+'source.zip' : release+'Qiqiao-'+version+'-'+build+'-source.zip'
+const source=dir+'source.zip'
 const domestic=standalone ? base : release+'Qiqiao-'+version+'-universal.'
 const github='https://github.com/is-test88/Qiqiao-Releases'
 const gitee='https://gitee.com/fantasy0114/Qiqiao-Releases'
