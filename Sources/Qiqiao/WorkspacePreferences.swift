@@ -122,7 +122,7 @@ struct StudioModule: View {
             .background(ManagementTarget().allowsHitTesting(false))
           #endif
       }.buttonStyle(.plain).foregroundStyle(Color.studioAccent)
-        .background(Color.studioPanel, in: RoundedRectangle(cornerRadius: 10))
+        .workspaceSurface()
     }.id(tab).buttonStyle(ClayButton()).toggleStyle(ClaySwitch())
   }
 
@@ -153,6 +153,7 @@ struct StudioModule: View {
             set: { model.shotOptions.delay = waits[$0] }))
         Divider()
         option("自动识别指针下的窗口", isOn: $model.shotOptions.snap)
+        Divider()
         option("窗口截图保留阴影", isOn: $model.shotOptions.windowShadow)
         Divider()
         StudioRow("提示音、触感与通知") {
@@ -204,6 +205,7 @@ struct StudioModule: View {
             }.disabled(!model.acceptsShelfFiles)
           }
         }
+        if !model.shelfArchiveBlocked { Divider() }
         option("拖出最后一项后自动收起", isOn: $hide.afterCopy)
         Text("闲置多久后收起").fontWeight(.medium)
         let delays = [0, 15, 60, 300]

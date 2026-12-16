@@ -119,6 +119,7 @@ struct SwitchPreferences: View {
                 Text("应用").tag(true)
               }.labelsHidden().pickerStyle(.segmented).frame(width: 188)
             }
+            Divider()
           }
           StudioRow("显示范围") {
             Picker("屏幕位置", selection: binding(\.desktopScope, .all)) {
@@ -130,6 +131,7 @@ struct SwitchPreferences: View {
               }.labelsHidden()
             }
           }
+          Divider()
           StudioRow("排序方式") {
             Picker(
               "排序方式",

@@ -235,6 +235,11 @@ struct Panel: View {
     let inPrivacy = model.settings && privacyOpen && model.query.isEmpty
     return VStack(spacing: 14) {
       HStack(spacing: 6) {
+        if showsModuleHeading || model.settings {
+          Image(systemName: model.settings ? (inPrivacy ? "hand.raised" : "gearshape") : model.tab.symbol)
+            .font(.system(size: 18, weight: .medium)).foregroundStyle(Color.studioAccent)
+            .frame(width: 24).padding(.leading, 4).accessibilityHidden(true)
+        }
         Text(workspaceTitle)
           .font(StudioTitle.font(workspaceTitle, size: 22)).tracking(0.3).lineLimit(1).layoutPriority(1)
           .padding(.leading, 4)
@@ -265,6 +270,11 @@ struct Panel: View {
           #endif
         }
       }.padding(.trailing, 4).frame(height: WorkspaceWindow.headerHeight)
+      .overlay(alignment: .bottom) {
+        if showsModuleHeading || model.settings {
+          Divider().padding(.horizontal, -16).offset(y: 9)
+        }
+      }
       if showsShelfControls { shelfToolbar }
       content.buttonStyle(ClayButton()).toggleStyle(ClaySwitch()).frame(
         maxWidth: .infinity, maxHeight: .infinity
@@ -786,13 +796,13 @@ struct Panel: View {
   private var workspacePreferences: some View {
     ScrollViewReader { reader in
       WorkspacePage {
-        WorkspaceGroup("通用", spacing: 6) {
+        WorkspaceGroup("通用") {
           StudioRow("外观") { StudioAppearancePicker() }
           Divider()
           StartupControls(model: model).id("launch")
           Divider()
           StudioRow("全局快捷键", model.shortcut.conflicts.isEmpty && !model.shortcut.hasCycleConflict
-            && !model.shortcut.bindingsDamaged ? "管理七个工具的快捷键" : "有冲突或异常，请检查") {
+            && !model.shortcut.bindingsDamaged ? nil : "有冲突或异常，请检查") {
             Button("编辑快捷键…") { openBindings() }
           }
         }
@@ -804,7 +814,7 @@ struct Panel: View {
             model.editingUpdate = false
             privacyOpen = true
           } label: {
-            StudioRow("剪贴板历史与截图在本机处理") {
+            StudioRow("系统权限", "剪贴板历史与截图仅在本机处理") {
               HStack(spacing: 5) {
                 Text("查看权限与说明")
                 Image(systemName: "chevron.right").font(.caption.bold())
@@ -816,14 +826,14 @@ struct Panel: View {
           }.buttonStyle(.plain).panelHint("查看系统权限与数据保护说明")
         }
         if IssueService.endpoint != nil {
-          WorkspaceGroup("关于七巧", spacing: 6) {
-            StudioRow("七巧官网", "查看功能演示、安装说明和下载方式") {
+          WorkspaceGroup("关于七巧") {
+            StudioRow("七巧官网") {
               Link(destination: URL(string: "https://qiqiao.netlify.app/")!) {
                 Label("访问官网", systemImage: "arrow.up.right")
               }.accessibilityLabel("打开七巧官网")
             }
             Divider()
-            StudioRow("问题反馈", "向开发者反馈问题或提出建议") {
+            StudioRow("问题反馈") {
               Button("填写反馈…") { openFeedback() }
             }
           }
@@ -1504,7 +1514,10 @@ struct Panel: View {
         Label(wheelHint(wheel), systemImage: "exclamationmark.circle")
           .foregroundStyle(Color.studioDetail).fixedSize(horizontal: false, vertical: true)
       }
-      HStack(spacing: 12) {
+      let state = wheel.trial.remaining > 0 ? "试滚中，打开开关即可保留"
+        : wheel.changedPreset && !wheel.damagedPreset ? "设置未保存"
+        : wheel.enabled ? (wheel.rules.allowlist ? "仅指定应用" : "全局生效") : "使用系统滚动"
+      StudioRow("滚轮增强", state) {
         Toggle("滚轮增强", isOn: Binding(
           get: { wheel.enabled && wheel.trial.remaining == 0 },
           set: { enabled in
@@ -1514,23 +1527,13 @@ struct Panel: View {
               refreshWheelAccess()
             } else { wheel.disableEnhancement() }
           }))
-          .toggleStyle(ClaySwitch()).disabled(!wheel.enabled && (wheel.damagedPreset || !wheelAuthorized))
+          .labelsHidden().toggleStyle(ClaySwitch(hideLabel: true)).disabled(!wheel.enabled && (wheel.damagedPreset || !wheelAuthorized))
           .panelHint(wheel.trial.remaining > 0 ? "保留试滚设置" : wheel.enabled ? "恢复系统滚动" : "开启滚轮增强")
-        Spacer()
-        if wheel.trial.remaining > 0 {
-          Text("试滚中 · 打开总开关即可保留").foregroundStyle(Color.studioDetail)
-        } else if wheel.changedPreset && !wheel.damagedPreset {
-          Text("设置未保存").foregroundStyle(Color.studioAccent)
-        } else if wheel.enabled {
-          Text(wheel.rules.allowlist ? "仅指定应用" : "全局生效").foregroundStyle(Color.studioDetail)
-        } else {
-          Text("使用系统滚动").foregroundStyle(Color.studioDetail)
-        }
-      }
+      }.padding(.horizontal, 16).padding(.vertical, 12).workspaceSurface()
       HStack(alignment: .top, spacing: 14) {
         WorkspaceGroup("滚动方向与手感") {
           wheelAxes
-        }
+        }.frame(minWidth: 0, maxWidth: .infinity)
         WorkspaceGroup(wheel.trial.remaining > 0 ? "在这里试滚" : "滚动预览") {
           wheelTestArea
           if !wheel.enabled || wheel.trial.remaining > 0 {
@@ -1540,8 +1543,8 @@ struct Panel: View {
               wheelStart
             }
           }
-        }.frame(width: 290)
-      }
+        }.frame(minWidth: 0, maxWidth: .infinity)
+      }.fixedSize(horizontal: false, vertical: true)
       if !wheel.damagedPreset && (wheel.enabled || wheelAuthorized) {
         Text(wheelHint(wheel)).font(.callout).foregroundStyle(Color.studioDetail)
           .fixedSize(horizontal: false, vertical: true)
@@ -1572,6 +1575,7 @@ struct Panel: View {
           get: { feels.firstIndex(of: wheel.feel) ?? 1 }, set: { wheel.feel = feels[$0] }))
           .panelHint("向左更轻柔，向右更跟手")
       }
+      Spacer(minLength: 0)
       HStack {
         WheelTuningMenu(tuning: $wheel.tuning, feel: $wheel.feel, showsSpeed: false,
           restoreAutomatic: wheel.matchNotches ? nil : { wheel.matchNotches = true })
@@ -1600,16 +1604,19 @@ struct Panel: View {
   }
 
   @ViewBuilder private var wheelTestArea: some View {
-    WheelSampleTape(feel: model.wheel.feel, tuning: model.wheel.tuning, width: 248, height: 155)
+    GeometryReader { area in
+      WheelSampleTape(feel: model.wheel.feel, tuning: model.wheel.tuning,
+        width: area.size.width, height: area.size.height)
+    }.frame(minHeight: 155)
   }
 
   private var wheelKeep: some View {
-    action("保留 · \(model.wheel.trial.remaining) 秒", primary: true) {
+    Button("保留 · \(model.wheel.trial.remaining) 秒") {
       guard model.wheel.enabled, model.wheel.trial.remaining > 0 else { return }
       model.wheel.keepTrial()
       model.say(model.wheel.deviceProfiles.isEmpty
         ? "滚轮增强已开启" : "设备规则已启用，休眠或切换用户后需重新试滚")
-    }
+    }.buttonStyle(ClayButton(primary: true))
   }
 
   @ViewBuilder private var wheelRules: some View {
@@ -1631,17 +1638,17 @@ struct Panel: View {
     if !wheel.enabled && !wheelAuthorized && !wheel.damagedPreset {
       AccessibilitySettingsButton()
         .buttonStyle(ClayButton(primary: true))
-        .frame(minHeight: 34)
         .accessibilityHint("查看辅助功能权限，返回后手动试滚以确认是否可用")
     } else {
-      action(wheel.enabled ? "恢复系统滚动" : "试滚 10 秒", primary: wheel.trial.remaining == 0) {
+      Button(wheel.enabled ? "恢复系统滚动" : "试滚 10 秒") {
         if wheel.enabled {
           wheel.disableEnhancement()
         } else {
           model.say(wheel.start())
           refreshWheelAccess()
         }
-      }.disabled(wheel.damagedPreset && !wheel.enabled)
+      }.buttonStyle(ClayButton(primary: wheel.trial.remaining == 0))
+        .disabled(wheel.damagedPreset && !wheel.enabled)
     }
   }
 

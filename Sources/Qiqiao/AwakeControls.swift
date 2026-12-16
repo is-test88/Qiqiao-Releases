@@ -54,7 +54,7 @@ struct AwakeControls: View {
         sessionHeader
         Divider()
         durationControls.padding(.horizontal, 16).padding(.vertical, 14)
-      }.background(Color.studioPanel).clipShape(RoundedRectangle(cornerRadius: 16))
+      }.clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous)).workspaceSurface()
       if showBatteryRules || model.power.autoAC {
         WorkspaceGroup("电源规则") { powerControls }
       }

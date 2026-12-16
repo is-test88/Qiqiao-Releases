@@ -242,7 +242,7 @@ struct BarArrangement: View {
         if !model.divider.compact || supportsGroups { modeButton(.inline) }
         modeButton(.strip)
         modeButton(.menu)
-      }
+      }.padding(.horizontal, 16).padding(.vertical, 12).workspaceSurface()
 
       if model.divider.mode != .off {
         WorkspaceGroup("菜单栏偏好") {

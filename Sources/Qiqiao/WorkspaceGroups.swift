@@ -6,7 +6,7 @@ struct WorkspacePage<Content: View>: View {
 
   var body: some View {
     ScrollView {
-      VStack(alignment: .leading, spacing: 22, content: content)
+      VStack(alignment: .leading, spacing: 20, content: content)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 5).padding(.horizontal, 4)
     }
@@ -31,16 +31,24 @@ struct WorkspaceGroup<Content: View>: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      HStack(spacing: 12) {
-        Text(title).font(WorkspaceType.section).foregroundStyle(Color.studioInk)
-          .accessibilityAddTraits(.isHeader).layoutPriority(1)
-        Rectangle().fill(Color.studioLine).frame(height: 1).accessibilityHidden(true)
-      }
-      VStack(alignment: .leading, spacing: spacing, content: content)
+    VStack(alignment: .leading, spacing: 9) {
+      Text(title).font(WorkspaceType.section).foregroundStyle(Color.studioInk)
+        .accessibilityAddTraits(.isHeader).padding(.leading, 2)
+      VStack(alignment: .leading, spacing: max(9, spacing), content: content)
         .font(WorkspaceType.row)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .workspaceSurface()
     }
     .frame(maxWidth: .infinity, alignment: .leading)
+  }
+}
+
+extension View {
+  func workspaceSurface() -> some View {
+    let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+    return background(Color.studioPanel, in: shape)
+      .overlay(shape.strokeBorder(Color.studioLine.opacity(0.72), lineWidth: 1)
+        .allowsHitTesting(false))
   }
 }
