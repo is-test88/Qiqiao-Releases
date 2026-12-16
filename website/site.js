@@ -158,15 +158,15 @@ follow()
 window.addEventListener('hashchange',follow)
 
 /* Bird pieces hover preview + click */
-const bpImg=preview?.querySelector('img')
+const bpImgs=preview?Array.from(preview.querySelectorAll('[data-bp-img]')):[]
 const bpTitle=preview?.querySelector('.bp-title')
 const bpKey=preview?.querySelector('.bp-key')
 const bpSlogan=preview?.querySelector('.bp-slogan')
 all('[data-part]').forEach((piece,i)=>{
  const enter=()=>{
   if(hint)hint.textContent=(piece.dataset.title||tabs[i].textContent)+' · 点击探索 ↗'
-  if(preview&&bpImg&&bpTitle&&bpKey&&bpSlogan){
-   bpImg.src=piece.dataset.preview||''
+  if(preview&&bpImgs.length&&bpTitle&&bpKey&&bpSlogan){
+   bpImgs.forEach((img,idx)=>{img.dataset.active=String(idx===i)})
    bpTitle.textContent=piece.dataset.title||''
    bpKey.textContent=piece.dataset.key||''
    bpSlogan.textContent=piece.dataset.slogan||''
@@ -508,12 +508,14 @@ if(lightbox&&lbImg){
   link.addEventListener('click',e=>{
    if(!lightbox.showModal)return
    e.preventDefault()
+   lbImg.removeAttribute('src')
    lbImg.src=link.getAttribute('href')
    lbImg.alt=link.dataset.lightbox||''
    if(lbCaption)lbCaption.textContent=link.dataset.lightbox||''
    lightbox.showModal()
   })
  })
+ lightbox.addEventListener('close',()=>{lbImg.removeAttribute('src')})
  lightbox.addEventListener('click',e=>{if(e.target===lightbox)lightbox.close()})
 }
 

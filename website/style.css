@@ -334,6 +334,7 @@ em{
   transform:translateY(0) scale(1);
 }
 .bp-frame{
+  position:relative;
   border-radius:11px;
   overflow:hidden;
   background:#1d1e26;
@@ -342,7 +343,8 @@ em{
   padding:4px;
 }
 :root[data-theme="light"] .bp-frame{background:#f3efe9}
-.bp-frame img{width:100%;height:100%;object-fit:contain;display:block;border-radius:7px}
+.bp-frame img{position:absolute;inset:4px;width:calc(100% - 8px);height:calc(100% - 8px);object-fit:contain;display:block;border-radius:7px;opacity:0;transition:opacity .15s ease}
+.bp-frame img[data-active="true"]{opacity:1}
 .bp-body{padding:9px 4px 2px}
 .bp-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .bp-title{font-size:14px}

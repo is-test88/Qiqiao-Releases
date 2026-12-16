@@ -38,9 +38,10 @@ const facets=[
  ['102,326 211,326 157,381 48,381',129,352,'#ffc555','#ff550a']
 ]
 // Each region has its own hit area, label, gradient, preview metadata and keyboard link.
-const bird=facets.map(([points,x,y,a,b],i)=>`<a href="#tool-${i+1}" aria-label="${tools[i][0]}" data-part="${i}" data-title="${tools[i][0]}" data-slogan="${tools[i][1]}" data-key="${tools[i][2]}" data-preview="assets/${tools[i][6]}.png">
+const bird=facets.map(([points,x,y,a,b],i)=>`<a href="#tool-${i+1}" aria-label="${tools[i][0]}" data-part="${i}" data-title="${tools[i][0]}" data-slogan="${tools[i][1]}" data-key="${tools[i][2]}" data-preview="assets/${tools[i][6]}-thumb.jpg">
 <linearGradient id="g${i}" x1="0" x2=".36" y2="1"><stop stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient>
 <polygon points="${points}" fill="url(#g${i})"/><path transform="translate(${x-12} ${y-12})" d="${tools[i][7]}"/></a>`).join('')
+const birdpreviews=tools.map(([title,,,,,,png],i)=>`<img data-bp-img="${i}" src="assets/${png}-thumb.jpg" alt="${title}" loading="eager" decoding="async">`).join('')
 const minibird=facets.map(([points],i)=>`<a href="#tool-${i+1}" aria-label="${tools[i][0]}" data-mini-part="${i}"><polygon points="${points}"/></a>`).join('')
 const icon=i=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${tools[i][7]}"/></svg>`
 const controls=tools.map(([title],i)=>`<a href="#tool-${i+1}" data-select="${i}">${icon(i)}<span>${title}</span></a>`).join('')
@@ -61,7 +62,7 @@ const source=standalone ? dir+'source.zip' : release+'Qiqiao-'+version+'-'+build
 const domestic=standalone ? base : release+'Qiqiao-'+version+'-universal.'
 const github='https://github.com/is-test88/Qiqiao-Releases'
 const gitee='https://gitee.com/fantasy0114/Qiqiao-Releases'
-const values={version,build,base,dir,domestic,media,source,github,gitee,bird,minibird,controls,dots,panels,dmg:sha('dmg'),zip:sha('zip')}
+const values={version,build,base,dir,domestic,media,source,github,gitee,bird,birdpreviews,minibird,controls,dots,panels,dmg:sha('dmg'),zip:sha('zip')}
 let html=readFileSync('website/index.html','utf8').replace(/\{\{(\w+)\}\}/g,(_,k)=>{
  if(!(k in values))throw Error(k)
  return values[k]
