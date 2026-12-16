@@ -749,6 +749,42 @@ enum UpdateState: Equatable, Sendable {
         .max { $0.version < $1.version }
     }
 
+    // Region is a local preference, never a geolocation request.
+    static func downloadSources(
+      for candidate: UpdateCandidate, region: String? = Locale.current.region?.identifier
+    ) -> [URL] {
+      guard let asset = candidate.asset else { return [] }
+      let github = asset.browserDownloadURL
+      // Only signed stable feeds set mirrorURL. Keep custom repositories untouched.
+      guard let mirror = candidate.mirrorURL, candidate.expectedSHA256 != nil,
+        let build = candidate.version.build else { return [github] }
+      let version = candidate.version.numbers.map(String.init).joined(separator: ".")
+      let gitee = URL(string: "https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/")!
+        .appendingPathComponent("v\(version)-\(build)").appendingPathComponent(asset.name)
+      return region == "CN" ? [gitee, github, mirror] : [github, gitee, mirror]
+    }
+
+    static func fetchArchive(
+      from sources: [URL], to file: URL, digest: String?,
+      download: (URL) async throws -> Void
+    ) async throws {
+      guard !sources.isEmpty else { throw UpdateError.unsupportedAsset }
+      for (index, source) in sources.enumerated() {
+        try Task.checkCancellation()
+        do {
+          try await download(source)
+          try Task.checkCancellation()
+          if let digest, try sha256Hex(of: file) != digest { throw UpdateError.checksumMismatch }
+          return
+        } catch {
+          try? FileManager.default.removeItem(at: file)
+          try Task.checkCancellation()
+          if error is CancellationError || (error as? URLError)?.code == .cancelled
+            || index == sources.count - 1 { throw error }
+        }
+      }
+    }
+
     func downloadAndPrepare(
       candidate: UpdateCandidate,
       progress: @escaping @Sendable (Double, Int64, Int64) -> Void
@@ -770,29 +806,17 @@ enum UpdateState: Equatable, Sendable {
       do {
         let safeFilename = asset.name.replacingOccurrences(of: "/", with: "_")
         let archiveURL = root.appendingPathComponent(safeFilename)
-        if let mirror = candidate.mirrorURL, let digest = candidate.expectedSHA256 {
-          do {
-            try await downloadFile(from: mirror, to: archiveURL, progress: progress)
-            guard try Self.sha256Hex(of: archiveURL) == digest else { throw UpdateError.checksumMismatch }
-          } catch {
-            try Task.checkCancellation()
-            try? FileManager.default.removeItem(at: archiveURL)
-            try await downloadFile(from: asset.browserDownloadURL, to: archiveURL, progress: progress)
-          }
-        } else {
-          try await downloadFile(from: asset.browserDownloadURL, to: archiveURL, progress: progress)
+        let sources = Self.downloadSources(for: candidate)
+        try await Self.fetchArchive(from: sources, to: archiveURL, digest: candidate.expectedSHA256) { url in
+          progress(0, 0, asset.size)
+          try await downloadFile(from: url, to: archiveURL, progress: progress)
         }
-        try Task.checkCancellation()
-
-        // Require GitHub’s SHA-256 digest or a matching checksum from the release.
-        var expectedDigest = candidate.expectedSHA256
-        if expectedDigest == nil, let checksumAsset = candidate.checksumAsset {
-          if let text = try? await fetchSmallText(from: checksumAsset.browserDownloadURL) {
-            expectedDigest = UpdateAssetMatcher.extractSHA256(fromChecksumText: text, matching: asset.name)
-          }
-        }
-        guard let expectedDigest, try Self.sha256Hex(of: archiveURL) == expectedDigest else {
-          throw UpdateError.checksumMismatch
+        if candidate.expectedSHA256 == nil {
+          guard let checksum = candidate.checksumAsset,
+            let text = try? await fetchSmallText(from: checksum.browserDownloadURL),
+            let digest = UpdateAssetMatcher.extractSHA256(fromChecksumText: text, matching: asset.name),
+            try Self.sha256Hex(of: archiveURL) == digest
+          else { throw UpdateError.checksumMismatch }
         }
         try Task.checkCancellation()
 
@@ -819,12 +843,12 @@ enum UpdateState: Equatable, Sendable {
       }
     }
 
-    private func downloadFile(
+    func downloadFile(
       from url: URL, to destination: URL,
       progress: @escaping @Sendable (Double, Int64, Int64) -> Void
     ) async throws {
       let delegate = GitHubDownloadDelegate(maxBytes: Self.maxDownloadBytes, onProgress: progress)
-      let session = Self.makeSession(delegate: delegate, timeout: 60)
+      let session = Self.makeSession(delegate: delegate, timeout: 15)
       defer { session.invalidateAndCancel() }
       var request = URLRequest(url: url)
       request.setValue(Self.userAgent(), forHTTPHeaderField: "User-Agent")
