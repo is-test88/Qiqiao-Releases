@@ -145,3 +145,32 @@ private func layout(x: CGFloat = -120, width: CGFloat = 1728, dy: CGFloat = 0) -
   #expect(!plan.protectsItem(bundle: nil, location: nil))
   #expect(BarVisibilityPlan(running: ["target"], hidden: ["Target"], owner: "host", always: ["target"]) == nil)
 }
+
+@Test func compactExpiryIgnoresHoverButProtectsClicksMenusAndMoves() {
+  var schedule = DividerSchedule()
+  schedule.expanded(automatic: true)
+  #expect(schedule.compactExpiry(pressed: false, movingItem: false) == .collapse)
+  #expect(schedule.compactExpiry(pressed: true, movingItem: false) == .wait)
+  #expect(schedule.compactExpiry(pressed: false, movingItem: true) == .wait)
+  #expect(schedule.compactExpiry(pressed: false, movingItem: false) == .collapse)
+  schedule.menu(tracking: true)
+  #expect(schedule.compactExpiry(pressed: false, movingItem: false) == .wait)
+  schedule.menu(tracking: false)
+  #expect(schedule.compactExpiry(pressed: false, movingItem: false) == .collapse)
+  schedule.expanded(automatic: false)
+  #expect(schedule.compactExpiry(pressed: false, movingItem: false) == .cancel)
+}
+
+@MainActor @Test func compactExpiryDoesNotRestartTheThreeSecondDelay() async {
+  var schedule = DividerSchedule()
+  schedule.expanded(automatic: true)
+  let start = ContinuousClock.now
+  var ticks = [Duration]()
+  await DividerSchedule.timer(after: 3, retryInterval: .milliseconds(125)) { tick in
+    ticks.append(start.duration(to: .now))
+    return schedule.compactExpiry(pressed: tick == 0, movingItem: false) == .wait
+  }.value
+  #expect(ticks.count == 2)
+  #expect(ticks.first.map { $0 >= .seconds(3) } == true)
+  #expect(ticks.last.map { $0 < .seconds(5) } == true)
+}

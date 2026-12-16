@@ -1238,6 +1238,7 @@ final class Popup: NSPanel {
       if self?.model.divider.canAlignBoundary != true { self?.placement?.cancel() }
       self?.refreshPowerStatus()
     }
+    model.divider.didCollapse = { [weak self] in self?.scheduleVisibleOrderCheck() }
     model.divider.anchor = item
     model.divider.replaceAnchor = { [weak self] replacement in
       guard let self else { return }
@@ -1280,6 +1281,7 @@ final class Popup: NSPanel {
         guard self.statusReachable else { return }
       }
       model.divider.restoreAtLaunch()
+      if model.divider.mode != .collapsed { scheduleVisibleOrderCheck() }
     }
     NSWorkspace.shared.notificationCenter.addObserver(
       self, selector: #selector(changedApp(_:)),
@@ -1352,6 +1354,7 @@ final class Popup: NSPanel {
   private var pendingRefresh: Task<Void, Never>?
   @objc func clearDesktopContent(_ notification: Notification) {
     placement?.cancel()
+    visibleOrderCheck?.cancel()
     model.divider.cancelArrangement()
     if notification.name != NSWorkspace.activeSpaceDidChangeNotification { model.clipExchange.stop() }
     clipPicker.dismiss()
@@ -1409,10 +1412,24 @@ final class Popup: NSPanel {
   @objc private func recheckBarAccess() {
     guard model.tab == .bar, model.catalog.isBar, panel.isVisible else { return }
     model.catalog.refreshBarAccessIfNeeded()
+    scheduleVisibleOrderCheck()
+  }
+
+  private var visibleOrderCheck: Task<Void, Never>?
+  private func scheduleVisibleOrderCheck() {
+    visibleOrderCheck?.cancel()
+    guard model.divider.compact, !AppEnvironment.sandboxed else { return }
+    visibleOrderCheck = Task { [weak self] in
+      do { try await Task.sleep(for: .milliseconds(950)) } catch { return }
+      guard let self, !Task.isCancelled, statusReachable,
+        NSWorkspace.shared.frontmostApplication?.bundleIdentifier != "com.apple.loginwindow" else { return }
+      model.restoreVisibleOrder()
+    }
   }
 
   @objc func refreshCatalog() {
     model.divider.refreshVisibility()
+    scheduleVisibleOrderCheck()
     model.barStrip.changed()
     model.divider.recheck()
     clearPreview()
@@ -1554,6 +1571,7 @@ final class Popup: NSPanel {
   }
   private var placement: Task<Void, Never>?
   @objc private func boundaryChanged(_ notification: Notification) {
+    scheduleVisibleOrderCheck()
     alignBoundary()
   }
 

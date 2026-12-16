@@ -74,7 +74,7 @@ struct DividerSchedule {
   }
 
   @MainActor static func timer(
-    after seconds: Int, retry: @escaping @MainActor (Int) -> Bool
+    after seconds: Int, retryInterval: Duration = .seconds(1), retry: @escaping @MainActor (Int) -> Bool
   ) -> Task<Void, Never> {
     Task {
       if seconds > 0 {
@@ -83,9 +83,16 @@ struct DividerSchedule {
       var waited = 0
       while !Task.isCancelled && retry(waited) {
         waited += 1
-        do { try await Task.sleep(for: .seconds(1)) } catch { return }
+        do { try await Task.sleep(for: retryInterval) } catch { return }
       }
     }
+  }
+
+  // Compact mode hides applications without moving a spacer. A pointer
+  // parked on the menu bar does not extend the user-selected interval.
+  func compactExpiry(pressed: Bool, movingItem: Bool) -> Expiry {
+    guard automatic else { return .cancel }
+    return trackingMenu || pressed || movingItem ? .wait : .collapse
   }
 
   enum Expiry { case cancel, wait, restart, collapse }
@@ -117,6 +124,9 @@ struct DividerSchedule {
   weak var anchor: NSStatusItem?
   private var placementID = UUID()
   private(set) var arrangementTask: Task<Void, Never>?
+  var movingStatusItem = false
+  var orderUnconfirmed = false
+  var didCollapse: (() -> Void)?
   var arranging: Bool { arrangementTask != nil }
   func cancelArrangement() { arrangementTask?.cancel() }
   func scheduleArrangement(delay: Duration = .milliseconds(400), action: @escaping @MainActor () async -> Void) {
@@ -134,8 +144,8 @@ struct DividerSchedule {
     [(BarPlacement.lock, lockItem.item), (BarPlacement.arrow, item),
       (Bundle.main.bundleIdentifier ?? "", anchor)]
   }
-  func placementReady(orderOnly: Bool) -> Bool {
-    mode == (orderOnly ? .off : .expanded) && !schedule.trackingMenu && anchorBound?() == true
+  func placementReady(in expected: DividerMode) -> Bool {
+    mode == expected && !schedule.trackingMenu && anchorBound?() == true
       && !InputConflict.menuBar.isRunning
   }
   private var check: Task<Void, Never>?
@@ -919,7 +929,10 @@ struct DividerSchedule {
       schedule.expanded(automatic: false)
       recovery = nil
       mode = .collapsed
-      if refreshVisibility() { changed?() }
+      if refreshVisibility() {
+        changed?()
+        if mode == .collapsed { didCollapse?() }
+      }
       return
     }
     guard decision(settled: false) == .ready else { restoreControls(); return }
@@ -951,7 +964,8 @@ struct DividerSchedule {
     dwell.cancel()
     schedule.menu(tracking: notification.name == NSMenu.didBeginTrackingNotification)
     if temporary.waitingForRow != nil { recheck() }
-    arm()
+    // Compact expiry keeps its original deadline across menu tracking.
+    if !compact { arm() }
   }
   @objc private func mouseEntered(_ event: NSEvent) {
     timeout?.cancel()
@@ -990,16 +1004,18 @@ struct DividerSchedule {
   private func arm(resuming: Bool = false) {
     timeout?.cancel()
     schedule.resetWait()
-    guard mode == .expanded, schedule.ready, seconds > 0 else { return }
+    guard mode == .expanded, schedule.automatic, compact || schedule.ready, seconds > 0 else { return }
     let delay = seconds
-    timeout = DividerSchedule.timer(after: resuming ? 0 : delay) { [weak self] waited in
+    timeout = DividerSchedule.timer(after: resuming ? 0 : delay,
+      retryInterval: compact ? .milliseconds(125) : .seconds(1)) { [weak self] waited in
       guard let self, self.mode == .expanded, self.seconds == delay else { return false }
       if self.compact {
-        guard self.schedule.ready, let screen = self.anchor?.button?.window?.screen else { return false }
-        let pointer = NSEvent.mouseLocation
-        if self.arranging || NSEvent.pressedMouseButtons != 0 || (screen.frame.contains(pointer)
-          && pointer.y >= screen.frame.maxY - NSStatusBar.system.thickness) { return waited < 30 }
-        if waited == 0 { self.collapseIfExpanded() } else { self.arm() }
+        switch self.schedule.compactExpiry(pressed: NSEvent.pressedMouseButtons != 0,
+          movingItem: self.movingStatusItem) {
+        case .wait: return true
+        case .collapse: self.collapseIfExpanded()
+        case .cancel, .restart: break
+        }
         return false
       }
       let hidden = self.menuBarHidden && self.decision(settled: false) == .ready

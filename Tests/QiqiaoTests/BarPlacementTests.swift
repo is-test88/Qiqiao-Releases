@@ -101,3 +101,21 @@ private func chip(_ bundle: String) -> Target {
     #expect(expanded.filter { $0 != BarPlacement.arrow && rules.section($0) == .always } == rules.always)
   }
 }
+
+@Test func barPlacementRestoresPinnedOrderWithoutRevealingOtherGroups() {
+  let rules = BarRules(["arrOfAlwaysDisplay": ["Q >>> owner", "H >>> hr", "M >>> mos", "C >>> clean"],
+    "arrOfNormalHidden": ["O >>> orb"], "arrOfForEverHidden": ["S >>> secret"]])
+  let input = ["hr", "orb", "mos", "secret", "clean", "owner"]
+  let visible = input.enumerated().compactMap { index, id -> BarPlacement? in
+    guard BarPlacement.participates(id, rules: rules, mode: .collapsed, hidingPrivate: true) else { return nil }
+    return BarPlacement(bundle: id, pid: Int32(index+1), frame: CGRect(x: index*30, y: 0, width: 25, height: 26))
+  }
+  #expect(visible.map(\.bundle) == ["hr", "mos", "clean", "owner"])
+  let desired = BarPlacement.ordered(visible, rules: rules, owner: "owner").map(\.bundle)
+  #expect(desired == ["owner", "hr", "mos", "clean"])
+  let step = BarPlacement.step(visible, desired: desired)
+  #expect(step?.source == 6 && step?.move.neighbor == 1)
+  #expect(BarPlacement.participates("orb", rules: rules, mode: .expanded, hidingPrivate: true))
+  #expect(!BarPlacement.participates("secret", rules: rules, mode: .expanded, hidingPrivate: true))
+  #expect(BarPlacement.participates("secret", rules: rules, mode: .expanded, hidingPrivate: false))
+}

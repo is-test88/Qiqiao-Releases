@@ -155,12 +155,15 @@ struct BarArrangement: View {
     if AppEnvironment.sandboxed { return "分组仅用于七巧浮条和列表，系统栏不变" }
     if !divider.compact { return "松开鼠标后自动排列图标和分隔符" }
     if !supportsGroups { return "分组仅用于七巧浮条和列表，系统栏不变" }
+    if divider.orderUnconfirmed {
+      return divider.mode == .collapsed ? "已收起 · 图标顺序尚未确认" : "图标顺序尚未确认"
+    }
     if !divider.applicationMode || divider.mode == .off {
       return hasTargets ? "系统栏未收起 · 拖动第三方图标即可生效" : "拖入「收起」或「始终隐藏」即可生效"
     }
     if !hasTargets { return "把应用拖到下方分组即可收起" }
     if !canHide(c.rules.normal) && divider.hidingPrivate { return "已隐藏「始终隐藏」组" }
-    if divider.mode == .collapsed { return "已按分组收起" }
+    if divider.mode == .collapsed { return "分组已收起" }
     return divider.hidingPrivate ? "已展开「收起」组" : "已展开"
   }
 

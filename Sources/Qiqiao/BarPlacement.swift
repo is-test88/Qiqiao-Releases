@@ -1,4 +1,7 @@
 import AppKit
+import os
+
+private let placementLog = Logger(subsystem: "io.github.is-test88.Qiqiao", category: "BarPlacement")
 
 // Frames are read again after every move. Neither the saved order nor a sent
 // mouse event proves that the corresponding item moved on the system bar.
@@ -8,6 +11,16 @@ struct BarPlacement: Equatable, Sendable {
   let bundle: String
   let pid: pid_t
   let frame: CGRect
+
+  // The compact bar can retain AX frames for hidden icons. They are not
+  // valid drag targets until their group is visible again.
+  static func participates(_ bundle: String, rules: BarRules, mode: DividerMode, hidingPrivate: Bool) -> Bool {
+    switch rules.section(bundle) {
+    case .always: return true
+    case .ordinary: return mode != .collapsed
+    case .privateItems: return mode != .collapsed && !hidingPrivate
+    }
+  }
 
   static func ordered(_ items: [Self], rules: BarRules, owner: String) -> [Self] {
     func key(_ item: Self) -> (Int, Int) {
@@ -56,27 +69,44 @@ struct BarPlacement: Equatable, Sendable {
 }
 
 extension Model {
-  func arrangeStatusItems(onReveal: Bool = false) {
+  // Restore only the visible subset. Never expand a collapsed group or
+  // interrupt an explicit edit just to reconcile an application relaunch.
+  func restoreVisibleOrder() {
+    guard divider.compact, !divider.arranging, !AppEnvironment.sandboxed,
+      let rules = catalog.barLibrary.layouts.selected?.rules, !rules.always.isEmpty,
+      divider.mode == .collapsed || (rules.hidden.isEmpty && rules.normal.isEmpty)
+    else { return }
+    arrangeStatusItems(restoring: divider.mode)
+  }
+
+  func arrangeStatusItems(onReveal: Bool = false, restoring: DividerMode? = nil) {
     guard !AppEnvironment.sandboxed else { return }
     divider.cancelArrangement()
     guard AXIsProcessTrusted(), CGPreflightPostEventAccess(), !catalog.barStorage.blocksList,
       let owner = Bundle.main.bundleIdentifier else {
-      say("请确认辅助功能已开启，等待图标加载完毕再试")
+      divider.orderUnconfirmed = true
+      if restoring == nil { say("请确认辅助功能已开启，等待图标加载完毕再试") }
       return
     }
     guard let rules = catalog.barLibrary.layouts.selected?.rules else { return }
     let revision = catalog.barLibrary.revision
     let hidden = BarVisibilityPlan(running: [], hidden: rules.hidden, owner: owner) != nil
     let grouped = hidden || BarVisibilityPlan(running: [], hidden: rules.normal, owner: owner) != nil
+    if restoring == nil { divider.orderUnconfirmed = true }
     divider.scheduleArrangement { [weak self] in
       guard let self, catalog.barLibrary.revision == revision else { return }
       for _ in 0..<40 where !BarBoundary.idle {
         do { try await Task.sleep(for: .milliseconds(125)) } catch { return }
       }
       guard !Task.isCancelled, catalog.barLibrary.revision == revision else { return }
-      guard BarBoundary.idle else { say("已保留分组，鼠标或键盘正在使用，暂未排列"); return }
+      guard BarBoundary.idle else {
+        if restoring == nil { say("已保留分组，鼠标或键盘正在使用，暂未排列") }
+        return
+      }
       let orderOnly = !grouped && divider.mode == .off
-      if onReveal {
+      if let restoring {
+        guard divider.mode == restoring else { return }
+      } else if onReveal {
         guard divider.compact, divider.automaticExpansion else { return }
       } else if !orderOnly {
         if divider.compact && !divider.applicationMode { divider.applicationMode = true }
@@ -90,6 +120,7 @@ extension Model {
           else { divider.showPrivateItems() }
         } else if divider.privateMode != .off { divider.removePrivateDivider() }
       }
+      let expectedMode = restoring ?? (orderOnly ? DividerMode.off : .expanded)
       let scanner = Desktop()
       var desired: [String]?
       var previous: [BarPlacement]?
@@ -97,12 +128,15 @@ extension Model {
       var moves = 0
       let deadline = ContinuousClock.now + .seconds(30)
       @MainActor func valid() -> Bool {
-        !Task.isCancelled && !busy && editing == nil && (!onReveal || divider.automaticExpansion) &&
-          divider.placementReady(orderOnly: orderOnly) && catalog.barLibrary.revision == revision &&
+        !Task.isCancelled && !busy && editing == nil && scrolling == nil && (!onReveal || divider.automaticExpansion) &&
+          divider.placementReady(in: expectedMode) && catalog.barLibrary.revision == revision &&
           AXIsProcessTrusted() && ContinuousClock.now < deadline
       }
-      @MainActor func stop() {
+      @MainActor func stop(line: Int = #line) {
+        placementLog.notice("Order unconfirmed at checkpoint \(line), moves=\(moves)")
         guard !Task.isCancelled, !onReveal || divider.automaticExpansion else { return }
+        divider.orderUnconfirmed = true
+        guard restoring == nil else { return }
         if !divider.compact && divider.privateMode == .collapsed { divider.showPrivateItems() }
         say("未能完成排序，请确保菜单栏可见，或按住 ⌘ 手动拖动图标")
       }
@@ -123,6 +157,8 @@ extension Model {
             systemLeft = min(systemLeft, f.midX)
             continue
           }
+          if divider.compact && !BarPlacement.participates(row.bundle, rules: rules, mode: expectedMode,
+            hidingPrivate: divider.hidingPrivate) { continue }
           guard NSRunningApplication(processIdentifier: row.pid)?.processStartDate == row.launched else {
             stop(); return
           }
@@ -146,7 +182,10 @@ extension Model {
         desired = target
         guard order.sorted() == target.sorted() else { stop(); return }
         if order == target {
-          if onReveal { return }
+          divider.orderUnconfirmed = false
+          let index = order.firstIndex(of: owner) ?? -1
+          placementLog.notice("Order matched: count=\(order.count), ownerIndex=\(index), moves=\(moves)")
+          if onReveal || restoring != nil { return }
           if grouped {
             guard items.contains(where: { $0.pid != getpid() && rules.section($0.bundle) != .always }) else {
               say("暂未找到要收起的图标，已保持展开")
@@ -180,9 +219,16 @@ extension Model {
           say(grouped ? "已按顺序排列并收起" : "已排列菜单栏图标")
           return
         }
+        divider.orderUnconfirmed = true
+        let currentIndex = order.firstIndex(of: owner) ?? -1
+        let wantedIndex = target.firstIndex(of: owner) ?? -1
+        placementLog.notice("Order mismatch: count=\(order.count), ownerIndex=\(currentIndex), expected=\(wantedIndex)")
         guard order != lastOrder, moves < items.count,
-          let step = BarPlacement.step(items, desired: target),
-          await step.move.perform(source: step.source) else { stop(); return }
+          let step = BarPlacement.step(items, desired: target) else { stop(); return }
+        divider.movingStatusItem = true
+        let moved = await step.move.perform(source: step.source)
+        divider.movingStatusItem = false
+        guard moved else { stop(); return }
         moves += 1
         lastOrder = order
         previous = nil
