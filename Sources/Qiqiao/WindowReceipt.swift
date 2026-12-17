@@ -44,8 +44,8 @@ import Foundation
     case .confirmed: hidden ? "已隐藏应用" : "已取消隐藏应用"
     case .stale: "目标已变化，请刷新"
     case .denied: "应用未接受操作，请刷新后重试"
-    case .cancelled: "已停止检查应用状态"
-    case .timedOut: hidden ? "尚未确认应用已隐藏，请刷新查看" : "尚未确认应用已取消隐藏，请刷新查看"
+    case .cancelled: "请刷新列表查看结果"
+    case .timedOut: hidden ? "请刷新列表，查看应用是否已隐藏" : "请刷新列表，查看应用是否已显示"
     }
   }
 }

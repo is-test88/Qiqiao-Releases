@@ -68,7 +68,7 @@ struct ClipCard: View {
   var body: some View {
     let kind = Kind(item)
     let badge = kind.badge
-    let actionHint = (picker != nil ? picker?.target : model.pasteTarget) == nil ? "单击选中，双击复制" : "单击选中，双击粘贴到原应用"
+    let actionHint = picker?.queueMode == true ? "点按加入，再次点按移出队列" : (picker != nil ? picker?.target : model.pasteTarget) == nil ? "单击选中，双击复制" : "单击选中，双击粘贴到原应用"
     let hint =
       switch kind {
       case .color(_, true): actionHint + "。" + ClipColorSwatch.nativeHint
@@ -140,6 +140,8 @@ struct ClipCard: View {
   private func pickerCard(_ session: PickerSession, kind: Kind, source: String, hint: String) -> some View {
     let board = model.history.boards.first { $0.id == item.boardID }
     let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+    let position = session.queueMode ? model.queue.ids.firstIndex(of: item.id) : nil
+    let contentWidth: CGFloat = position == nil ? 176 : 149
     let rename = session.renaming
     return VStack(spacing: 6) {
       if let rename, rename.source.id == item.id {
@@ -150,30 +152,30 @@ struct ClipCard: View {
           if let name = item.nickname, rename?.source.id != item.id {
             Text(verbatim: name)
               .font(.system(size: 14, weight: .semibold)).lineLimit(2).truncationMode(.middle)
-              .frame(width: 176, alignment: .leading)
+              .frame(width: contentWidth, alignment: .leading)
           }
           summary(kind)
             .foregroundStyle(Color(nsColor: .labelColor))
             .font(.system(size: item.nickname == nil ? 14 : 13))
             .lineSpacing(3)
             .padding(.top, item.nickname == nil && board != nil ? 6 : 0)
-            .frame(width: 176, alignment: .leading)
+            .frame(width: contentWidth, alignment: .leading)
             .frame(maxHeight: .infinity, alignment: .topLeading)
             .clipped()
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
           .multilineTextAlignment(.leading).contentShape(Rectangle())
       }
       .disabled(rename != nil).allowsHitTesting(rename == nil)
-      .simultaneousGesture(TapGesture(count: 2).onEnded { use() })
+      .simultaneousGesture(TapGesture(count: 2).onEnded { if !session.queueMode { use() } })
       .accessibilityAddTraits(active ? .isSelected : [])
       .accessibilityLabel((item.nickname ?? String(item.title.prefix(80))) + "，" + kind.badge.title + "，" + source)
-      .help(item.cardName + " · " + (board?.name ?? "未分组") + " · " + hint)
+      .help(item.cardName + " · " + (board?.name ?? "未归类") + " · " + hint)
       Divider()
       HStack(spacing: 5) {
         Image(systemName: kind.badge.icon).foregroundStyle(kind.badge.tint)
           .frame(width: 22, height: 24)
           .overlay(ClipDragHandle(model: model, item: item, picker: session))
-          .accessibilityLabel("按原格式拖出").panelHint("拖到下方分组，或按原格式拖出")
+          .accessibilityLabel("按原格式拖出").panelHint("拖到下方收藏板，或按原格式拖出")
         Text(verbatim: source).lineLimit(1).truncationMode(.middle)
           .help(source + " · " + item.created.formatted())
         Spacer(minLength: 0)
@@ -189,16 +191,28 @@ struct ClipCard: View {
     .padding(10).frame(width: 198).frame(maxHeight: .infinity)
     .background(Color.studioPanel.opacity(0.86), in: shape)
     .overlay(alignment: .topTrailing) {
-      if let board {
+      if let position {
+        QueueNumber(position: position).padding(5).allowsHitTesting(false)
+      } else if let board {
         Path { path in
           path.move(to: .zero)
           path.addLine(to: CGPoint(x: 19, y: 0))
           path.addLine(to: CGPoint(x: 19, y: 19))
           path.closeSubpath()
         }.fill(board.tint.color).frame(width: 19, height: 19)
-          .accessibilityLabel("分组，" + board.name).help(board.name)
+          .accessibilityLabel("收藏板，" + board.name).help(board.name)
       } else if active {
         FoldMark(size: 16)
+      }
+    }
+    .overlay {
+      if session.queueMode && rename == nil {
+        // Keep the drag handle and star accessible at the two ends of the footer.
+        VStack(spacing: 0) {
+          Color.clear.contentShape(Rectangle()).onTapGesture(perform: select)
+          Color.clear.frame(height: 36).contentShape(Rectangle()).onTapGesture(perform: select)
+            .padding(.horizontal, 36)
+        }.accessibilityHidden(true).panelHint(hint)
       }
     }
     .clipShape(shape)

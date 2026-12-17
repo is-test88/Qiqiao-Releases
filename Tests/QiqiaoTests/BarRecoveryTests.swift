@@ -20,7 +20,7 @@ private let groups = BarRules([
   #expect(full.count == 2)
   let pending = cache.pending(rules: rules, running: [app])
   #expect(pending.count == 1)
-  #expect(pending[0].appOnly && pending[0].detail == "图标未确认")
+  #expect(pending[0].appOnly && pending[0].detail == "打开应用")
   #expect(!ids.contains { $0.id == pending[0].id })
   let absent = cache.finish(rules: rules, live: [], running: [app])
   #expect(absent.count == 1 && cache.missing == [.always])

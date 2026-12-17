@@ -79,28 +79,3 @@ struct ShotOptions {
     return parts.joined(separator: " · ")
   }
 }
-
-struct ShotOptionsMenu: View {
-  @Bindable var model: Model
-  var body: some View {
-    Menu {
-      Text("本次运行有效 · 只影响截图")
-      Picker("选区尺寸（像素）", selection: $model.shotOptions.preset) {
-        ForEach(ShotOptions.Preset.allCases, id: \.self) { Text($0.rawValue) }
-      }
-      Picker("截图延时", selection: $model.shotOptions.delay) {
-        ForEach([0, 3, 5, 10], id: \.self) { n in Text(n == 0 ? "立即截图" : "\(n) 秒") }
-      }
-      Toggle("自动识别指针下的窗口", isOn: $model.shotOptions.snap)
-      Toggle("选区添加透明阴影", isOn: $model.shotOptions.shadow)
-      Toggle("窗口截图保留阴影", isOn: $model.shotOptions.windowShadow)
-      Divider()
-      Button("恢复默认选项") { model.shotOptions = ShotOptions() }
-      if model.lastShot != nil {
-        Button("忘记上次区域") { model.lastShot = nil }
-      }
-    } label: {
-      Label("截图选项", systemImage: "slider.horizontal.3")
-    }.clayMenu().fixedSize().panelHint("区域截图、主屏幕和窗口截图 · 不影响长截图和识别")
-  }
-}

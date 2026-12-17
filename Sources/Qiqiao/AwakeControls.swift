@@ -2,6 +2,7 @@ import SwiftUI
 import UserNotifications
 
 struct AwakeControls: View {
+  @Environment(\.featureVisit) private var visit
   let model: Model
   @State private var time = AwakeTimePicker()
   @State private var custom = false
@@ -54,9 +55,16 @@ struct AwakeControls: View {
         sessionHeader
         Divider()
         durationControls.padding(.horizontal, 16).padding(.vertical, 14)
-      }.clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous)).workspaceSurface()
+      }.clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous)).workspaceSurface().featureTarget(visit?.target == .battery && !showBatteryRules && !model.power.autoAC ? .battery : .session)
       if showBatteryRules || model.power.autoAC {
-        WorkspaceGroup("电源规则") { powerControls }
+        WorkspaceGroup("电源规则", target: .battery) {
+          powerControls
+          Text(model.power.unplug ? "拔电会结束所有七巧唤醒，包括手动计时。" : "拔电只结束接电触发的唤醒，手动计时继续。")
+            .font(.callout).foregroundStyle(Color.studioDetail)
+        }
+      }
+      WorkspaceGroup("启动与通知", target: .launch) {
+        LaunchControls(settings: model.launch, back: nil)
       }
     }
   }
@@ -81,7 +89,14 @@ struct AwakeControls: View {
         Image(systemName: lit ? "sun.max.fill" : "desktopcomputer").foregroundStyle(Color.studioAccent)
         Text(power.active ? (lit ? "屏幕常亮中" : "电脑唤醒中") : "计时未开始").font(.headline)
         if power.active {
+          if power.end != nil {
+            Button("+15 分钟") {
+              guard session == power.sessionID else { return }
+              model.say(power.extend(minutes: 15) ? "已延长 15 分钟" : "无法延长，请检查电量和结束时间")
+            }.keyboardShortcut("=", modifiers: .command).buttonStyle(.bordered)
+          }
           Button("停止") { if session == power.sessionID { power.stop() } }
+            .help("停止七巧的计时。其他应用仍可能让电脑保持唤醒。")
             .buttonStyle(.bordered)
         }
       }
@@ -102,7 +117,7 @@ struct AwakeControls: View {
         guard session == power.sessionID else { return }
         if !power.setDisplay(value) { model.say("未能切换，保留原有设置") }
       })) {
-        Text("保持电脑运行").tag(false)
+        Text("运行 · 允许息屏").tag(false)
         Text("同时保持屏幕常亮").tag(true)
       }.pickerStyle(.segmented).labelsHidden().frame(width: 278)
         .panelHint("两种方式都保持电脑运行，切换不改变结束时间")
@@ -258,7 +273,7 @@ struct AwakeControls: View {
 
 private struct LaunchControls: View {
   @Bindable var settings: LaunchOptions
-  let back: () -> Void
+  let back: (() -> Void)?
 
   private func refresh() async {
     #if PREVIEW_FIXTURES
@@ -268,11 +283,11 @@ private struct LaunchControls: View {
   }
   var body: some View {
     VStack(spacing: 11) {
-      HStack {
+      if let back { HStack {
         Button(action: back) { Label("返回", systemImage: "chevron.left") }
         Text("启动与通知").font(.headline)
         Spacer()
-      }
+      } }
       HStack {
         Toggle("启动时唤醒 1 小时", isOn: $settings.wake)
         Spacer()

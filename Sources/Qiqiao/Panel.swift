@@ -3,6 +3,15 @@ import UniformTypeIdentifiers
 
 struct Panel: View {
   @Bindable var model: Model
+  @State private var windowSettingsOrigin = false
+  @State private var browsingFeatures = false
+  @State private var browsingAll = false
+  @State private var shelfSelection = Set<URL>()
+  @State private var searchShelf: ShelfMenuRequest?
+  @State private var featureSelection: String?
+  @State private var visit: FeatureVisit?
+  @State private var restoringFeature: String?
+  @State private var retryImages: Feature.Route?
   @State private var feedbackOpen = false
   @State private var bindingsFromModule = false
   @State private var shortcutFocus: QuickAction?
@@ -45,6 +54,7 @@ struct Panel: View {
   @FocusState private var historyFocused: Bool
   @Environment(\.appearsActive) private var windowActive
   @State private var wheelAuthorized = false
+  @State private var showingMouseExtras = false
   @FocusState private var functionFocused: Bool
   @State private var cards: Bool = {
     #if PREVIEW_FIXTURES
@@ -245,7 +255,13 @@ struct Panel: View {
           .padding(.leading, 4)
           .accessibilityAddTraits(.isHeader)
         Spacer()
-        if inPrivacy {
+        if !model.query.isEmpty {
+          Text(featureSelection == nil ? "↑↓ 选择　Esc 返回" : "↑↓ 选择　↩ 打开　Esc 返回").font(.callout).foregroundStyle(Color.studioDetail)
+        }
+        if canReturnToResults {
+          Button("返回搜索", action: returnToResults).buttonStyle(ClayButton())
+            .panelHint("返回上次功能搜索，保留所选结果")
+        } else if inPrivacy {
           Button { privacyOpen = false } label: {
             Label("返回", systemImage: "chevron.left")
           }.buttonStyle(ClayButton()).panelHint("返回七巧设置").accessibilityLabel("返回七巧设置")
@@ -259,10 +275,24 @@ struct Panel: View {
           }.buttonStyle(ClayButton()).panelHint("返回模块设置").accessibilityLabel("返回模块设置")
         }
         if workspaceHistory {
-          resumeRecording
+          RecordingControl(model: model)
         }
         if showsModuleHeading {
-          Button { openBindings(model.tab.entry.action) } label: {
+          Button { browsingFeatures = true } label: {
+            Label("能做什么", systemImage: "square.grid.2x2")
+          }.buttonStyle(ClayButton())
+            .popover(isPresented: $browsingFeatures, arrowEdge: .bottom) {
+              VStack(alignment: .leading, spacing: 10) {
+                Text(model.tab.rawValue + "能做什么").font(.headline).padding(.leading, 6)
+                FeatureList(model: model, items: Feature.directory.filter {
+                  $0.module == model.tab && !$0.id.hasPrefix("module.")
+                }, highlighted: nil) { item in
+                  browsingFeatures = false
+                  Task { @MainActor in openFeature(item) }
+                }
+              }.padding(14).frame(width: 406, height: 342)
+            }
+          Button { openBindings(model.tab.primaryAction) } label: {
             Label("快捷键", systemImage: "keyboard")
           }.buttonStyle(ClayButton()).panelHint("查看" + model.tab.rawValue + "快捷键")
           #if PREVIEW_FIXTURES
@@ -273,6 +303,27 @@ struct Panel: View {
       .overlay(alignment: .bottom) {
         if showsModuleHeading || model.settings {
           Divider().padding(.horizontal, -16).offset(y: 9)
+        }
+      }
+      if let visit, model.query.isEmpty, editorTitle == nil, !model.settings,
+        visit.item.module == model.tab, !model.imageJob.active, !model.reading.active,
+        !model.wheel.showingEditor, !model.editingFeedback {
+        HStack {
+          Text(retryImages == nil ? visit.item.guidance(model) :
+            (retryImages == .collage ? "请只选择图片，拼图至少需要两张。" : "选择中含有非图片或已失效的文件。")).font(.callout).foregroundStyle(Color.studioDetail)
+            .fixedSize(horizontal: false, vertical: true)
+          Spacer(minLength: 4)
+          if let route = retryImages, model.tab == .shelf {
+            Button("重选图片…") {
+              model.chooseImages(for: route)
+              if model.imageJob.active { retryImages = nil }
+            }.buttonStyle(ClayButton())
+          }
+          if visit.item.module == .windows && model.catalog.access == .needsPermission {
+            AccessibilitySettingsButton().buttonStyle(ClayButton())
+          }
+          Button { visitDismissed() } label: { Image(systemName: "xmark") }
+            .buttonStyle(.plain).accessibilityLabel("关闭操作提示")
         }
       }
       if showsShelfControls { shelfToolbar }
@@ -293,8 +344,12 @@ struct Panel: View {
       .background(Color.studioCanvas)
       .padding(.leading, WorkspaceWindow.sidebar)
       .overlay(alignment: .leading) {
-        WorkspaceNavigation(model: model, select: selectModule, settings: toggleSettings) {
-          functionSearch.disabled(editorTitle != nil || (model.settings && editingShortcuts))
+        WorkspaceNavigation(model: model, select: { tab in
+          visit = nil
+          selectModule(tab)
+        }, settings: { visit = nil; toggleSettings() }) {
+          functionSearch.disabled(editorTitle != nil || (model.settings && editingShortcuts)
+            || model.reading.active || model.imageJob.active || model.wheel.trial.remaining > 0)
         }
       }
   }
@@ -313,7 +368,7 @@ struct Panel: View {
   }
 
   @ViewBuilder private var panelContent: some View {
-    layout.alert(item: $usage) { report in
+    layout.environment(\.featureVisit, visit).alert(item: $usage) { report in
       Alert(
         title: Text("本地记录与占用"), message: Text(report.description),
         dismissButton: .default(Text("知道了")))
@@ -364,6 +419,7 @@ struct Panel: View {
       .environment(\.studio, true)
       .environment(\.clayQuiet, quiet)
       #if PREVIEW_FIXTURES
+        .task { await verifyFeatureNavigation() }
         .onAppear {
           if CommandLine.arguments.contains("--snapshot"), let board = model.history.boards.first {
             if CommandLine.arguments.contains("--board-editor") {
@@ -397,7 +453,14 @@ struct Panel: View {
         model.catalog.preview.clear()
         model.catalog.tabs.clear()
       }
-      .onChange(of: model.query) { _, _ in
+      .onDisappear { visitDismissed() }
+      .onChange(of: model.deck.selected) { _, _ in shelfSelection.removeAll() }
+      .onChange(of: model.query) { old, query in
+        if old.isEmpty && !query.isEmpty && model.tab == .shelf && !model.configuring
+            && !model.settings && !shelfSelection.isEmpty {
+          searchShelf = ShelfMenuRequest(model: model, origin: model.deck.selected, selection: shelfSelection)
+        }
+        if query.isEmpty { searchShelf = nil }
         if !model.query.isEmpty {
           model.clipPreview = nil
           model.shelfPreferences = nil
@@ -413,9 +476,13 @@ struct Panel: View {
         }
       }
       .onExitCommand(perform: exitPanel)
+      .onChange(of: model.configuring) { _, configuring in
+        if configuring || !(model.cycleProfile.editing || model.cycleRules.editing) { windowSettingsOrigin = false }
+      }
       .onChange(of: model.tab) { _, _ in
+        windowSettingsOrigin = false
         if model.tab != .mouse { leaveWheel() }
-        if model.tab != .shelf { model.shelfPreferences = nil }
+        if model.tab != .shelf { model.shelfPreferences = nil; shelfSelection.removeAll() }
         shelfEditor = nil
         filter = ""
         criteria = ClipFilter()
@@ -423,6 +490,86 @@ struct Panel: View {
         confirmClear = false
       }
   }
+  #if PREVIEW_FIXTURES
+    private func verifyFeatureNavigation() async {
+      let args = CommandLine.arguments
+      if args.contains("--snapshot"), args.contains("--fixtures"), args.contains("--edit-return") {
+        try? await Task.sleep(for: .milliseconds(100))
+        let request = ClipRequest(generation: model.historyGeneration, text: filter,
+          criteria: criteria, clockRevision: clockRevision)
+        guard let rows = page?.rows(for: request, entries: model.history.entries), rows.count >= 2,
+          choose(rows[1]) else { exit(200) }
+        let item = rows[1]
+        editCopyAfterMenu(item)
+        try? await Task.sleep(for: .milliseconds(95))
+        guard model.clipEditor != nil, page == nil else { exit(201) }
+        model.clipEditor = nil
+        try? await Task.sleep(for: .milliseconds(120))
+        guard page != nil, selectedRow == 1, selectedClip == item.id else { exit(202) }
+        print("workspace edit=second cancelled selection=second")
+        return
+      }
+      guard args.contains("--snapshot"), args.contains("--fixtures"),
+        let index = args.firstIndex(of: "--feature-visit"), args.indices.contains(index + 1)
+      else { return }
+      let id = args[index + 1]
+      // Exercise only non-mutating destinations with isolated fixture data.
+      guard ["clip.behavior", "shot.save", "awake.launch", "bar.delay", "windows.order",
+             "mouse.axis", "shelf.pdf"].contains(id),
+        let item = Feature.directory.first(where: { $0.id == id }) else { exit(191) }
+      if id == "shelf.pdf" {
+        model.select(.shelf)
+        let files = ["A.png", "B.txt"].map { URL(fileURLWithPath: "/synthetic/" + $0) }
+        model.shelf = Shelf(urls: files)
+        shelfSelection = Set(files)
+      }
+      let query = args.contains("--feature-return") ? "剪贴板" : item.title
+      model.query = query
+      try? await Task.sleep(for: .milliseconds(60))
+      guard matches.contains(where: { $0.id == id }), id != "shelf.pdf" || searchShelf != nil else { exit(192) }
+      openFeature(item)
+      try? await Task.sleep(for: .milliseconds(70))
+      guard canReturnToResults, visit?.item.id == id, model.query.isEmpty else { exit(193) }
+      if id == "shelf.pdf" {
+        guard retryImages == .pdf, !model.imageJob.active, shelfSelection.count == 2 else { exit(194) }
+      }
+      if args.contains("--feature-return") {
+        returnToResults()
+        try? await Task.sleep(for: .milliseconds(60))
+        guard model.query == query, featureSelection == id else { exit(195) }
+      }
+      print("workspace feature=\(id) returned=\(args.contains("--feature-return"))")
+    }
+  #endif
+
+  private var canReturnToResults: Bool {
+    guard let visit, !visit.query.isEmpty, model.query.isEmpty, editorTitle == nil,
+      !model.editingFeedback, !model.imageJob.active, !model.reading.active,
+      !model.wheel.showingEditor, !selecting, !editingShortcuts else { return false }
+    return visit.item.module.map { $0 == model.tab && !model.settings } ?? model.settings
+  }
+
+  private func visitDismissed() {
+    visit = nil
+    retryImages = nil
+  }
+
+  private func returnToResults() {
+    guard canReturnToResults, let visit else { return }
+    restoringFeature = visit.item.id
+    model.query = visit.query
+    functionFocused = true
+    visitDismissed()
+  }
+
+  private func closeWindowEditor() {
+    guard !model.cycleProfile.busy else { return }
+    if model.cycleProfile.editing { model.cycleProfile.close() }
+    else { model.cycleRules.editing = false }
+    if windowSettingsOrigin { selectModule(.windows) }
+    windowSettingsOrigin = false
+  }
+
   private func exitPanel() {
     if model.catalog.collectionPlan != nil {
       model.catalog.collectionPlan = nil
@@ -437,7 +584,7 @@ struct Panel: View {
     {
       if !model.imageJob.running { model.imageJob.close() }
     } else if model.shelfPreferences == .exclusions {
-      model.shelfPreferences = .triggers
+      closeExclusions()
     } else if model.shelfPreferences != nil {
       model.shelfPreferences = nil
     } else if shelfEditor != nil {
@@ -459,9 +606,9 @@ struct Panel: View {
       model.clipEditor = nil
     } else if model.cycleProfile.editing && !model.settings {
       if model.cycleProfile.pending != nil { model.cycleProfile.cancel() }
-      else { model.cycleProfile.close() }
+      else { closeWindowEditor() }
     } else if model.cycleRules.editing && !model.settings {
-      model.cycleRules.editing = false
+      closeWindowEditor()
     } else if model.catalog.tabs.target != nil {
       model.catalog.tabs.clear()
     } else if model.catalog.preview.target != nil {
@@ -470,6 +617,8 @@ struct Panel: View {
       model.query = ""
     } else if model.tab == .capture && !model.settings && model.editingFeedback {
       model.editingFeedback = false
+    } else if canReturnToResults {
+      returnToResults()
     } else if model.settings && privacyOpen {
       privacyOpen = false
     } else if model.settings && editingShortcuts {
@@ -486,11 +635,46 @@ struct Panel: View {
       TextField("搜索功能", text: $model.query, prompt: Text(functionFocused && windowActive ? "搜索功能" : ""))
         .textFieldStyle(.plain).focused($functionFocused)
         .clayPrompt("搜索功能", visible: model.query.isEmpty && !(functionFocused && windowActive))
-        .onSubmit { actions.first?.1() }
+        .onChange(of: model.query) { _, value in
+          featureSelection = restoringFeature
+          restoringFeature = nil
+          if !value.isEmpty { visitDismissed() }
+        }
+        .onKeyPress(keys: [.upArrow, .downArrow]) { press in
+          guard !model.query.isEmpty,
+            (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() != true
+          else { return .ignored }
+          let items = matches
+          guard !items.isEmpty else { return .ignored }
+          let down = press.key == .downArrow
+          let current = items.firstIndex { $0.id == featureSelection } ?? (down ? -1 : items.count)
+          featureSelection = items[(current + (down ? 1 : items.count - 1)) % items.count].id
+          return .handled
+        }
+        .onSubmit {
+          guard (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() != true else { return }
+          let items = matches
+          if let item = items.first(where: { $0.id == featureSelection }) {
+            openFeature(item)
+          } else {
+            featureSelection = items.first?.id
+          }
+        }
         #if PREVIEW_FIXTURES
           .background(ManagementTarget(kind: .search).allowsHitTesting(false))
         #endif
-      if !model.query.isEmpty {
+      if model.query.isEmpty {
+        Button { browsingAll = true } label: {
+          Image(systemName: "list.bullet").frame(width: 18, height: 24)
+        }.buttonStyle(.plain).foregroundStyle(Color.studioDetail)
+          .accessibilityLabel("浏览全部功能").panelHint("浏览全部功能")
+          .popover(isPresented: $browsingAll, arrowEdge: .trailing) {
+            FeatureBrowser(model: model, items: availableFeatures) { item in
+              browsingAll = false
+              Task { @MainActor in openFeature(item) }
+            }.padding(14).frame(width: 436, height: 370)
+          }
+      } else {
         Button {
           model.query = ""
           functionFocused = false
@@ -512,169 +696,103 @@ struct Panel: View {
           .allowsHitTesting(false)
       }
   }
-  var actions: [(String, () -> Void)] {
-    var a: [(String, () -> Void)] = Module.allCases.map { t in (t.rawValue, { selectModule(t) }) }
-    a += [
-      ("全局快捷键 · 按工具查看或修改", { openBindings() }),
-      ("窗口切换设置 · 主题与延时 · 导入导出", {
-        model.select(.windows)
-        model.cycleProfile.open()
-      }),
-      ("登录时打开七巧", { model.openStartup() }),
-    ]
-    if IssueService.endpoint != nil { a.append(("关于七巧 · 问题反馈 · 提交建议", { openFeedback() })) }
-    if model.updater.isSupported {
-      a.append(("软件更新 · 检查更新 · 新版本", { model.openUpdate() }))
+  private var availableFeatures: [Feature] {
+    let items = model.query.isEmpty ? Feature.directory : Feature.search(model.query)
+    return items.filter {
+      ($0.route != .feedback || IssueService.endpoint != nil)
+        && ($0.route != .update || model.updater.isSupported)
     }
-    a += [
-      (
-        "隐私与数据 · 系统权限与本地保存",
-        {
-          model.query = ""
-          model.pasteTarget = nil
-          editingShortcuts = false
-          model.editingStartup = false
-          model.editingUpdate = false
-          model.settings = true
-          privacyOpen = true
-        }
-      ),
-      (
-        "剪贴板 · 不记录这些应用 · 忽略列表",
-        {
-          model.select(.paste)
-          model.editingClipPrivacy = true
-        }
-      ),
-      (
-        "截图完成反馈 · 提示音、触控板触感与通知",
-        {
-          model.select(.capture)
-          model.editingFeedback = true
-        }
-      ),
-      (
-        "滚动长截图",
-        {
-          model.select(.capture)
-          model.longCapture()
-        }
-      ),
-      (
-        "区域截图",
-        {
-          model.select(.capture)
-          model.capture(.area)
-        }
-      ),
-      (
-        "多窗口合成截图",
-        {
-          model.select(.capture)
-          model.capture(.windows)
-        }
-      ),
-      (
-        "屏幕取色 HEX",
-        {
-          model.select(.capture)
-          model.sample()
-        }
-      ),
-      (
-        "识别屏幕二维码",
-        {
-          model.select(.capture)
-          model.capture(.qr)
-        }
-      ),
-      (
-        "截图识字 OCR",
-        {
-          model.select(.capture)
-          model.capture(.text)
-        }
-      ),
-      (
-        "从剪贴板加入文件、文字、图片或链接到暂存架",
-        {
-          model.select(.shelf)
-          model.pasteFiles()
-        }
-      ),
-      (
-        "用剪贴板内容新建暂存架",
-        { model.pasteFiles(to: .new) }
-      ),
-      (
-        "暂存架即时动作 · 收藏、图标与排序",
-        {
-          model.select(.shelf)
-          model.shelfPreferences = .actions
-        }
-      ),
-      (
-        "暂存架自动接收 · 截图与文件夹监控",
-        {
-          model.select(.shelf)
-          model.shelfPreferences = .watch
-        }
-      ),
-      (
-        "暂存架浮窗自动收起 · 拖出与闲置",
-        {
-          model.select(.shelf)
-          model.shelfPreferences = .autoHide
-        }
-      ),
-      (
-        "暂存架拖动唤出 · 忽略应用",
-        {
-          model.select(.shelf)
-          model.shelfPreferences = .exclusions
-        }
-      ),
-      (
-        "暂存架拖动唤出 · Shift、摇动、刘海与屏幕角落",
-        {
-          model.select(.shelf)
-          model.shelfPreferences = .triggers
-        }
-      ),
-      (
-        "在桌面悬浮暂存架",
-        { model.floatShelf(model.deck.selected) }
-      ),
-      (
-        "添加文件到暂存架",
-        {
-          model.select(.shelf)
-          model.pick()
-        }
-      ),
-      (
-        "保持唤醒 30 分钟",
-        {
-          model.select(.awake)
-          model.startPower(30, display: model.power.keepDisplay)
-        }
-      ),
-    ]
-    return a.filter { $0.0.localizedCaseInsensitiveContains(model.query) }
   }
+
+  private var matches: [Feature] {
+    guard !model.query.isEmpty else { return [] }
+    let items = availableFeatures
+    return items.isEmpty ? Feature.directory.filter { $0.id.hasPrefix("module.") } : items
+  }
+
+  private func openFeature(_ item: Feature) {
+    functionFocused = false
+    windowSettingsOrigin = false
+    model.pasteTarget = nil
+    retryImages = nil
+    visit = item.canReturn ? FeatureVisit(item: item, query: model.query) : nil
+    switch item.route {
+    case .settings(let tab): selectModule(tab)
+    case .manage(let tab): model.select(tab)
+    case .quick(let action):
+      model.query = ""
+      model.runFromPreferences(action)
+    case .shortcuts: openBindings()
+    case .startup: model.openStartup()
+    case .update: model.openUpdate()
+    case .feedback: openFeedback()
+    case .privacy:
+      model.query = ""
+      editingShortcuts = false
+      model.editingStartup = false
+      model.editingUpdate = false
+      model.settings = true
+      privacyOpen = true
+    case .ignored: model.select(.paste); model.editingClipPrivacy = true
+    case .shotFeedback: model.select(.capture); model.editingFeedback = true
+    case .pdf, .collage, .convert:
+      let selection = model.tab == .shelf && !model.configuring && !model.settings
+        && model.query.isEmpty && !shelfSelection.isEmpty
+        ? ShelfMenuRequest(model: model, origin: model.deck.selected, selection: shelfSelection) : searchShelf
+      if let request = selection {
+        model.select(.shelf)
+        guard ShelfBrowser.imageBatch(request.files), item.route != .collage || request.files.count >= 2 else {
+          retryImages = item.route
+          return
+        }
+        request.export(in: model, pending: false, output: item.route.composition)
+      } else { model.chooseImages(for: item.route) }
+    case .historyImport, .historyExport, .client, .usage:
+      model.select(.paste)
+      guard !model.historyStorage.restoring, !model.clipMigration.busy else {
+        model.say("历史记录正在处理，请稍后重试"); return
+      }
+      switch item.route {
+      case .client: model.clipMCP.open(model)
+      case .usage: usage = ClipUsage(model.history)
+      case .historyImport:
+        guard !model.historyStorage.locked else { model.say("请先恢复剪贴板存档"); return }
+        model.clipMigration.begin(exporting: false)
+      default:
+        guard model.hasHistoryToExport else { model.say("没有可导出的记录"); return }
+        model.clipMigration.begin(exporting: true, boardID: nil)
+      }
+    case .folder: model.select(.shelf); model.pick()
+    case .importClipboard: model.select(.shelf); model.pasteFiles()
+    case .shelfActions: model.select(.shelf); model.shelfPreferences = .actions
+    case .shelfWatch: model.select(.shelf); model.shelfPreferences = .watch
+    case .shelfHide: model.select(.shelf); model.shelfPreferences = .autoHide
+    case .shelfExclude: model.select(.shelf); model.shelfPreferences = .exclusions
+    case .shelfTrigger: model.select(.shelf); model.shelfPreferences = .triggers
+    case .windowRules: model.select(.windows); model.cycleRules.open()
+    case .windowProfile: model.select(.windows); model.cycleProfile.open()
+    case .halfHour: model.select(.awake); model.startPower(30, display: model.power.keepDisplay)
+    case .wheelButtons, .wheelApps, .wheelDevices:
+      selectModule(.mouse)
+      let wheel = model.wheel
+      guard wheel.trial.remaining == 0 else { model.say("请先结束试滚"); return }
+      if item.route == .wheelButtons { wheel.buttons.editing = true }
+      else if item.route == .wheelApps { wheel.showRules() }
+      else if wheel.enabled || wheel.damagedPreset {
+        model.say("请先恢复系统滚动，再编辑设备规则")
+      } else { wheel.editingDevices = true }
+    }
+  }
+
   @ViewBuilder var content: some View {
     if !model.query.isEmpty {
-      if actions.isEmpty {
-        Text("找不到功能，试试「截图」")
-      } else {
-        ClayScroll {
-          VStack {
-            ForEach(Array(actions.enumerated()), id: \.offset) { _, item in
-              Button(item.0, action: item.1).frame(maxWidth: .infinity, alignment: .leading)
-                .padding(5)
-            }
-          }
-        }.buttonStyle(SoftPress(raised: false))
+      let results = availableFeatures
+      VStack(alignment: .leading, spacing: 8) {
+        if results.isEmpty {
+          Text("没有匹配的功能，按工具浏览").foregroundStyle(Color.studioDetail)
+        }
+        FeatureList(model: model, items: results.isEmpty ? matches : results,
+          highlighted: featureSelection, open: openFeature)
       }
     } else if model.settings && editingShortcuts {
       ShortcutSettings(model: model, focus: shortcutFocus) { leaveBindings() }
@@ -693,6 +811,7 @@ struct Panel: View {
       } else if model.configuring && model.tab != .mouse {
         StudioModule(model: model, manage: {
           model.pasteTarget = nil
+          windowSettingsOrigin = model.tab == .windows
           model.select(model.tab)
         })
       } else if model.reading.active && model.tab != .shelf {
@@ -740,9 +859,9 @@ struct Panel: View {
           if model.tab == .bar && model.catalog.barStorage.blocksList {
             BarStorageRecovery(catalog: model.catalog)
           } else if model.tab == .windows && model.cycleProfile.editing {
-            CycleProfileEditor(model: model) { model.cycleProfile.close() }
+            CycleProfileEditor(model: model, back: closeWindowEditor)
           } else if model.tab == .windows && model.cycleRules.editing {
-            CycleRulePage(model: model)
+            CycleRulePage(model: model, back: closeWindowEditor)
           } else if model.tab == .windows, let row = model.catalog.tabs.target {
             WindowTabPage(model: model, row: row)
           } else if model.tab == .windows, let row = model.catalog.preview.target {
@@ -861,6 +980,13 @@ struct Panel: View {
       }.font(.system(size: 13, weight: .medium)).padding(.horizontal, 13).frame(height: 34)
     }.buttonStyle(SoftPress(selected: primary))
   }
+  @State private var exclusionsFromTrigger = false
+
+  private func closeExclusions() {
+    model.shelfPreferences = exclusionsFromTrigger ? .triggers : nil
+    exclusionsFromTrigger = false
+  }
+
   @ViewBuilder var shelf: some View {
     if model.shelfPreferences != nil {
       if model.shelfPreferences == .actions {
@@ -868,12 +994,19 @@ struct Panel: View {
       } else if model.shelfPreferences == .watch {
         WatchEditor(model: model) { model.shelfPreferences = nil }
       } else if model.shelfPreferences == .autoHide {
-        ShelfAutoHideEditor(settings: model.shelfAutoHide) { model.shelfPreferences = nil }
+        WorkspacePage {
+          WorkspaceGroup("自动收起暂存浮窗") { ShelfHideOptions(hide: model.shelfAutoHide) }
+          Button("完成") { model.shelfPreferences = nil }
+        }.toggleStyle(ClaySwitch())
       } else if model.shelfPreferences == .exclusions {
-        ShelfExclusionEditor(exclusions: model.shelfTriggers.exclusions) { model.shelfPreferences = .triggers }
+        ShelfExclusionEditor(exclusions: model.shelfTriggers.exclusions, finish: closeExclusions)
       } else {
-        ShelfTriggerEditor(settings: model.shelfTriggers, manage: { model.shelfPreferences = .exclusions }) {
-          model.shelfPreferences = nil
+        WorkspacePage {
+          ShelfTriggerOptions(trigger: model.shelfTriggers) {
+            exclusionsFromTrigger = true
+            model.shelfPreferences = .exclusions
+          }
+          Button("完成") { model.shelfPreferences = nil }
         }
       }
     } else if editingShelf {
@@ -906,7 +1039,7 @@ struct Panel: View {
           .disabled(!model.acceptsShelfFiles || model.promiseProgress != nil || model.shelfArchiveBlocked)
       }
     } else {
-      ShelfBrowser(model: model, origin: model.deck.selected).id(model.deck.selected)
+      ShelfBrowser(model: model, origin: model.deck.selected, selected: $shelfSelection).id(model.deck.selected)
     }
   }
   private var emptyShelf: some View {
@@ -1073,6 +1206,15 @@ struct Panel: View {
     if model.pasteTarget == nil { model.copy(item) } else { model.pasteToPrevious(item) }
   }
 
+  private func editCopyAfterMenu(_ item: Clip) {
+    // Let AppKit finish dismissing the tracking menu before replacing its source view.
+    DispatchQueue.main.async {
+      guard model.tab == .paste, !model.configuring, !model.settings, model.query.isEmpty,
+        model.clipEditor == nil, editorTitle == nil, choose(item) else { return }
+      model.clipEditor = ClipEditor(copy: item)
+    }
+  }
+
   @ViewBuilder private func clipActions(_ item: Clip, footer: Bool = false) -> some View {
     if !footer { Button("预览") { choose(item, preview: true) } }
     if model.pasteTarget != nil {
@@ -1086,9 +1228,9 @@ struct Panel: View {
     if !footer || model.pasteTarget != nil { Button("复制") { model.copy(item) } }
     ClipFileMenu(model: model, item: item)
     if ClipImage.supports(item) {
-      Button("编辑图片副本…") { model.clipEditor = ClipEditor(copy: item) }
+      Button("编辑图片副本…") { editCopyAfterMenu(item) }
     } else {
-      Button("编辑副本…") { model.clipEditor = ClipEditor(copy: item) }.disabled(
+      Button("编辑副本…") { editCopyAfterMenu(item) }.disabled(
         !ClipDraft.supports(item))
     }
     if model.alwaysPlain {
@@ -1101,7 +1243,10 @@ struct Panel: View {
       BoardDestinations(model: model, item: item)
     }
     Button("复制纯文本") { model.plain(item) }.disabled(!item.hasTextRepresentation)
-    Button("加入粘贴队列") { model.queue.enqueue(item.id) }
+    Button("加入连续粘贴") {
+      model.queue.enqueue(item.id)
+      model.runFromPreferences(.pasteStack)
+    }
     Divider()
     Button("删除这条记录", role: .destructive) {
       removal = ClipRemoval([item], includePinned: true)
@@ -1250,14 +1395,6 @@ struct Panel: View {
     return true
   }
 
-  @ViewBuilder private var resumeRecording: some View {
-    if !model.recording {
-      Button("恢复记录") { model.setRecording(true) }
-        .buttonStyle(PanelAction(primary: true))
-        .disabled(model.historyStorage.locked || model.historyStorage.restoring)
-    }
-  }
-
   var paste: some View {
     let request = ClipRequest(
       generation: model.historyGeneration, text: filter, criteria: criteria,
@@ -1305,20 +1442,12 @@ struct Panel: View {
           HStack {
             if let next = model.history.entries.first(where: { $0.id == model.queue.ids.first }) {
               clipDrop
-              PasteQueueMenu(model: model)
               Text(next.title).lineLimit(1).foregroundStyle(Color.clayCaption)
-              Spacer()
-              Button("复制下一条") { model.nextCopy() }
-                .contextMenu {
-                  Button("按原格式复制下一条") { model.nextCopy(format: .original) }
-                }
-              Button("确认已粘贴") { model.confirmNextPaste() }.disabled(model.queue.prepared == nil)
             } else {
               Text("队列已完成")
-              Spacer()
             }
-            Button("撤销出队") { model.queue.undo() }.disabled(model.queue.completed.isEmpty)
-            Button("结束队列") { model.collectingCopies = false; model.queue = PasteQueue() }
+            Spacer()
+            Button("连续粘贴…") { model.runFromPreferences(.pasteStack) }
           }
         }
         if model.history.entries.isEmpty {
@@ -1361,18 +1490,35 @@ struct Panel: View {
               }
               if !model.note.isEmpty {
                 Text(model.note).font(.callout).lineLimit(1).help(model.note)
-              } else if let resume = model.resumeTime {
-                Text("记录暂停至 " + resume.formatted(date: .omitted, time: .shortened))
-                  .foregroundStyle(Color.clayCaption).lineLimit(1)
               } else if model.pasteTarget == nil {
-                Text("复制后，在目标应用按 ⌘V").font(.callout).lineLimit(1)
+                Text("⇧↩ 纯文本　⌘C 复制").font(.callout).lineLimit(1)
               }
               Spacer()
               if let active {
+                if active.size <= 64 * 1024, let draft = ClipDraft(active), !draft.isColor,
+                  draft.isLink || draft.text.contains(where: \.isNewline) {
+                  Button(draft.isLink ? "整理链接" : "合并为一行") {
+                    guard choose(active), let editor = ClipEditor(copy: active) else { return }
+                    if !draft.isLink, case .text(let copy) = editor { copy.edits.apply(.singleLine) }
+                    model.clipEditor = editor
+                  }.fixedSize().panelHint("预览并编辑副本，原记录不变")
+                }
+                if ClipDraft.supports(active) || ClipImage.supports(active) {
+                  Button("编辑副本") {
+                    if choose(active) { model.clipEditor = ClipEditor(copy: active) }
+                  }.fixedSize().panelHint("编辑副本，保留原记录")
+                }
                 if cards {
                   Menu("更多") { clipActions(active, footer: true) }
-                    .clayMenu().fixedSize().panelHint("编辑、收藏板、粘贴队列和删除")
+                    .clayMenu().fixedSize().panelHint("编辑、收藏板、连续粘贴和删除")
                     .accessibilityLabel("所选记录的更多操作")
+                }
+                if active.hasTextRepresentation {
+                  Button(model.pasteTarget == nil ? "复制纯文本" : "粘贴纯文本") {
+                    guard choose(active) else { return }
+                    if model.pasteTarget == nil { model.plain(active) }
+                    else { model.pasteToPrevious(active, format: .plain) }
+                  }.fixedSize().panelHint("仅使用文字，去除格式 ⇧↩")
                 }
                 Button { choose(active, preview: true) } label: {
                   Label("预览", systemImage: "eye")
@@ -1465,7 +1611,8 @@ struct Panel: View {
         selecting = false
         page = nil
         selectedRow = 0
-        selectedClip = nil
+        // An editor replaces the results view. Restore by identity after the query reloads.
+        if model.clipEditor == nil { selectedClip = nil }
       }
       .task(id: request) {
         guard request.generation == model.historyGeneration, !Task.isCancelled else { return }
@@ -1474,7 +1621,9 @@ struct Panel: View {
           request.text == filter, request.criteria == criteria
         {
           let rows = result?.rows(for: request, entries: model.history.entries) ?? ClipRows()
-          selectedRow = (model.clipPreview?.id ?? selectedClip).flatMap { id in rows.firstIndex { $0.id == id } } ?? 0
+          let restored = (model.clipPreview?.id ?? selectedClip).flatMap { id in rows.firstIndex { $0.id == id } }
+          selectedRow = restored ?? 0
+          if restored == nil { selectedClip = nil }
           page = result
           #if PREVIEW_FIXTURES
             if CommandLine.arguments.contains("--snapshot"), CommandLine.arguments.contains("--clip-end"),
@@ -1521,7 +1670,21 @@ struct Panel: View {
         : wheel.trial.remaining > 0 ? "试滚中，打开开关即可保留"
         : wheel.changedPreset && !wheel.damagedPreset ? "设置未保存"
         : wheel.enabled ? (wheel.rules.allowlist ? "仅指定应用" : "已开启") : "使用系统滚动"
-      StudioRow("滚轮增强", state) {
+      StudioRow("滚轮增强", state + " · 不改变触控板方向") {
+        @Bindable var settings = wheel
+        Menu {
+          Section("退出七巧后恢复默认") {
+            Toggle("模拟触控板滚动（试验）", isOn: $settings.phaseTrial)
+            Toggle("保留高精度滚轮的细微移动", isOn: $settings.precisionWheel)
+          }
+        } label: {
+          Label("滚动兼容性", systemImage: "slider.horizontal.3")
+        }.clayMenu().fixedSize().disabled(wheel.trial.remaining > 0)
+        #if !QIQIAO_STORE
+          Button("设备与脚本…") { showingMouseExtras = true }
+            .disabled(wheel.trial.remaining > 0)
+            .sheet(isPresented: $showingMouseExtras) { MouseExtras(buttons: wheel.buttons) }
+        #endif
         Toggle("滚轮增强", isOn: Binding(
           get: { wheel.enhancementRequested },
           set: { enabled in
@@ -1534,8 +1697,10 @@ struct Panel: View {
           .labelsHidden().toggleStyle(ClaySwitch(hideLabel: true)).disabled(!wheel.enhancementRequested && (wheel.damagedPreset || !wheelAuthorized))
           .panelHint(wheel.trial.remaining > 0 ? "保留试滚设置" : wheel.enabled ? "恢复系统滚动" : "开启滚轮增强")
       }.padding(.horizontal, 16).padding(.vertical, 12).workspaceSurface()
+      .featureTarget(.mouseOptions)
+      HStack(spacing: 10) { wheelRules }
       HStack(alignment: .top, spacing: 14) {
-        WorkspaceGroup("滚动方向与手感") {
+        WorkspaceGroup("滚动方向与手感", target: .scrolling) {
           wheelAxes
         }.frame(minWidth: 0, maxWidth: .infinity)
         WorkspaceGroup(wheel.trial.remaining > 0 ? "在这里试滚" : "滚动预览") {
@@ -1549,13 +1714,11 @@ struct Panel: View {
           }
         }.frame(minWidth: 0, maxWidth: .infinity)
       }.fixedSize(horizontal: false, vertical: true)
-      if !wheel.damagedPreset && (wheel.enabled || wheelAuthorized) {
+      if !wheel.damagedPreset && (wheel.enabled || wheelAuthorized), !wheelHint(wheel).isEmpty {
         Text(wheelHint(wheel)).font(.callout).foregroundStyle(Color.studioDetail)
           .fixedSize(horizontal: false, vertical: true)
       }
-      WorkspaceGroup("应用、设备与按键") {
-        HStack(spacing: 14) { wheelRules }
-      }
+
     }
   }
 
@@ -1630,9 +1793,12 @@ struct Panel: View {
       wheel.editingDevices = true
     }.disabled(wheel.enabled || wheel.damagedPreset)
       .help(wheel.enabled ? "请先恢复系统滚动，再编辑设备规则" : "按鼠标型号和连接方式设置滚轮")
-    action(wheel.buttons.enabled ? "按键映射中" : "鼠标按键") {
+    action("中键与侧键") {
       wheel.buttons.editing = true
     }.disabled(wheel.trial.remaining > 0)
+    Text(wheel.buttons.damaged ? "配置异常" : wheel.buttons.enabled ? "已开启"
+      : wheel.buttons.rules.isEmpty ? "已关闭" : "已保存，需重新开启")
+      .font(.callout).foregroundStyle(Color.studioDetail)
 
   }
 
@@ -1660,18 +1826,11 @@ struct Panel: View {
     if wheel.waitingForMouseTool { return "其他鼠标增强工具退出后会自动恢复。关闭上方开关可取消。" }
     if let message = wheel.recovery { return message }
     if !wheel.enabled && !wheelAuthorized {
-      if AppEnvironment.sandboxed { return "可先设置规则。沙盒可能限制滚轮控制，授权后仍需试滚。" }
+      if AppEnvironment.sandboxed { return "可先设置规则。请允许七巧使用辅助功能，再试滚确认是否生效。" }
       return "在辅助功能中允许七巧，找不到时点「＋」添加。授权后需手动试滚。"
     }
-    if wheel.enabled, let feedback = wheel.lastFeedback {
-      let device = wheel.lastWheelDevice.map { $0 + " · " } ?? ""
-      let note = wheel.trial.remaining > 0 ? " · 离开或超时将恢复" :
-        wheel.deviceProfiles.isEmpty ? "" : " · 休眠后需重新试滚"
-      return "上次滚轮 · " + device + feedback.message + note
-    }
-    if wheel.enabled && !wheel.deviceProfiles.isEmpty {
-      let source = wheel.lastWheelDevice ?? "未匹配设备 · 保留系统滚动"
-      return source + (wheel.trial.remaining > 0 ? " · 离开面板或超时将恢复" : " · 应用规则优先 · 休眠后需重新试滚")
+    if wheel.enabled && !wheel.deviceProfiles.isEmpty && wheel.trial.remaining == 0 {
+      return "使用按设备设置的滚轮时，唤醒电脑后请重新试滚。"
     }
     if wheel.trial.remaining > 0 {
       return "离开面板或倒计时结束将恢复系统滚动 · 点保留后可切换到其他应用"
@@ -1679,7 +1838,7 @@ struct Panel: View {
     if wheel.rules.allowlist {
       return wheel.enabled ? "仅列表内的前台应用生效 · 其他应用使用系统滚动" : "尚未开启 · 开启后仅对列表内的前台应用生效"
     }
-    return wheel.enabled ? "关闭滚轮增强即可恢复系统滚动。" : "反向和平滑设置尚未生效。请打开上方「滚轮增强」，或先试滚 10 秒。"
+    return wheel.enabled ? "" : "反向和平滑设置尚未生效。请打开上方「滚轮增强」，或先试滚 10 秒。"
   }
   private func confirmCollection(_ plan: BarCollectPlan) {
     let catalog = model.catalog

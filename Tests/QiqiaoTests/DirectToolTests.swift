@@ -193,7 +193,10 @@ import Testing
       title: $0, source: "unit", size: $0.utf8.count)
   }
   model.history.entries = clips
-  let session = PickerSession(model: model, target: nil, copy: { _, _ in Issue.record("unexpected copy"); return nil }) {
+  let board = NSPasteboard.withUniqueName()
+  defer { board.releaseGlobally() }
+  let session = PickerSession(model: model, target: nil, copy: { _, _ in Issue.record("unexpected copy"); return nil },
+    progress: QueueProgress(board: board, listen: { _ in nil })) {
     Issue.record("unexpected close")
   }
   await session.refresh(session.request)
@@ -207,6 +210,7 @@ import Testing
     windowNumber: 0, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
   #expect(session.handle(add))
   #expect(model.queue.ids == [clips[0].id] && session.index == 1)
+  #expect(session.queueMode && board.string(forType: .string) == nil)
   session.filter.pinned = true
   #expect(session.handle(add))
   await session.refresh(session.request)
@@ -608,4 +612,158 @@ import Testing
   #expect(session.renaming == nil && model.history.entries[1].nickname == "新名称")
   #expect(model.history.entries.map(\.id) == clips.map(\.id))
   #expect(model.history.entries[1].parts == clips[1].parts)
+}
+
+@MainActor @Test func clipboardHistoryAndQueueShareRecordsWithoutImplicitEnqueue() async throws {
+  let model = Model()
+  let clips = ["first", "second"].map {
+    Clip(parts: [[NSPasteboard.PasteboardType.string.rawValue: Data($0.utf8)]],
+      title: $0, source: "unit", size: $0.utf8.count)
+  }
+  model.history.entries = clips
+  var copies = 0
+  let board = NSPasteboard.withUniqueName()
+  defer { board.releaseGlobally() }
+  let session = PickerSession(model: model, target: nil, copy: { _, _ in copies += 1; return 1 },
+    progress: QueueProgress(board: board, listen: { _ in nil })) {}
+  await session.refresh(session.request)
+  try #require(session.rows.map(\.id) == clips.map(\.id))
+  session.setQueueMode(true)
+  #expect(model.queue.ids.isEmpty)
+  session.use(1)
+  session.use(0)
+  session.use(1)
+  #expect(copies == 0 && session.active)
+  #expect(model.queue.ids == [clips[1].id, clips[0].id, clips[1].id])
+  session.setQueueMode(false)
+  #expect(!model.collectingCopies && !session.progress.active)
+  model.history.entries = [clips[0]]
+  #expect(model.queue.ids == [clips[0].id])
+  await session.refresh(session.request)
+  session.use(0)
+  #expect(copies == 1 && !session.active)
+  #expect(Feature.search("剪贴板历史").first?.shortcutAction == .pasteList)
+  #expect(Feature.search("粘贴队列").first?.shortcutAction == .pasteStack)
+}
+
+@MainActor @Test func mouseSettingsStayInWorkspace() {
+  for id in ["mouse.axis", "mouse.compatibility", "mouse.extras"] {
+    guard let feature = Feature.directory.first(where: { $0.id == id }),
+      case .settings(.mouse) = feature.route else {
+      Issue.record("Missing in-window destination for \(id)")
+      continue
+    }
+    #expect(feature.target == (id == "mouse.axis" ? .scrolling : .mouseOptions))
+    #expect(feature.canReturn)
+  }
+}
+
+@MainActor @Test func fourSelectionsWaitForStartAndAdvanceInOrder() async throws {
+  _ = NSApplication.shared
+  let board = NSPasteboard.withUniqueName()
+  defer { board.releaseGlobally() }
+  board.setString("old", forType: .string)
+  let model = Model()
+  let clips = ["A", "B", "C", "D"].map {
+    Clip(parts: [[NSPasteboard.PasteboardType.string.rawValue: Data($0.utf8)]],
+      title: $0, source: "unit", size: 1)
+  }
+  model.history.entries = clips
+  var paste: (@MainActor () -> Void)?
+  let progress = QueueProgress(board: board, listen: { callback in
+    paste = callback
+    return { paste = nil }
+  }, focus: { { true } })
+  let session = PickerSession(model: model, target: nil, progress: progress) {}
+  await session.refresh(session.request)
+  session.setQueueMode(true)
+  #expect(board.string(forType: .string) == "old")
+  let order = [2, 1, 3, 0]
+  session.click(clips[0])
+  session.click(clips[0])
+  #expect(model.queue.ids.isEmpty)
+  session.cards = true
+  let enter = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+    timestamp: 0, windowNumber: 0, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+    isARepeat: false, keyCode: 36))
+  let second = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+    timestamp: 0, windowNumber: 0, context: nil, characters: "2", charactersIgnoringModifiers: "2",
+    isARepeat: false, keyCode: 19))
+  #expect(session.handle(enter))
+  #expect(model.queue.ids.isEmpty && !session.executing)
+  #expect(session.handle(second))
+  #expect(model.queue.ids == [clips[1].id])
+  #expect(session.handle(second))
+  #expect(model.queue.ids.isEmpty && session.batch == nil)
+  for i in order { session.click(clips[i]) }
+  #expect(board.string(forType: .string) == "old" && !progress.active && paste == nil)
+  session.startQueue()
+  #expect(session.executing)
+  progress.pause()
+  #expect(!progress.active && paste == nil && progress.pauseReason != nil)
+  board.clearContents()
+  board.setString("other", forType: .string)
+  progress.reconcile(model)
+  #expect(model.queue.prepared == nil && model.queue.completed.isEmpty)
+  #expect(progress.pauseReason?.contains("剪贴板") == true)
+  progress.resume(model)
+  #expect(progress.active && progress.pauseReason == nil)
+  board.clearContents()
+  board.setString("outside", forType: .string)
+  progress.reconcile(model)
+  #expect(!progress.active && model.queue.prepared == nil && paste == nil)
+  #expect(board.string(forType: .string) == "outside")
+  progress.resume(model)
+  #expect(model.history.entries.map(\.id) == clips.map(\.id))
+  for i in order {
+    try #require(board.string(forType: .string) == clips[i].title)
+    try #require(progress.active && paste != nil)
+    paste?()
+    try await Task.sleep(for: .milliseconds(240))
+  }
+  #expect(model.queue.ids.isEmpty && model.queue.completed == order.map { clips[$0].id })
+  #expect(!progress.active && paste == nil)
+  session.editQueue()
+  model.queue = PasteQueue()
+  session.use(0)
+  session.use(1)
+  let revision = model.queue.revision
+  model.queue.move(from: 1, to: 0, expected: revision)
+  model.queue.move(from: 0, to: 1, expected: revision)
+  #expect(model.queue.ids == [clips[1].id, clips[0].id])
+  #expect(board.string(forType: .string) == "A")
+  session.startQueue()
+  #expect(board.string(forType: .string) == "B")
+  paste?()
+  session.setQueueMode(false)
+  try await Task.sleep(for: .milliseconds(230))
+  #expect(model.queue.ids.count == 2 && paste == nil)
+  model.queue = PasteQueue()
+  session.setQueueMode(true)
+  session.use(0)
+  session.use(1)
+  session.startQueue()
+  paste?()
+  board.clearContents()
+  board.setString("external", forType: .string)
+  try await Task.sleep(for: .milliseconds(240))
+  #expect(!progress.active && board.string(forType: .string) == "external")
+  #expect(model.queue.ids == [clips[0].id, clips[1].id])
+}
+
+@MainActor @Test func queueKeepsBottomFreeOnEitherDisplay() {
+  for screen in [CGRect(x: -1440, y: -190, width: 1440, height: 850),
+                 CGRect(x: 0, y: 60, width: 1920, height: 990)] {
+    let item = Clip(parts: [[NSPasteboard.PasteboardType.string.rawValue: Data("demo".utf8)]],
+      title: "demo", source: "unit", size: 4)
+    let size = CGSize(width: 780, height: 304)
+    let full = ClipPicker.placement(in: screen, size: size, top: true)
+    let mini = ClipPicker.placement(in: screen, size: size, top: true, queueCount: 12)
+    let preview = ClipPicker.previewFrame(item, above: full, in: screen, below: true)
+    let input = CGRect(x: screen.minX, y: screen.minY, width: screen.width, height: 260)
+    #expect(mini.height == 288)
+    #expect(screen.contains(full) && screen.contains(mini) && screen.contains(preview))
+    #expect(!full.intersects(input) && !mini.intersects(input))
+    #expect(preview.height > 0 && preview.maxY < full.minY)
+  }
 }

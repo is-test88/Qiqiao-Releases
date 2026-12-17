@@ -78,7 +78,7 @@ import AppKit
         matched = false
       }
       let now = ContinuousClock.now
-      guard now < deadline else { return "尚未确认退出，请到应用中检查保存提示" }
+      guard now < deadline else { return "若应用还在运行，请检查是否有保存提示" }
       do {
         try await Task.sleep(
           until: min(deadline, now.advanced(by: .milliseconds(100))),

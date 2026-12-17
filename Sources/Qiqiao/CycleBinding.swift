@@ -15,7 +15,7 @@ struct CycleBinding: Equatable, Sendable {
       case .invalid: "请使用 A–Z 中的单个大写字母，每个字母只能绑定一次"
       case .damaged: "无法读取窗口切换按键设置，已保留原数据"
       case .newer: "窗口切换按键设置来自新版七巧，请升级后再试"
-      case .write: "未能确认窗口切换按键设置已保存"
+      case .write: "请检查窗口切换快捷键是否已保存"
       }
     }
   }

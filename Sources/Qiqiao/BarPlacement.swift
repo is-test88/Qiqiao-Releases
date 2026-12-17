@@ -158,11 +158,9 @@ extension Model {
     }
     let initialMode = divider.mode
     guard AXIsProcessTrusted(), CGPreflightPostEventAccess() else {
-      divider.orderUnconfirmed = true
-      if restoring == nil { say("排列图标需要开启辅助功能权限") }
+      if restoring == nil && !onReveal { say("排列图标需要开启辅助功能权限") }
       return
     }
-    if restoring == nil { divider.orderUnconfirmed = true }
     let revealing = onReveal || restoring == .expanded
     divider.scheduleArrangement(delay: .milliseconds(revealing ? 60 : 400)) { [weak self] in
       guard let self, catalog.barLibrary.revision == revision else { return }
@@ -171,7 +169,7 @@ extension Model {
       }
       guard !Task.isCancelled, catalog.barLibrary.revision == revision else { return }
       guard BarBoundary.idle, !divider.movingStatusItem else {
-        if restoring == nil { say("已保留分组，鼠标或键盘正在使用，暂未排列") }
+        if restoring == nil && !onReveal { say("图标尚未排好，请松开按键后再试") }
         return
       }
       let orderOnly = !grouped && divider.mode == .off
@@ -201,10 +199,9 @@ extension Model {
       @MainActor func stop(line: Int = #line) {
         placementLog.notice("Order unconfirmed at checkpoint \(line), moves=\(moves)")
         guard !Task.isCancelled, !onReveal || divider.automaticExpansion else { return }
-        divider.orderUnconfirmed = true
-        guard restoring == nil else { return }
+        guard restoring == nil && !onReveal else { return }
         if !compact && divider.privateMode == .collapsed { divider.showPrivateItems() }
-        say("未能完成排序，请确保菜单栏可见，或按住 ⌘ 手动拖动图标")
+        say("图标没排好，可按住 ⌘ 拖动调整")
       }
       var attaching = 0
       scan: while !Task.isCancelled {
@@ -268,7 +265,9 @@ extension Model {
         let order = items.map(\.bundle)
         let target = BarPlacement.ordered(items, rules: rules, owner: owner).map(\.bundle)
         if order == target {
-          divider.orderUnconfirmed = !expected.isSubset(of: items.map(\.pid))
+          if !expected.isSubset(of: items.map(\.pid)) {
+            placementLog.notice("Some expected menu items were unavailable during placement")
+          }
           let index = order.firstIndex(of: owner) ?? -1
           placementLog.notice("Order matched: count=\(order.count), ownerIndex=\(index), moves=\(moves)")
           if compact { return }
@@ -298,10 +297,9 @@ extension Model {
             guard divider.mode == .collapsed else { stop(); return }
             if statusClick == .menu { useBarPopover = false; clickForBar = true }
           }
-          say(grouped ? "已按顺序排列并收起" : "已排列菜单栏图标")
+          say(grouped ? "已收起" : "已排列图标")
           return
         }
-        divider.orderUnconfirmed = true
         let currentIndex = order.firstIndex(of: owner) ?? -1
         let wantedIndex = target.firstIndex(of: owner) ?? -1
         placementLog.notice("Order mismatch: count=\(order.count), ownerIndex=\(currentIndex), expected=\(wantedIndex)")

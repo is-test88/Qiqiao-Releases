@@ -212,10 +212,6 @@ enum PasteAnchor<Handle: Equatable>: Equatable {
     }
     return false
   }
-  var stillFocused: Bool {
-    !lostForeground && Self.sessionActive && app.isActive
-      && Self.focused(pid, picker: focus.requiresForeground) == focus
-  }
   var pid: pid_t { app.processIdentifier }
 }
 

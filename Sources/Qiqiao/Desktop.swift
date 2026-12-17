@@ -3,6 +3,34 @@ import Observation
 import UniformTypeIdentifiers
 
 extension NSRunningApplication {
+  @MainActor func requestVisibility(hidden: Bool, for row: Target) -> Bool {
+    func matches() -> Bool {
+      guard !Task.isCancelled, !isTerminated, processIdentifier == row.pid,
+        let launch = row.launched, processStartDate == launch,
+        (bundleIdentifier ?? "") == row.bundle,
+        let live = NSRunningApplication(processIdentifier: row.pid), live.isEqual(self)
+      else { return false }
+      return true
+    }
+    guard matches() else { return false }
+    if hidden ? hide() : unhide() { return true }
+    #if QIQIAO_STORE
+      return false
+    #else
+      // AppKit can decline cross-app visibility changes even for a regular app.
+      // Use only existing AX access and leave confirmation to WindowReceipt.
+      guard !AppEnvironment.sandboxed, AXIsProcessTrusted(), activationPolicy == .regular,
+        row.pid != getpid(), matches() else { return false }
+      let element = AXUIElementCreateApplication(row.pid)
+      var settable = DarwinBoolean(false)
+      let key = kAXHiddenAttribute as CFString
+      guard AXUIElementSetMessagingTimeout(element, 0.2) == .success,
+        AXUIElementIsAttributeSettable(element, key, &settable) == .success,
+        settable.boolValue, matches() else { return false }
+      return AXUIElementSetAttributeValue(element, key, hidden ? kCFBooleanTrue : kCFBooleanFalse) == .success
+    #endif
+  }
+
   // Launch Services may omit dates for Finder, standalone tools and menu extras. Keep the process incarnation
   // check both when enumerating and immediately before sending a press.
   var processStartDate: Date? {
@@ -235,7 +263,8 @@ actor Desktop {
         guard let element = self.activeWindow(row), !Task.isCancelled, input?.current != false else { return false }
         return AXUIElementSetAttributeValue(
           element, key as CFString, desired ? kCFBooleanTrue : kCFBooleanFalse) == .success
-      }, read: { input?.current == false ? nil : self.state(row, key) })
+      }, read: { input?.current == false ? nil : self.state(row, key) },
+      retryMissing: { (action == .minimize || action == .restore) && input?.current != false })
   }
   func attachVisibleWindows(_ rows: [Target]) -> [Target] {
     guard !Task.isCancelled else { return [] }
@@ -597,7 +626,7 @@ actor Desktop {
               live.isEqual(app), (live.bundleIdentifier ?? "") == row.bundle
             else { return nil }
             return live.isHidden
-          }, request: { operation == .hide ? app.hide() : app.unhide() })
+          }, request: { app.requestVisibility(hidden: operation == .hide, for: row) })
         message = result.message(hidden: operation == .hide)
       default:
         let result = await desktop.change(operation, row: row)
@@ -912,11 +941,11 @@ actor Desktop {
           else { return }
           model.select(.windows)
           model.reveal()
-          model.say("未确认应用切到前台，请重新选择")
+          model.say("如果没有切到目标应用，请重新选择")
         case .unconfirmed:
           model.select(.windows)
           model.reveal()
-          model.say("应用已打开，未确认目标窗口获得焦点，请重新选择")
+          model.say("已打开应用。若窗口不对，请重新选择")
         case .superseded: break
         }
       }
@@ -1008,12 +1037,12 @@ actor Desktop {
   func suspendForSessionChange() {
     closeDevices()
     if (enabled || waitingForMouseTool) && !deviceProfiles.isEmpty {
-      restore("会话已暂停，请重新试滚以启用设备规则")
+      restore("按设备设置的滚轮已暂停，请重新试滚")
     }
     #if !QIQIAO_STORE
     buttons.tools.stop()
     #endif
-    if buttons.enabled { buttons.stop("会话已暂停，请重新开启按键映射") }
+    if buttons.enabled { buttons.stop("按键映射已暂停，请重新开启") }
   }
   func yieldToMouseTool() {
     if enabled {
@@ -1057,6 +1086,30 @@ actor Desktop {
   private var buffer = WheelBuffer()
   private var motionFlags: CGEventFlags = []
   private var pulse: CADisplayLink?
+  private var pulseFrame = CGRect.null
+  private var motionClock = WheelClock()
+
+  func displaysChanged() {
+    if pulse != nil { resetMotion() }
+  }
+
+  private func followDisplay() -> Bool {
+    if pulse != nil && pulseFrame.isInfinite { return true }
+    let point = NSEvent.mouseLocation
+    if pulse != nil && pulseFrame.contains(point) { return true }
+    let screens = NSScreen.screens
+    guard let screen = screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main
+    else { resetMotion(); return false }
+    pulse?.invalidate()
+    let receiver = FrameTarget()
+    receiver.wheel = self
+    let link = screen.displayLink(target: receiver, selector: #selector(FrameTarget.frame(_:)))
+    pulseFrame = screens.count == 1 ? .infinite : screen.frame
+    pulse = link
+    link.add(to: .main, forMode: .common)
+    return true
+  }
+
   @MainActor private final class FrameTarget: NSObject {
     weak var wheel: Wheel?
     @objc func frame(_ sender: CADisplayLink) {
@@ -1138,6 +1191,8 @@ actor Desktop {
     }
     pulse?.invalidate()
     pulse = nil
+    pulseFrame = .null
+    motionClock = WheelClock()
     buffer = WheelBuffer()
     motionFlags = []
     motionProfile = nil
@@ -1283,22 +1338,11 @@ actor Desktop {
     motionProfile = selected
     motionApp = app
     motionFlags = flags
-    if pulse == nil {
-      let point = NSEvent.mouseLocation
-      guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main else {
-        resetMotion()
-        return false
-      }
-      let receiver = FrameTarget()
-      receiver.wheel = self
-      let link = screen.displayLink(target: receiver, selector: #selector(FrameTarget.frame(_:)))
-      pulse = link
-      link.add(to: .main, forMode: .common)
-    }
+    guard followDisplay() else { return false }
     report(.routed(origin, reversed: (selected.vertical && delta.y != 0)
       || (selected.horizontal && delta.x != 0), smoothed: true))
-    buffer.add(x: delta.x, y: delta.y, target: target, at: ProcessInfo.processInfo.systemUptime,
-               mouse: globalDistance ? event : nil, multiplier: mode.multiplier, tuning: selected.tuning)
+    buffer.add(x: delta.x, y: delta.y, target: target, at: motionClock.sample(ProcessInfo.processInfo.systemUptime),
+               mouse: globalDistance ? event : nil, multiplier: mode.multiplier, tuning: selected.tuning, feel: selected.feel)
     return true
   }
   private func tick() {
@@ -1308,14 +1352,16 @@ actor Desktop {
       resetMotion()
       return
     }
-    guard let motionProfile, motionApp == nil || motionApp == foreground() else {
+    // destination() already reads the frontmost PID. Avoid a second workspace
+    // lookup on every frame when application rules are enabled.
+    let target = destination()
+    guard let motionProfile, motionApp == nil || motionApp?.pid == target?.foreground else {
       resetMotion()
       return
     }
-    guard checkOutput(true) else { return }
-    let target = destination()
+    guard checkOutput(true), followDisplay() else { return }
     let delta = buffer.take(
-      target: target, at: ProcessInfo.processInfo.systemUptime, feel: motionProfile.feel,
+      target: target, at: motionClock.sample(ProcessInfo.processInfo.systemUptime), feel: motionProfile.feel,
       tuning: motionProfile.tuning)
     if delta.x != 0 || delta.y != 0 {
       guard let event = PixelScrollEvent.make(

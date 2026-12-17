@@ -8,7 +8,7 @@ struct WatchEditor: View {
   @State private var picker: UUID?
   @State private var validation: Task<Void, Never>?
 
-  private let scope = "只接收该目录新增文件，不含子目录，本次运行有效。已收引用按暂存架设置保存。"
+  private let scope = "只收集该文件夹新增的文件，不含子文件夹。退出七巧后停止收集，已收文件按暂存架设置保留。"
 
   @Environment(\.studio) private var studio
 

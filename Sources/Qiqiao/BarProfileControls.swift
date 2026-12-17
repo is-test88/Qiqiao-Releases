@@ -14,9 +14,15 @@ extension Catalog {
     panel.allowedContentTypes = [.propertyList]
     panel.allowsMultipleSelection = true
     panel.message = "一次最多 8 个七巧或兼容的分组文件。只读取应用分组。导入的方案遵循当前分组保存设置。"
+    let revision = barLibrary.revision
     choosingBarFile = true
     defer { choosingBarFile = false }
-    guard panel.runModal() == .OK, model.tab == .bar else { return false }
+    guard panel.runModal() == .OK else { return false }
+    guard model.tab == .bar, !model.settings, model.query.isEmpty, !model.divider.arranging,
+      !barStorage.blocksList, barLibrary.revision == revision else {
+      model.say("分组或页面已变化，请重新导入")
+      return false
+    }
     do {
       try barLibrary.load(panel.urls)
       reloadLayout()
@@ -75,14 +81,14 @@ extension Catalog {
     do {
       try barLibrary.clear(request, backup: url)
       reloadLayout()
-      model.say("已校验备份并清空当前列表分组")
+      model.say("已备份并清空当前分组")
       return true
     } catch BarLibrary.ClearError.stale {
       model.say(expired)
     } catch let error as POSIXError where error.code == .EEXIST {
       model.say("文件已存在，未覆盖、未清空。请换个文件名")
     } catch {
-      model.say("备份写入或校验失败，未清空。请换用新的可写文件")
+      model.say("备份失败，分组已保留。请换个位置保存")
     }
     return false
   }
@@ -95,6 +101,10 @@ extension Catalog {
     choosingBarFile = true
     defer { choosingBarFile = false }
     guard panel.runModal() == .OK, let url = panel.url else { return }
+    guard model.tab == .bar, !model.settings, model.query.isEmpty, barLibrary.layouts.selected == profile else {
+      model.say("布局或页面已变化，请重新导出")
+      return
+    }
     do {
       try BarLibrary.save(profile.rules, to: url)
       model.say("已导出「\(profile.name)」")
@@ -207,5 +217,95 @@ struct BarEntryChoices: View {
         edit(.always, revision: revision) { $0.removing(bundle: bundle) }
       }
     }
+  }
+}
+
+struct BarLayoutMenu: View {
+  let model: Model
+  private var catalog: Catalog { model.catalog }
+  @State private var removal: BarProfiles.Profile?
+  @State private var removalRevision: UUID?
+
+  private func current(_ revision: UUID) -> Bool {
+    guard model.configuring, model.tab == .bar, model.query.isEmpty,
+      !catalog.barStorage.blocksList, !catalog.choosingBarFile,
+      !model.divider.arranging, catalog.barLibrary.revision == revision else {
+      model.say("分组已变化或正在处理，请重新选择")
+      return false
+    }
+    return true
+  }
+
+  private func apply() {
+    catalog.reloadLayout()
+    if model.divider.mode != .off { model.arrangeStatusItems() }
+  }
+
+  var body: some View {
+    let library = catalog.barLibrary
+    let layouts = library.layouts
+    let revision = library.revision
+    return Menu("布局") {
+      Button("撤销上次分组更改") {
+        guard current(revision) else { return }
+        catalog.barLibrary.undo()
+        apply()
+      }.disabled(!library.canUndo)
+      if !layouts.profiles.isEmpty {
+        Menu("切换布局") {
+          ForEach(layouts.profiles) { profile in
+            Button((profile.id == layouts.selected?.id ? "✓ " : "") + profile.name) {
+              guard current(revision) else { return }
+              catalog.barLibrary.change { _ = $0.select(profile.id) }
+              apply()
+            }
+          }
+        }
+      }
+      Button("将当前分组存为新布局") {
+        guard current(revision) else { return }
+        let rules = layouts.selected?.rules ?? catalog.rules
+        catalog.barLibrary.change { _ = $0.add(name: "我的分组", rules: rules) }
+        apply()
+      }.disabled(layouts.profiles.count >= BarLibrary.maxLayouts)
+      Button("导入布局…") {
+        guard current(revision) else { return }
+        if catalog.importLayouts(model), model.divider.mode != .off { model.arrangeStatusItems() }
+      }.disabled(layouts.profiles.count >= BarLibrary.maxLayouts)
+      if let selected = layouts.selected {
+        Button("导出当前布局…") {
+          if current(revision) { catalog.exportLayout(selected, model: model) }
+        }
+        Divider()
+        if let request = library.pendingClear {
+          Button("备份并清空分组…") {
+            guard current(revision) else { return }
+            if catalog.clearLayout(request, model: model) { model.divider.refreshVisibility() }
+          }
+        }
+        Button("删除当前布局…", role: .destructive) {
+          guard current(revision) else { return }
+          removalRevision = revision
+          removal = selected
+        }
+      }
+    }.clayMenu().fixedSize()
+      .disabled(model.divider.arranging || catalog.choosingBarFile)
+      .alert("删除当前布局？", isPresented: Binding(
+        get: { removal != nil }, set: { if !$0 { removal = nil } }), presenting: removal
+      ) { selected in
+        Button("删除布局", role: .destructive) {
+          guard let revision = removalRevision, current(revision),
+            catalog.barLibrary.layouts.selected == selected else { return }
+          catalog.barLibrary.change { profiles in
+            profiles.remove(selected.id)
+            if let first = profiles.profiles.first { _ = profiles.select(first.id) }
+          }
+          apply()
+        }
+        Button("取消", role: .cancel) {}
+      } message: { selected in
+        Text("将移除「" + selected.name + "」并使用剩余的首个布局。没有其他布局时恢复空分组。可从布局菜单撤销。")
+      }
   }
 }

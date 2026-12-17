@@ -11,8 +11,8 @@ import Foundation
       switch self {
       case .unexpectedType: "无法读取已存的滚轮预设，原数据已保留"
       case .invalidPreset: "预设无法完整保存，请检查滚轮设置"
-      case .write: "未能确认滚轮预设已保存"
-      case .clear: "未能确认滚轮预设已清除"
+      case .write: "请检查滚轮设置是否已保存"
+      case .clear: "请检查滚轮设置是否已清除"
       }
     }
   }

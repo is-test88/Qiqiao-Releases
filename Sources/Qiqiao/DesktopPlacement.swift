@@ -44,7 +44,7 @@ extension DesktopSnapshot {
           result[i].placement = .offScreen
           result[i].detail = "仅屏外 · \(indices.count) 个窗口"
         } else {
-          result[i].detail = "窗口位置未确认"
+          result[i].detail = "窗口位置未知"
         }
         continue
       }

@@ -216,7 +216,7 @@ extension MouseButtonDriver: MouseButtonInput {}
       return
     }
     guard environment.permitted() else {
-      message = "系统未允许辅助功能或发送事件，按键映射未开启"
+      message = "请在系统设置中允许七巧使用辅助功能，再开启按键映射"
       return
     }
     guard
@@ -228,7 +228,7 @@ extension MouseButtonDriver: MouseButtonInput {}
       return
     }
     enabled = true
-    message = "本次运行开启，完成编辑后在其他应用中使用"
+    message = "编辑完成后即可在其他应用中使用，退出七巧后需重新开启"
   }
 
   func stop(_ reason: String = "已恢复系统鼠标按键") {

@@ -95,32 +95,32 @@
             }, staged: { [weak self] receipt in await self?.stage(receipt) })
           rows[0].result = result
           progress = 1
-          status = "服务已返回结果，未自动复制链接"
+          status = "请查看分享结果，链接需手动复制"
         } catch {
-          let reason = (error as? CloudRequest.Failure)?.errorDescription ?? "未能确认分享，请检查网络及服务端"
-          status = Task.isCancelled ? "已停止等待，远端可能仍保留副本或分享" : reason
+          let reason = (error as? CloudRequest.Failure)?.errorDescription ?? "请先到云端检查分享结果，再决定是否重试"
+          status = Task.isCancelled ? "已停止等待，云端可能仍保留副本或分享" : reason
           rows[0].note = status
-          if rows[0].result.detail == "等待服务确认" { rows[0].result.detail = "未确认完成" }
+          if rows[0].result.detail == "等待服务确认" { rows[0].result.detail = "请到云端查看结果" }
         }
       }
     }
     private func stage(_ receipt: CloudReceipt) {
       rows[0].result = receipt
-      status = "副本已上传，正在请求分享权限"
+      status = "副本已上传，正在设置分享权限"
     }
     func revoke(_ id: UUID) {
       guard !busy, let index = rows.firstIndex(where: { $0.id == id }),
         let undo = rows[index].result.undo
       else { return }
-      status = "正在请求撤销"
+      status = "正在撤销分享"
       progress = 0
       job = Task {
         defer { job = nil }
         do {
           try await undo()
-          rows[index].result = CloudReceipt(detail: "服务已确认撤销")
+          rows[index].result = CloudReceipt(detail: "已撤销分享")
           status = "不会收回已下载的副本"
-        } catch { status = "撤销未确认，已保留原记录，请在服务端检查" }
+        } catch { status = "已保留记录，请到云端检查是否已撤销" }
       }
     }
   }
@@ -160,7 +160,7 @@
                 } message: {
                   Text(
                     batch.files[0].path + "\n" + input.access + "\n" + destination
-                      + "\n远端可能保留副本。撤销所需的凭据仅在内存保留至撤销、清除记录或退出。")
+                      + "\n云端可能保留副本。撤销分享、清除记录或退出七巧后，将清除本机的撤销凭据。")
                 }
             }.disabled(cloud.busy)
           }
@@ -184,7 +184,7 @@
                 Button("取消", role: .cancel) {}
               }
           }
-          Text(copied.isEmpty ? "退出后记录与撤销凭据清空。未提供撤销按钮时，请到服务端管理。" : copied).font(.caption)
+          Text(copied.isEmpty ? "退出七巧后分享记录将清空。没有撤销按钮时，请到云端管理。" : copied).font(.caption)
           ForEach(cloud.rows) { row in
             VStack(alignment: .leading, spacing: 5) {
               Text(row.time.formatted() + " · " + row.provider.rawValue + " · " + row.name).bold()
@@ -201,7 +201,7 @@
                       model.markCopy(version: version)
                       copied = "已复制 " + row.name + " 的链接"
                     } else {
-                      copied = "剪贴板已变化，未确认复制"
+                      copied = "剪贴板已变化，请检查链接或重新复制"
                     }
                   }
                 }
@@ -216,7 +216,7 @@
       }.alert(item: $remove) { row in
         let delete = row.provider == .s3 || row.provider == .imgur
         return Alert(
-          title: Text(delete ? "删除远端对象？" : "撤销分享并保留云端副本？"),
+          title: Text(delete ? "删除云端文件？" : "撤销分享并保留云端副本？"),
           message: Text(row.provider.rawValue + " · " + row.name),
           primaryButton: .destructive(Text("确认撤销")) { cloud.revoke(row.id) },
           secondaryButton: .cancel())

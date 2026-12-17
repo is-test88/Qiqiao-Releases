@@ -208,3 +208,24 @@ private actor WindowChangeActor {
   }
   #expect(await task.value.isEmpty)
 }
+
+@Test func windowAnimationRequiresFreshConfirmationAfterMissingReads() async {
+  for desired in [true, false] {
+    var states: [Bool?] = [desired, nil, nil, desired, desired]
+    var requests = 0
+    let result = await WindowChange.perform(
+      initial: !desired, desired: desired, request: { requests += 1; return true },
+      read: { states.removeFirst() }, retryMissing: { true }, wait: { _, _ in })
+    #expect(result == .confirmed && requests == 1 && states.isEmpty)
+  }
+}
+
+@Test func windowAnimationStopsOnNewInputOrPersistentLoss() async {
+  for allowed in [false, true] {
+    var reads = 0
+    let result = await WindowChange.perform(
+      initial: true, desired: false, request: { true }, read: { reads += 1; return nil },
+      retryMissing: { allowed }, wait: { _, _ in })
+    #expect(result == .stale && reads == (allowed ? 4 : 1))
+  }
+}

@@ -5,6 +5,7 @@ struct ClipBatchView: View {
   let rows: ClipRows
   let request: ClipRequest
   let ready: Bool
+  let postQueueAction: () -> Void
   let paste: ((Clip) -> Void)?
   let close: () -> Void
   let organized: (([Clip]) -> Void)?
@@ -25,12 +26,14 @@ struct ClipBatchView: View {
 
   init(
     model: Model, rows: ClipRows, request: ClipRequest, ready: Bool,
-    initialSelection: ClipBatch = ClipBatch(), anchor: UUID? = nil, end: UUID? = nil, organized: (([Clip]) -> Void)? = nil, paste: ((Clip) -> Void)? = nil, close: @escaping () -> Void
+    initialSelection: ClipBatch = ClipBatch(), anchor: UUID? = nil, end: UUID? = nil, organized: (([Clip]) -> Void)? = nil, paste: ((Clip) -> Void)? = nil,
+    queued: (() -> Void)? = nil, close: @escaping () -> Void
   ) {
     self.model = model
     self.rows = rows
     self.request = request
     self.ready = ready
+    self.postQueueAction = queued ?? { model.runFromPreferences(.pasteStack) }
     self.paste = paste
     self.close = close
     self.organized = organized
@@ -62,7 +65,9 @@ struct ClipBatchView: View {
         return
       case .enqueue:
         selected.enqueue(into: &model.queue)
-        model.say("已按列表顺序加入 \(selected.count) 条")
+        close()
+        postQueueAction()
+        return
       case .change(let action):
         var next = model.history
         let count = try selected.apply(action, to: &next)
@@ -145,7 +150,7 @@ struct ClipBatchView: View {
       Text("已选 \(batch.count) / \(rows.count)").monospacedDigit().font(.callout)
       Spacer(minLength: 0)
       Group {
-        Button("加入队列") { run(.enqueue) }
+        Button("加入连续粘贴") { run(.enqueue) }
         Menu("收藏") {
           Button("加星标") { run(.change(.star(true))) }
           Button("取消星标") { run(.change(.star(false))) }
@@ -154,7 +159,7 @@ struct ClipBatchView: View {
           ForEach(model.history.boards) { board in
             Button("移到「\(board.name)」") { run(.change(.move(board.id))) }
           }
-          Button("移到未分组收藏") { run(.change(.move(nil))) }
+          Button("移到未归类收藏") { run(.change(.move(nil))) }
         }.clayMenu().fixedSize()
         Button("删除…", action: requestDeletion).disabled(batch.removable == 0)
           .help("⌫ 确认删除未收藏记录")

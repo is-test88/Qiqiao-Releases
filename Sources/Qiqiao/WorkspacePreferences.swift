@@ -48,15 +48,15 @@ extension Module {
     case .windows: .green
     }
   }
-  var entry: (action: QuickAction, label: String, hint: String) {
+  var primaryAction: QuickAction {
     switch self {
-    case .bar: (.findBar, "查找图标", "按名称或拼音查找菜单栏中的图标。")
-    case .paste: (.pasteList, "打开剪贴板", "从屏幕底部选取记录，按空格展开阅读。")
-    case .capture: (.area, "区域截图", "框选后直接标注，回车复制，⌘E 继续编辑。")
-    case .awake: (.awake, "选择时长", "在菜单栏直接开始或停止，也可以指定结束时间。")
-    case .shelf: (.shelf, "显示暂存架", "把文件拖进浮窗，切换应用后再拖出去。")
-    case .mouse: (.mouse, "打开滚动控制", "调整鼠标滚轮，不改变触控板的滚动方向。")
-    case .windows: (.windows, "查找窗口", "输入窗口标题或应用名称，回车切换。")
+    case .bar: .findBar
+    case .paste: .pasteList
+    case .capture: .area
+    case .awake: .awake
+    case .shelf: .shelf
+    case .mouse: .mouse
+    case .windows: .windows
     }
   }
   var management: String {
@@ -114,7 +114,7 @@ struct StudioModule: View {
       }
       Button(action: manage) {
         HStack {
-          Text(tab.management).font(WorkspaceType.row)
+          Text(tab == .bar ? "浏览全部图标与分组" : tab.management).font(WorkspaceType.row)
           Spacer()
           Image(systemName: "chevron.right").font(.caption.bold())
         }.padding(.horizontal, 16).frame(height: 42).contentShape(Rectangle())
@@ -129,7 +129,21 @@ struct StudioModule: View {
   private func option(_ title: String, isOn value: Binding<Bool>) -> some View {
     StudioRow(title) { Toggle(title, isOn: value).labelsHidden() }
   }
-  private var clipboard: some View {
+  private func clipboardTitle(_ name: String, _ action: QuickAction) -> String {
+    name + (model.shortcut.bindings[action].map { "  " + $0.label } ?? "")
+  }
+
+  @ViewBuilder private var clipboard: some View {
+    HStack {
+      Button(clipboardTitle("剪贴板历史", .pasteList)) { model.runFromPreferences(.pasteList) }
+        .buttonStyle(ClayButton(primary: true))
+        .panelHint("打开快速列表，点按记录即可复制")
+      let count = model.queue.ids.count
+      Button(clipboardTitle(count == 0 ? "连续粘贴" : "连续粘贴（\(count)）", .pasteStack)) {
+        model.runFromPreferences(.pasteStack)
+      }.panelHint("从历史选取多条内容，按顺序粘贴")
+      Text("在历史中选取多条，按顺序粘贴").font(.callout).foregroundStyle(Color.studioDetail)
+    }
     ClipboardBehavior(model: model) {
       manage()
       model.editingClipPrivacy = true
@@ -138,7 +152,14 @@ struct StudioModule: View {
 
   private var capture: some View {
     Group {
-      WorkspaceGroup("截图方式 · 本次运行") {
+      HStack(spacing: 8) {
+        ForEach([QuickAction.area, .shotLong, .ocr, .color], id: \.self) { action in
+          Button(action.title) { model.runFromPreferences(action) }
+            .panelHint(action.purpose)
+        }
+        Spacer()
+      }
+      WorkspaceGroup("截图方式 · 退出七巧后重置", target: .capture) {
         StudioRow("框选尺寸") {
           Picker("选区尺寸", selection: $model.shotOptions.preset) {
             ForEach(ShotOptions.Preset.allCases, id: \.self) { Text($0.rawValue) }
@@ -154,7 +175,14 @@ struct StudioModule: View {
         Divider()
         option("自动识别指针下的窗口", isOn: $model.shotOptions.snap)
         Divider()
+        option("选区添加透明阴影", isOn: $model.shotOptions.shadow)
+        Divider()
         option("窗口截图保留阴影", isOn: $model.shotOptions.windowShadow)
+        Divider()
+        HStack {
+          Button("恢复默认选项") { model.shotOptions = ShotOptions() }
+          if model.lastShot != nil { Button("忘记上次区域") { model.lastShot = nil } }
+        }
         Divider()
         StudioRow("提示音、触感与通知") {
           Button("设置…") { model.editingFeedback = true }
@@ -165,36 +193,26 @@ struct StudioModule: View {
   }
   private var shelf: some View {
     @Bindable var trigger = model.shelfTriggers
-    @Bindable var hide = model.shelfAutoHide
     return Group {
       if model.shelfArchiveBlocked || trigger.exclusions.invalid {
         StudioRow(model.shelfArchiveBlocked ? "暂存架存档不可用" : "忽略列表异常，拖动唤出已暂停") {
           Button(model.shelfArchiveBlocked ? "查看存档" : "检查忽略列表") {
             manage()
-            if !model.shelfArchiveBlocked { model.shelfPreferences = .triggers }
+            if !model.shelfArchiveBlocked { model.shelfPreferences = .exclusions }
           }
         }
       }
-      WorkspaceGroup("拖动时唤出") {
-        HStack(spacing: 26) {
-          ShelfCornerScreen(corner: $trigger.corner)
-          VStack(spacing: 10) {
-            option("摇动指针", isOn: $trigger.shake)
-            if trigger.shake {
-              StudioScale(name: "摇动灵敏度", labels: ["稳重", "标准", "灵敏"], index: $trigger.sensitivity)
-            }
-            option("按住 Shift", isOn: $trigger.shift)
-          }
-        }
-        if NSScreen.screens.contains(where: { $0.safeAreaInsets.top > 0 }) || trigger.notch {
-          option("停在刘海下方", isOn: $trigger.notch)
-        }
-        Button("拖动时忽略的应用…") {
-          manage()
-          model.shelfPreferences = .triggers
-        }
+      HStack {
+        Button("拼图…") { model.chooseImages(for: .collage) }
+        Button("图片转 PDF…") { model.chooseImages(for: .pdf) }
+        Button("转换格式…") { model.chooseImages(for: .convert) }
+        Text("可缩放，导出副本时移除拍摄信息").font(.callout).foregroundStyle(Color.studioDetail)
       }
-      WorkspaceGroup("暂存架浮窗") {
+      ShelfTriggerOptions(trigger: trigger) {
+        manage()
+        model.shelfPreferences = .exclusions
+      }
+      WorkspaceGroup("暂存架浮窗", target: .shelf) {
         if !model.shelfArchiveBlocked {
           HStack(spacing: 10) {
             Button { model.runFromPreferences(.shelf) } label: {
@@ -206,11 +224,7 @@ struct StudioModule: View {
           }
         }
         if !model.shelfArchiveBlocked { Divider() }
-        option("拖出最后一项后自动收起", isOn: $hide.afterCopy)
-        Text("闲置多久后收起").fontWeight(.medium)
-        let delays = [0, 15, 60, 300]
-        StudioScale(name: "闲置多久后收起", labels: ["关闭", "15 秒", "1 分钟", "5 分钟"],
-          index: Binding(get: { delays.firstIndex(of: hide.delay) ?? 0 }, set: { hide.delay = delays[$0] }))
+        ShelfHideOptions(hide: model.shelfAutoHide)
         Button("自动接收文件夹中的新文件（仅本次）…") {
           manage()
           model.shelfPreferences = .watch
@@ -229,6 +243,9 @@ struct StudioModule: View {
           manage()
           model.cycleProfile.open()
         }
+        #if PREVIEW_FIXTURES
+          .background(ManagementTarget(kind: .appearanceOpen).allowsHitTesting(false))
+        #endif
         Divider()
         Button("切换时跳过的应用和窗口…") {
           manage()
@@ -239,7 +256,7 @@ struct StudioModule: View {
   }
 }
 
-private struct ShelfCornerScreen: View {
+struct ShelfCornerScreen: View {
   @Binding var corner: Int
   private let names = ["关闭", "左上角", "右上角", "左下角", "右下角"]
 

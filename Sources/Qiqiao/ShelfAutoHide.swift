@@ -50,37 +50,16 @@ import SwiftUI
   }
 }
 
-struct ShelfAutoHideEditor: View {
-  @Bindable var settings: ShelfAutoHide
-  let finish: () -> Void
+struct ShelfHideOptions: View {
+  @Bindable var hide: ShelfAutoHide
 
   var body: some View {
-    VStack(spacing: 10) {
-      HStack {
-        Label("自动收起暂存浮窗", systemImage: "rectangle.compress.vertical").font(.headline)
-        Spacer()
-        Text(settings.afterCopy || settings.delay > 0 ? "更改立即生效" : "自动收起已关闭")
-          .font(.system(size: 12))
-        Button("完成", action: finish).buttonStyle(ClayButton(primary: true))
-      }
-      HStack {
-        Toggle("拖出最后一项后收起", isOn: $settings.afterCopy).toggleStyle(ClaySwitch())
-        Spacer()
-        Text("取消拖动或对方未接收时，浮窗会保留。").font(.system(size: 12))
-      }.clayRow()
-      HStack(spacing: 14) {
-        Label("闲置后收起", systemImage: "timer")
-        ClaySegments(values: ShelfAutoHide.delays, selection: $settings.delay) { seconds in
-          switch seconds {
-          case 0: "关闭"
-          case 15: "15 秒"
-          default: "\(seconds / 60) 分钟"
-          }
-        }.accessibilityElement(children: .contain).accessibilityLabel("闲置后收起")
-      }.clayRow()
-      Text("拖出的文件原件保留在原处。固定的架不会自动收起。")
-        .font(.system(size: 12)).frame(maxWidth: .infinity, alignment: .leading)
-    }
-    .padding(.horizontal, 12).foregroundStyle(Color.ink)
+    Toggle("拖出最后一项后自动收起", isOn: $hide.afterCopy)
+    Text("闲置多久后收起").fontWeight(.medium)
+    let delays = ShelfAutoHide.delays
+    StudioScale(name: "闲置多久后收起", labels: ["关闭", "15 秒", "1 分钟", "5 分钟"],
+      index: Binding(get: { delays.firstIndex(of: hide.delay) ?? 0 }, set: { hide.delay = delays[$0] }))
+    Text("固定的架不会自动收起。取消拖动或对方未接收时，浮窗会保留。")
+      .font(.callout).foregroundStyle(Color.secondary)
   }
 }

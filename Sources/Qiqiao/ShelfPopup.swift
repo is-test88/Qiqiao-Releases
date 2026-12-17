@@ -110,6 +110,14 @@ struct ShelfPopup: View {
               .background(Color.studioAccent.opacity(0.09), in: RoundedRectangle(cornerRadius: 8)).overlay { ShelfDrag(model: model, origin: id, urls: files, accesses: page.shelf.accesses, onDrag: onDrag) }
           }
           Spacer()
+          if ShelfBrowser.imageBatch(files) {
+            if files.count > 1 {
+              imageButton("拼图", files, revision, .collage)
+            } else {
+              imageButton("转换格式", files, revision, .convert)
+            }
+            imageButton("转 PDF", files, revision, .pdf)
+          }
           actions(files, label: "操作 · \(files.count) 项")
         }
       }.frame(maxWidth: .infinity, maxHeight: .infinity).padding(12).foregroundStyle(Color.primary)
@@ -125,6 +133,22 @@ struct ShelfPopup: View {
           }
         }
     }
+  }
+
+  private func imageButton(_ label: String, _ files: [URL], _ revision: UUID,
+                           _ route: Feature.Route) -> some View {
+    Button(label) {
+      guard model.deck.fileRevision == revision, model.acceptsShelfFiles,
+        !model.shelfActionRunner.busy, !model.shelfTrash.busy,
+        let page = model.deck.pages.first(where: { $0.id == id }),
+        page.shelf.chosen(selection) == files else {
+        status.report("文件已变化或正在处理，请重新选择"); return
+      }
+      manage()
+      guard model.deck.selected == id, model.tab == .shelf, !model.configuring,
+        model.shelf.chosen(Set(files)) == files, model.acceptsShelfFiles else { return }
+      model.imageJob.begin(files, shelf: model.shelf, output: route.composition)
+    }.buttonStyle(PanelAction()).disabled(!model.acceptsShelfFiles)
   }
 
   private func quickAction(_ symbol: String, _ title: String, _ action: ShelfAction,

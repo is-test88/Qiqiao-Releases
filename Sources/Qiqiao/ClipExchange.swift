@@ -11,9 +11,9 @@ struct ClipExchangePass: Sendable {
   var skipped = 0
 
   enum Failure: String, LocalizedError {
-    case board = "分组已变化，请重新选择"
+    case board = "收藏板已变化，请重新选择"
     case invalid = "共享包不符合单组格式，未导入"
-    case large = "单条记录过大或共享目录超过容量，请另选分组或目录"
+    case large = "单条记录过大或共享目录超过容量，请另选收藏板或目录"
     var errorDescription: String? { rawValue }
   }
 
@@ -158,18 +158,18 @@ struct ClipExchangeView: View {
         Text("正在同步「" + running.name + "」").font(.headline)
         Button("停止同步") { sync.stop() }
       } else {
-        Picker("共享分组", selection: $selected) {
-          Text("选择一个分组").tag(UUID?.none)
+        Picker("共享收藏板", selection: $selected) {
+          Text("选择一个收藏板").tag(UUID?.none)
           ForEach(boards) { Text($0.name).tag(Optional($0.id)) }
         }
-        if boards.isEmpty { Text("请先在左侧新建一个分组") }
+        if boards.isEmpty { Text("请先在左侧新建一个收藏板") }
         HStack {
           Button("选择专用同步文件夹…") {
             let picker = NSOpenPanel()
             picker.canChooseDirectories = true
             picker.canChooseFiles = false
             picker.canCreateDirectories = true
-            picker.message = "每个分组使用独立文件夹。可选已下载的 iCloud 云盘或团队同步目录。"
+            picker.message = "每个收藏板使用独立文件夹。可选已下载的 iCloud 云盘或团队同步目录。"
             if picker.runModal() == .OK { folder = picker.url }
           }
           Text(folder?.path ?? "尚未选择").lineLimit(2).truncationMode(.middle)

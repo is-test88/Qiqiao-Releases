@@ -31,7 +31,7 @@ struct MouseButtonRules: Codable, Equatable, Sendable {
       case .limit: "最多可设 1024 条鼠标按键规则"
       case .damaged: "无法读取鼠标按键规则，已保留原设置"
       case .newer: "鼠标按键规则来自新版七巧，请升级后再试"
-      case .write: "未能确认鼠标按键规则已保存，请检查设置"
+      case .write: "请检查按键设置是否已保存"
       }
     }
   }

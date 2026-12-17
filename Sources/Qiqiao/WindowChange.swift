@@ -39,6 +39,7 @@ enum WindowChange: Equatable, Sendable {
   // on that actor and never transfer the handle to a polling task.
   static func perform(
     initial: Bool, desired: Bool, request: () -> Bool, read: () -> Bool?,
+    retryMissing: () -> Bool = { false },
     isolation: isolated (any Actor)? = #isolation,
     now: () -> ContinuousClock.Instant = { .now },
     wait: (isolated (any Actor)?, Duration) async throws -> Void = { _, delay in
@@ -55,6 +56,7 @@ enum WindowChange: Equatable, Sendable {
 
     // AX can acknowledge a request before completing the animation, or
     // transiently show the requested value and then snap back.
+    var missingBudget = 3
     var matched = false
     while !Task.isCancelled {
       let remaining = now().duration(to: deadline)
@@ -68,7 +70,13 @@ enum WindowChange: Equatable, Sendable {
       guard !Task.isCancelled else { return .cancelled }
       // A synchronous accessibility read can itself run past the deadline.
       guard now() <= deadline else { return .timedOut }
-      guard let state else { return .stale }
+      guard let state else {
+        // The Dock animation can temporarily block AX reads. Never resend the action.
+        guard missingBudget > 0, retryMissing() else { return .stale }
+        missingBudget -= 1
+        matched = false
+        continue
+      }
       if matched && state == desired { return .confirmed }
       matched = state == desired
     }
@@ -89,13 +97,13 @@ enum WindowChange: Equatable, Sendable {
       switch action {
       case .minimize: "窗口已处于最小化状态"
       case .restore: "窗口未最小化"
-      default: "已处于目标状态，无需操作"
+      default: "无需更改"
       }
-    case .stale: "无法确认原窗口状态，请刷新查看"
+    case .stale: "窗口可能已变化，请刷新列表"
     case .denied: "应用未接受“" + action.rawValue + "”，请检查窗口状态后重试"
-    case .timedOut: "尚未确认“" + action.rawValue + "”，请刷新查看"
-    case .cancelled: "已停止检查窗口状态"
-    case .unavailable: "当前无法核对窗口状态，请检查辅助功能权限或刷新后重试"
+    case .timedOut: "请刷新列表，查看“" + action.rawValue + "”是否生效"
+    case .cancelled: "请刷新列表查看结果"
+    case .unavailable: "请刷新列表，或检查七巧的辅助功能权限"
     }
   }
 }

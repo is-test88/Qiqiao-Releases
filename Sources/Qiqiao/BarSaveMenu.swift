@@ -9,7 +9,7 @@ private enum BarSaveAction: String, Identifiable {
   var message: String {
     switch self {
     case .enable:
-      "包括始终隐藏组、应用名称、标识、顺序和当前方案。存档和加密密钥保存在本机七巧数据目录。修改立即保存，重开七巧自动恢复。"
+      "包括始终隐藏组、应用名称、标识、顺序和当前方案。分组自动加密保存在这台 Mac 上，下次打开七巧时恢复。"
     case .remove:
       "当前列表保留到退出，之后的修改不再保存。不会删除你另行导出的文件。"
     case .discard:

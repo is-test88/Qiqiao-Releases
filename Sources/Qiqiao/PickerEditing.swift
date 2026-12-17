@@ -136,7 +136,7 @@ struct PickerEntryForm: View {
         Button("取消") { session.work = nil }
         Button("保存") {
           if !session.saveEntry(text, renaming: nil) {
-            problem = "请检查空白、重复内容、1 MiB 上限或分组状态"
+            problem = "请检查空白、重复内容、1 MiB 上限或收藏板状态"
           }
         }.buttonStyle(ClayButton(primary: true)).keyboardShortcut(.return, modifiers: .command)
       }
@@ -203,8 +203,8 @@ struct PickerFilterForm: View {
             Text(name.isEmpty ? "来源未知" : name).tag(Optional(name))
           }
         }
-        Picker("分组", selection: $draft.boardID) {
-          Text("全部分组及未分组").tag(UUID?.none)
+        Picker("收藏板", selection: $draft.boardID) {
+          Text("全部收藏板及未归类").tag(UUID?.none)
           ForEach(session.model.history.boards) { Text($0.name).tag(Optional($0.id)) }
         }
         Toggle("只看已固定", isOn: $draft.pinned)

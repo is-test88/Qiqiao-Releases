@@ -81,8 +81,6 @@ final class Popup: NSPanel {
   }
   let switcher = WindowCycle()
   let clipPicker = ClipPicker()
-  let clipStack = ClipStack()
-  private let controls = ToolControls()
   private var toolNotice: ShotResultPanel { model.toolNotice }
   private let menuShot = MenuShot()
   var status: NSStatusItem?
@@ -263,8 +261,6 @@ final class Popup: NSPanel {
     model.hide = { [weak self] in self?.dismiss() }
     model.hideForShot = { [weak self] keepWorkspace in
       self?.clipPicker.dismiss()
-      self?.clipStack.dismiss()
-      self?.controls.close()
       self?.toolNotice.prepareForCapture()
       self?.model.pasteTarget = nil
       guard let self, panel.isVisible, !panel.isMiniaturized else { return }
@@ -345,30 +341,10 @@ final class Popup: NSPanel {
       // Only the in-panel command needs to get out of the capture.
       let keepWorkspace = !model.invokingFromPreferences
       switcher.cancel()
-      if action != .pasteList && action != .pasteStack { clipPicker.dismiss() }
+      if action != .pasteList && action != .pasteStack && action != .advanceStack { clipPicker.dismiss() }
       switch action {
-      case .advanceStack:
-        guard panel.attachedSheet == nil, !model.clipMigration.busy, !model.historyStorage.restoring else { return }
-        model.expireHistory()
-        clipStack.advance(model)
-      case .pasteStack:
-        guard panel.attachedSheet == nil, !model.clipMigration.busy else { return }
-        model.expireHistory()
-        let item = clipPicker.selection
-        if clipPicker.visible && item == nil { return }
-        clipPicker.dismiss()
-        clipStack.toggle(model, adding: item)
-      case .pasteList:
-        guard panel.attachedSheet == nil, !model.clipMigration.busy else { return }
-        if clipPicker.toggleOff() { return }
-        model.expireHistory()
-        model.pasteTask?.cancel()
-        clipStack.dismiss()
-        clipPicker.present(model, target: model.invokingFromPreferences || UserDefaults.standard.bool(forKey: HistoryLifetime.copyKey) ? nil : capturePasteTarget(.picker)) { [weak self] in
-          guard let self else { return }
-          self.model.configure(.paste)
-          self.show()
-        }
+      case .advanceStack, .pasteStack, .pasteList:
+        openClipboard(action)
       case .shotWindow: model.capture(.window, keepWorkspace: keepWorkspace)
       case .shotWindows: model.capture(.windows, keepWorkspace: keepWorkspace)
       case .shotScreen: model.capture(.screen, keepWorkspace: keepWorkspace)
@@ -785,29 +761,35 @@ final class Popup: NSPanel {
           let module = Module(rawValue: CommandLine.arguments[i + 1] == "截图取色" ? "截图" : CommandLine.arguments[i + 1]) {
           model.configure(module)
         }
+        if CommandLine.arguments.contains("--feature-results") { model.query = "长图" }
+        if CommandLine.arguments.contains("--feature-missing") { model.query = "未匹配的任务" }
+        if CommandLine.arguments.contains("--feature-images") {
+          model.select(.shelf)
+          model.shelf = Shelf(urls: ["封面.png", "第二页.png"].map { URL(fileURLWithPath: "/tmp/" + $0) })
+        }
+        if CommandLine.arguments.contains("--quick-power") { model.configure(.awake) }
+        if CommandLine.arguments.contains("--quick-wheel") { model.configure(.mouse) }
         let snapshotView: NSView
         let editorReading = EditorReading()
         let colorBoard =
           CommandLine.arguments.contains("--editor-color")
           ? NSPasteboard.withUniqueName() : nil
         let pinStudy = CommandLine.arguments.contains("--editor-pin")
-        if CommandLine.arguments.contains("--shelf-trash-review") {
+        if CommandLine.arguments.contains("--feature-browser") {
+          let card = NSHostingView(rootView: FeatureBrowser(model: model, items: Feature.directory, open: { _ in })
+            .padding(14).frame(width: 436, height: 370).background(Color.studioCanvas))
+          panel.contentView = card
+          panel.setContentSize(card.fittingSize)
+          panel.center()
+          panel.orderFrontRegardless()
+          snapshotView = card
+        } else if CommandLine.arguments.contains("--shelf-trash-review") {
           let files = ["设计稿/封面.png", "归档/封面.png", "草稿/项目提案.pdf"].map {
             URL(fileURLWithPath: "/示例/七巧工作坊/" + $0, isDirectory: false)
           }
           let card = NSHostingView(rootView: ShelfTrashView(urls: files, cancel: {}, confirm: {}))
           panel.contentView = card
           panel.setContentSize(card.fittingSize)
-          panel.center()
-          panel.orderFrontRegardless()
-          snapshotView = card
-        } else if CommandLine.arguments.contains("--quick-power") || CommandLine.arguments.contains("--quick-wheel") {
-          let item: Module = CommandLine.arguments.contains("--quick-power") ? .awake : .mouse
-          let size = QuickControls.size(item)
-          let card = NSHostingView(rootView: QuickControls(model: model, item: item, manage: {}, close: {})
-            .frame(width: size.width, height: size.height))
-          panel.contentView = card
-          panel.setContentSize(size)
           panel.center()
           panel.orderFrontRegardless()
           snapshotView = card
@@ -914,11 +896,26 @@ final class Popup: NSPanel {
           }
           if let clip = model.history.entries.last { model.history.file(clip, in: board.id) }
           if CommandLine.arguments.contains("--picker-queue") {
+            if let arg = CommandLine.arguments.first(where: { $0.hasPrefix("--queue-boards=") }),
+              let count = Int(arg.dropFirst("--queue-boards=".count)), (2...5).contains(count)
+            {
+              let boards: [(String, ClipBoard.Tint)] = [
+                ("前端组件库设计规范与评审资料", .mint), ("季度客户回访常用回复话术模板", .blue),
+                ("跨部门项目里程碑与交付清单汇总", .orange), ("市场活动视觉素材与配色参考板", .purple),
+                ("年度法务合规条款与标准合同片段", .pink)
+              ]
+              model.history.boards = boards.prefix(count).map { ClipBoard(name: $0.0, tint: $0.1) }
+              if let item = model.history.entries.first, let last = model.history.boards.last {
+                model.history.file(item, in: last.id)
+              }
+            }
             for item in model.history.entries { model.queue.enqueue(item.id) }
-            let card = NSHostingView(rootView: StackContent(model: model, progress: QueueProgress(), close: {}))
+            session.setQueueMode(true)
+            if CommandLine.arguments.contains("--queue-selected") { session.scope(model.history.boards.last?.id) }
+            let card = NSHostingView(rootView: PickerList(session: session))
             card.sizingOptions = []
             panel.contentView = card
-            panel.setContentSize(NSSize(width: 780, height: StackContent.panelHeight))
+            panel.setContentSize(NSSize(width: 780, height: 214 + PickerQueue.extraHeight))
             panel.center()
             panel.orderFrontRegardless()
             snapshotView = card
@@ -1143,6 +1140,7 @@ final class Popup: NSPanel {
             self.model.historyStorage.previewConflict(false)
             self.model.shelfStorage.previewConflict(false)
           }
+          if CommandLine.arguments.contains("--editor-returns") { await self.verifyEditorReturns() }
           if CommandLine.arguments.contains("--workspace-roundtrip") { await self.verifyWorkspaceWindow() }
           if CommandLine.arguments.contains("--draft-roundtrip") { await self.verifyDraftRoundTrip() }
           if CommandLine.arguments.contains("--workspace-focus") {
@@ -1362,8 +1360,6 @@ final class Popup: NSPanel {
     model.divider.cancelArrangement()
     if notification.name != NSWorkspace.activeSpaceDidChangeNotification { model.clipExchange.stop() }
     clipPicker.dismiss()
-    clipStack.dismiss()
-    controls.close()
     toolNotice.close()
     model.shotResult.close()
     model.wheel.foregroundChanged()
@@ -1394,7 +1390,7 @@ final class Popup: NSPanel {
       model.clipMCP.invalidate()
       model.folderWatch.suspend()
       let reason = notification.name == NSWorkspace.sessionDidResignActiveNotification
-        ? "用户会话已切换，本批未加入，请重新添加"
+        ? "已切换用户，这批文件未加入，请重新添加"
         : "休眠中断了接收，本批未加入，请重新添加"
       model.interruptShelfIntake(reason)
       model.shareReceipts.removeAll()
@@ -1542,15 +1538,37 @@ final class Popup: NSPanel {
     }
   }
 
-  private func showControls(_ module: Module) {
+  func openClipboard(_ action: QuickAction) {
+    guard panel.attachedSheet == nil, !model.clipMigration.busy else { return }
+    let advance = action == .advanceStack
+    if advance && (model.historyStorage.restoring || !PasteTarget.sessionActive) { return }
+    let queue = action != .pasteList
+    let preferences = model.invokingFromPreferences
+    if !advance && !preferences && clipPicker.toggleOff(queue: queue) { return }
+    model.expireHistory()
+    model.pasteTask?.cancel()
+    let copyOnly = queue || preferences || UserDefaults.standard.bool(forKey: HistoryLifetime.copyKey)
+    let target = copyOnly ? nil : capturePasteTarget(.picker)
+    if !clipPicker.switchMode(queue: queue, target: target, focus: !advance) {
+      clipPicker.present(model, target: target, queue: queue) { [weak self] in
+        self?.model.configure(.paste)
+        self?.show()
+      }
+    }
+    if advance { clipPicker.advance() }
+  }
+
+  func showControls(_ module: Module) {
     guard !model.busy, model.editing == nil, NSApp.modalWindow == nil, panel.attachedSheet == nil else { return }
-    controls.toggle(module, model: model) { [weak self] in self?.openSection(module) }
+    if model.tab != module || !model.configuring || !model.query.isEmpty { model.configure(module) }
+    show()
   }
 
   private func togglePower() {
     if !model.togglePower() { showControls(.awake) }
   }
   @objc func restoreBar() {
+    model.wheel.displaysChanged()
     if panel.isVisible { recoverWorkspaceFrame() }
     model.barStrip.close()
     dragMonitor.cancel()
@@ -1814,8 +1832,6 @@ final class Popup: NSPanel {
       }
     }
     clipPicker.dismiss()
-    clipStack.dismiss()
-    controls.close()
     toolNotice.close()
     model.shotResult.close()
     model.folderWatch.suspend()
@@ -1967,7 +1983,7 @@ final class Popup: NSPanel {
                                     running: power.active) { [weak self] lit in
       guard let self else { return false }
       guard power.sessionID == session else {
-        self.toolNotice.notice("唤醒状态已变化，请重新选择", shareable: true)
+        self.toolNotice.notice("计时已更改，请重新选择", shareable: true)
         return false
       }
       guard power.setDisplay(lit) else {
@@ -2054,17 +2070,9 @@ final class Popup: NSPanel {
     case .panel: togglePanel()
     }
   }
-  private func openSection(_ module: Module) {
-    guard !model.busy, model.editing == nil, NSApp.modalWindow == nil, panel.attachedSheet == nil else {
-      show()
-      return
-    }
-    model.select(module)
-    show()
-  }
   private func startMenuTimer(_ minutes: Int, session: UUID) {
     guard model.power.sessionID == session, WakeMenuTimes.options.contains(minutes) else {
-      toolNotice.notice("唤醒状态已变化，请重新选择", shareable: true)
+      toolNotice.notice("计时已更改，请重新选择", shareable: true)
       return
     }
     if !model.power.start(minutes: minutes, display: model.power.keepDisplay) {
@@ -2079,7 +2087,7 @@ final class Popup: NSPanel {
     case .stop:
       // A menu can outlive the session it was opened for.
       guard item.representedObject as? UUID == model.power.sessionID else {
-        toolNotice.notice("唤醒状态已变化，请重新选择", shareable: true)
+        toolNotice.notice("计时已更改，请重新选择", shareable: true)
         return
       }
       if model.power.active { model.power.stop() }

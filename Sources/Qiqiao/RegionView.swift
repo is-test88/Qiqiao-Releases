@@ -1187,9 +1187,11 @@ final class RegionView: NSView {
       else if pickingColor { hint = selectionHint }
       else if bar != nil && !reselecting {
         if field != nil { hint = "正在输入文字" }
-        else if let tool { hint = tool.rawValue + "  ·  ⌘Z 撤销  ·  ↩ 复制" }
-        else if snappedIndex != nil { hint = "窗口含被遮挡部分  ·  ↩ 复制  ·  双击编辑  ·  Esc 取消" }
-        else { hint = "↩ 复制  ·  双击编辑  ·  Esc 取消" }
+        else if let tool { hint = tool.rawValue + "  ·  1–9 / 0 标注  ·  I 取色  ·  ⌘Z 撤销  ·  ↩ 复制" }
+        else if snappedIndex != nil { hint = "窗口含被遮挡部分  ·  I 取色  ·  ↩ 复制  ·  I 取色  ·  双击编辑  ·  Esc 取消" }
+        else if bounds.width >= 620 && scrollRestriction == nil {
+          hint = "↩ 复制  ·  S 长截图  ·  O 提取文字  ·  I 取色  ·  1–9 / 0 标注  ·  Esc 取消"
+        } else { hint = "↩ 复制  ·  I 取色  ·  双击编辑  ·  Esc 取消" }
       } else { hint = selectionHint }
       let x = button.map { convert($0.bounds, from: $0).midX } ?? bar?.midX ?? frame.midX
       let sizeY = overlaps ? max(6, insideY) : labelY

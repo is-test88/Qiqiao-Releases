@@ -44,6 +44,15 @@ struct PasteQueue {
     revision = UUID()
     return true
   }
+  mutating func move(from index: Int, to destination: Int, expected: UUID) {
+    guard revision == expected, ids.indices.contains(index), ids.indices.contains(destination),
+      index != destination else { return }
+    let id = ids.remove(at: index)
+    ids.insert(id, at: destination)
+    invalidate()
+    revision = UUID()
+  }
+
   mutating func remove(at index: Int) {
     guard ids.indices.contains(index) else { return }
     if index == 0 { invalidate() }
@@ -80,12 +89,12 @@ extension Model {
     return writeForPaste(item, format: format, to: board)
   }
 
-  func writeForPaste(_ item: Clip, format: PasteFormat, to board: NSPasteboard) -> Int? {
+  func writeForPaste(_ item: Clip, format: PasteFormat, to board: NSPasteboard, promote: Bool = true) -> Int? {
     pasteTask?.cancel()
     queue.invalidate()
     // The user's choice counts even if writing or pasting fails. Reorder
     // the existing record without resetting its age or changing its format.
-    if let index = history.entries.firstIndex(where: ClipVersion(item).matches), index > 0 {
+    if promote, let index = history.entries.firstIndex(where: ClipVersion(item).matches), index > 0 {
       var entries = history.entries
       let used = entries.remove(at: index)
       entries.insert(used, at: 0)
@@ -104,22 +113,5 @@ extension Model {
   }
   @discardableResult func plain(_ item: Clip) -> Bool {
     copyForPaste(item, format: .plain) != nil
-  }
-  func nextCopy(format: PasteFormat = .automatic) {
-    queue.invalidate()
-    guard let id = queue.ids.first, let clip = history.entries.first(where: { $0.id == id }),
-      let version = copyForPaste(clip, format: format)
-    else { return }
-    queue.prepare(id, change: version)
-  }
-  func confirmNextPaste() {
-    guard PasteTarget.sessionActive else {
-      cancelPendingPaste()
-      say("无法确认当前会话，已保留队列")
-      return
-    }
-    if !queue.confirm(current: NSPasteboard.general.changeCount) {
-      say("剪贴板已变化，队列已保留，请重新复制")
-    }
   }
 }

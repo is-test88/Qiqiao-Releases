@@ -70,6 +70,9 @@ struct CycleProfileEditor: View {
 
   private var returnButton: some View {
     Button(action: back) { Label("返回", systemImage: "chevron.left") }
+      #if PREVIEW_FIXTURES
+        .background(ManagementTarget(kind: .appearanceBack).allowsHitTesting(false))
+      #endif
   }
 
   private var damaged: some View {

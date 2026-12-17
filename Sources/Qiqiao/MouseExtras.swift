@@ -61,7 +61,7 @@
         defer { job = nil }
         do {
           let ok = try await tool.run(arguments, module: module)
-          note = ok ? "工具已退出，请核对实际效果" : "命令未确认完成，请检查设备或脚本"
+          note = ok ? "工具已退出，请核对实际效果" : "请检查设备或脚本是否已生效"
         } catch { note = "文件已更改或无法执行，请重新选择" }
       }
     }

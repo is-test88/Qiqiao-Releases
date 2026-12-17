@@ -255,7 +255,7 @@ import UniformTypeIdentifiers
       archive = nil
       pending = []
       if undo { preview = nil }
-      message = undo ? "已恢复合并前的历史" : saved ? "已合并，并在提交前核对了加密记录" : "已合并到本次会话，退出七巧即清空"
+      message = undo ? "已恢复合并前的历史" : saved ? "已合并，并在提交前核对了加密记录" : "记录已合并，退出七巧时清空"
     }
   }
 

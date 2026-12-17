@@ -68,7 +68,7 @@ enum PowerLimit: Equatable {
   }
   var idleReason: String? {
     guard !active else { return nil }
-    if autoAC && !batteryAvailable { return "未读到内置电池，接电启动暂不可用" }
+    if autoAC && !batteryAvailable { return "未找到电池，接电自动唤醒暂不可用。可手动开始唤醒" }
     return lastReason ?? (autoAC ? "等待下一次接电，手动停止后不会立即重启" : nil)
   }
 

@@ -95,7 +95,7 @@ extension Wheel {
         stop()
         damagedPreset = true
       }
-      presetMessage = "未能确认保存，请检查应用规则和参数。"
+      presetMessage = "请检查应用规则和滚轮设置是否已保存。"
     }
   }
 

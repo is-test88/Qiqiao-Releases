@@ -48,7 +48,7 @@ extension BarArchiveStore {
     }
   #endif
   private func reportDamage() {
-    fail(.damaged, "分组存档未通过校验，已暂停写入。请检查备份。")
+    fail(.damaged, "分组文件可能已损坏，已暂停保存。请检查备份。")
   }
   func continueTemporarily() { temporary = true }
 
@@ -80,9 +80,9 @@ extension BarArchiveStore {
       } catch StoreError.damaged {
         reportDamage()
       } catch StoreError.changed {
-        fail(.blocked, "分组在读取期间发生变化，已暂停写入。请重新载入。")
+        fail(.blocked, "分组已更改，请重新载入后再保存。")
       } catch {
-        fail(.blocked, "无法读取分组，已暂停写入。请稍后重试。")
+        fail(.blocked, "无法打开分组，已暂停保存。请稍后重试。")
       }
     }
   }
@@ -152,7 +152,7 @@ extension BarArchiveStore {
       } catch StoreError.changed {
         conflict()
       } catch {
-        fail(.blocked, "未能确认删除，请重新载入检查。")
+        fail(.blocked, "请重新载入，检查分组是否已删除。")
       }
     }
   }

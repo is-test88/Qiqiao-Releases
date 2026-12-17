@@ -167,7 +167,7 @@ struct ClipMigrationView: View {
     @Bindable var flow = flow
     if flow.fileName.isEmpty {
       Label("选择七巧加密备份或兼容的数据库副本", systemImage: "lock.doc").font(.headline)
-      Text("可以导入全部记录或指定收藏板。未附带的文件仅有引用，换机后可能无法打开。")
+      Text("可以导入全部记录或指定收藏板。未打包的文件只保留原位置，换机后可能无法打开。")
         .fixedSize(horizontal: false, vertical: true)
     } else {
       HStack {
@@ -242,10 +242,10 @@ private struct AttachmentSelection: View {
     Spacer(minLength: 0)
     Button(selected == 0 ? "选择附件…" : "继续添加…") { flow.pickFiles(model) }
       .fixedSize().disabled(references == 0)
-      .accessibilityHint("选择允许打包进加密备份的外部文件，未选择的只保存引用")
+      .accessibilityHint("选择允许打包进加密备份的外部文件，未选择的只记录文件位置")
     if selected > 0 {
       Button("清空选择") { flow.clearFiles() }.fixedSize()
-        .accessibilityHint("所有文件仅保存引用，不会删除原件")
+        .accessibilityHint("只记录文件位置，不会删除原件")
     }
   }
 }

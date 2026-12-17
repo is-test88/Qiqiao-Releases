@@ -2,11 +2,17 @@ import SwiftUI
 
 // A shortcut can be used while the workspace has a draft, a filter or another module open.
 @MainActor final class ClipPicker: NSObject, NSWindowDelegate {
+  var makeProgress: () -> QueueProgress = { QueueProgress() }
   private var panel: PickerPanel?
   private var reader: NSPanel?
 
-  static func previewFrame(_ item: Clip, above base: CGRect, in screen: CGRect) -> CGRect {
+  static func previewFrame(_ item: Clip, above base: CGRect, in screen: CGRect, below: Bool = false) -> CGRect {
     let size = readingSize(item, in: screen.size)
+    if below {
+      let height = max(0, min(size.height, base.minY - screen.minY - 16))
+      return CGRect(x: screen.midX - size.width / 2, y: base.minY - height - 8,
+        width: size.width, height: height)
+    }
     let y = base.maxY + 8
     return CGRect(x: screen.midX - size.width / 2, y: y, width: size.width,
                   height: max(0, min(size.height, screen.maxY - y - 8)))
@@ -41,25 +47,59 @@ import SwiftUI
     child.orderFront(nil)
   }
 
-  var selection: Clip? {
-    guard let session = panel?.session, session.active, session.destination == nil, session.work == nil, session.draft == nil, session.batch == nil,
-      session.pendingUnpin == nil, !session.model.historyStorage.restoring
-    else { return nil }
-    let rows = session.rows
-    guard rows.indices.contains(session.index), !rows[session.index].expired(at: Date()) else {
-      return nil
-    }
-    return rows[session.index]
-  }
+  private var escapeMonitor: Any?
   var visible: Bool { panel?.isVisible == true && panel?.isOnActiveSpace == true }
 
-  func toggleOff() -> Bool {
-    guard visible, let panel, panel.isKeyWindow, panel.occlusionState.contains(.visible) else { return false }
+  func toggleOff(queue: Bool) -> Bool {
+    guard visible, let panel, let session = panel.session, session.canSearch,
+      session.queueMode == queue, queue || (panel.isKeyWindow && panel.occlusionState.contains(.visible))
+    else { return false }
+    if session.executing { session.editQueue(); return true }
     dismiss()
     return true
   }
 
-  // Size once per opening. Group and search results must never move the toolbar.
+  func switchMode(queue: Bool, target: PasteTarget?, focus: Bool) -> Bool {
+    guard let panel, let session = panel.session else { return false }
+    guard session.canSearch else {
+      panel.makeKeyAndOrderFront(nil)
+      return true
+    }
+    session.target = target
+    if focus && session.executing { session.editQueue() }
+    session.setQueueMode(queue)
+    if focus { panel.makeKeyAndOrderFront(nil) }
+    else { panel.orderFrontRegardless() }
+    return true
+  }
+
+  func advance() {
+    guard let session = panel?.session, session.canSearch, session.queueMode else { return }
+    if session.executing { session.advanceQueue() } else { session.startQueue() }
+  }
+
+  private func observeEscape(_ enabled: Bool) {
+    if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor); self.escapeMonitor = nil }
+    guard enabled, AXIsProcessTrusted() else { return }
+    escapeMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+      guard event.keyCode == 53, !event.isARepeat,
+        event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+        let self, self.visible, self.panel?.session?.canSearch == true else { return }
+      self.dismiss()
+    }
+  }
+
+  static func placement(in frame: CGRect, size: CGSize, top: Bool, queueCount: Int? = nil) -> CGRect {
+    if let queueCount {
+      let width = min(336, frame.width - 16)
+      let height = min(frame.height - 16, 98 + CGFloat(min(5, max(1, queueCount))) * 38)
+      return CGRect(x: frame.maxX - width - 12, y: frame.maxY - height - 12,
+        width: width, height: height)
+    }
+    return CGRect(x: frame.midX - size.width / 2, y: top ? frame.maxY - size.height - 8 : frame.minY + 8,
+      width: size.width, height: size.height)
+  }
+
   static func panelSize(_ entries: some Collection<Clip>, in screen: CGSize) -> CGSize {
     let count = min(7, max(3, entries.count))
     let width = min(screen.width - 16, CGFloat(count * 210 + 22))
@@ -87,7 +127,7 @@ import SwiftUI
     return CGSize(width: width, height: min(screen.height - 16, height))
   }
 
-  func present(_ model: Model, target: PasteTarget?, settings: (() -> Void)? = nil) {
+  func present(_ model: Model, target: PasteTarget?, queue: Bool = false, settings: (() -> Void)? = nil) {
     dismiss()
     let screen =
       NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
@@ -96,8 +136,22 @@ import SwiftUI
     let window = PickerPanel(
       contentRect: CGRect(origin: .zero, size: size),
       styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    let session = PickerSession(model: model, target: target) { [weak self, weak window] in
+    let session = PickerSession(model: model, target: target, progress: makeProgress()) { [weak self, weak window] in
       if let self, self.panel === window { self.dismiss() }
+    }
+    session.hideForTransition = { [weak window] in
+      window?.makeFirstResponder(nil)
+      window?.orderOut(nil)
+    }
+    session.presentQueue = { [weak window] running in
+      guard let window else { return }
+      window.becomesKeyOnlyIfNeeded = running
+      window.contentView?.layoutSubtreeIfNeeded()
+      if running {
+        window.orderFrontRegardless()
+      } else {
+        window.makeKeyAndOrderFront(nil)
+      }
     }
     window.hidesOnDeactivate = false
     window.isReleasedWhenClosed = false
@@ -112,25 +166,30 @@ import SwiftUI
     session.settings = settings
     var manualHeight: CGFloat?
     func place(_ window: NSWindow, expanded: Bool) {
+      let base = size.height + ((window as? PickerPanel)?.session?.queueMode == true ? PickerQueue.extraHeight : 0)
       let width = expanded ? min(frame.width - 16, max(size.width, 980)) : size.width
-      let height = expanded ? min(frame.height - 16, 780) : max(size.height, manualHeight ?? 0)
-      let rect = CGRect(x: frame.midX - width / 2, y: frame.minY + 8, width: width, height: height)
+      let height = expanded ? min(frame.height - 16, 780) : min(frame.height - 16, max(base, manualHeight ?? 0))
+      let state = (window as? PickerPanel)?.session
+      let rect = Self.placement(in: frame, size: CGSize(width: width, height: height),
+        top: state?.atTop == true, queueCount: state?.executing == true ? state?.executionCount : nil)
       if window.frame != rect { window.setFrame(rect, display: true) }
     }
     session.adjustHeight = { [weak window] in
       guard let window else { return }
-      manualHeight = min(frame.height - 16, NSEvent.mouseLocation.y - frame.minY - 8)
+      let mouseY = NSEvent.mouseLocation.y
+      let distance = window.session?.atTop == true ? frame.maxY - mouseY : mouseY - frame.minY
+      manualHeight = min(frame.height - 16, distance - 8)
       place(window, expanded: false)
     }
     session.resizePreview = { [weak self, weak window, weak session] expanded in
       guard let self, let window, let session, self.panel === window else { return }
       if let item = session.readingItem {
         // Temporarily make room only if the user stretched history almost to the top.
-        let limit = max(size.height, frame.height - 24 - 164)
+        let limit = max(size.height + (session.queueMode ? PickerQueue.extraHeight : 0), frame.height - 24 - 164)
         if window.frame.height > limit {
-          window.setFrame(CGRect(origin: window.frame.origin, size: CGSize(width: size.width, height: limit)), display: true)
+          window.setFrame(Self.placement(in: frame, size: CGSize(width: size.width, height: limit), top: session.atTop), display: true)
         }
-        self.showReader(session, above: window, frame: Self.previewFrame(item, above: window.frame, in: frame))
+        self.showReader(session, above: window, frame: Self.previewFrame(item, above: window.frame, in: frame, below: session.atTop))
       } else {
         self.hideReader()
         place(window, expanded: expanded)
@@ -140,8 +199,15 @@ import SwiftUI
     window.delegate = self
     window.session = session
     panel = window
-    window.makeKeyAndOrderFront(nil)
-    DispatchQueue.main.async { [weak window] in window?.focusSearch() }
+    session.modeChanged = { [weak self] enabled in self?.observeEscape(enabled) }
+    session.setQueueMode(queue)
+    if queue { window.makeKeyAndOrderFront(nil) }
+    else {
+      window.makeKeyAndOrderFront(nil)
+      DispatchQueue.main.async { [weak window] in
+        if window?.session?.queueMode == false { window?.focusSearch() }
+      }
+    }
   }
 
   func windowDidResignKey(_ notification: Notification) {
@@ -149,7 +215,7 @@ import SwiftUI
     // Field editor / input method transitions may reclaim key status during this event.
     DispatchQueue.main.async { [weak self, weak window] in
       guard let self, let window, self.panel === window, !window.isKeyWindow,
-        window.session?.work == nil else { return }
+        window.session?.queueMode == false, window.session?.work == nil else { return }
       self.dismiss()
     }
   }
@@ -158,6 +224,7 @@ import SwiftUI
     guard let window = panel else { return }
     hideReader()
     panel = nil
+    window.session?.setQueueMode(false)
     window.session?.active = false
     window.session = nil
     window.delegate = nil
@@ -167,7 +234,7 @@ import SwiftUI
 }
 
 final class PickerPanel: NSPanel {
-  override var canBecomeKey: Bool { true }
+  override var canBecomeKey: Bool { session?.executing != true }
   var session: PickerSession?
 
   // FocusState can turn true before AppKit installs the field editor.
@@ -187,6 +254,15 @@ final class PickerPanel: NSPanel {
   }
 
   override func sendEvent(_ event: NSEvent) {
+    if event.type == .keyDown, session?.executing == true {
+      if event.keyCode == 53 { session?.close() }
+      else if event.keyCode == 9, event.modifierFlags.intersection([.control, .option, .shift, .command]) == .command {
+        // A local paste never reached the destination. Keep this item and never replay the key.
+        session?.progress.pause("请点回输入框 · 已暂停")
+        session?.yieldQueueFocus()
+      } else { super.sendEvent(event) }
+      return
+    }
     if event.type == .keyDown, let session, session.canSearch,
        !(firstResponder is NSTextView), event.modifierFlags.intersection([.command, .control]).isEmpty,
        let scalar = event.characters?.unicodeScalars.first, CharacterSet.alphanumerics.contains(scalar) {
@@ -204,6 +280,7 @@ final class PickerPanel: NSPanel {
   }
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    guard session?.executing != true else { return false }
     guard event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
       let editor = firstResponder as? NSTextView
     else { return super.performKeyEquivalent(with: event) }
@@ -224,7 +301,74 @@ final class PickerPanel: NSPanel {
 
 @MainActor @Observable final class PickerSession {
   let model: Model
-  let target: PasteTarget?
+  var target: PasteTarget?
+  private(set) var queueMode = false
+  var atTop = false { didSet { if oldValue != atTop { resizeForContent() } } }
+  private(set) var executing = false
+  var executionCount: Int { model.queue.completed.count + model.queue.ids.count }
+  @ObservationIgnored var hideForTransition: (() -> Void)?
+  @ObservationIgnored var presentQueue: ((Bool) -> Void)?
+
+  func startQueue(format: PasteFormat = .automatic) {
+    guard queueMode, canSearch, !executing, !model.queue.ids.isEmpty, PasteTarget.sessionActive,
+      !model.historyStorage.restoring, !model.clipMigration.busy else { return }
+    preview = nil
+    progress.start(model, format: format)
+    guard model.queue.prepared != nil else { return }
+    hideForTransition?()
+    executing = true
+    resizeForContent()
+    presentQueue?(true)
+  }
+
+  func yieldQueueFocus() {
+    guard active, executing else { return }
+    // Drop any keyboard focus held by the nonactivating panel without moving it
+    // or activating a previously used application.
+    hideForTransition?()
+    presentQueue?(true)
+  }
+
+  func resumeQueue(previous: Bool = false) {
+    guard active, executing, canSearch, PasteTarget.sessionActive else { return }
+    if previous {
+      guard !model.queue.completed.isEmpty else { return }
+      progress.stop()
+      model.queue.undo()
+    }
+    yieldQueueFocus()
+    progress.resume(model)
+  }
+
+  func editQueue() {
+    guard executing else { return }
+    progress.stop()
+    model.queue.invalidate()
+    message = ""
+    hideForTransition?()
+    executing = false
+    resizeForContent()
+    presentQueue?(false)
+  }
+  let progress: QueueProgress
+  @ObservationIgnored var modeChanged: ((Bool) -> Void)?
+
+  func setQueueMode(_ enabled: Bool) {
+    guard enabled != queueMode else { return }
+    progress.stop()
+    preview = nil
+    queueMode = enabled
+    if executing {
+      model.queue.invalidate()
+      if model.queue.ids.isEmpty { model.queue = PasteQueue() }
+      executing = false
+    }
+    atTop = false
+    model.collectingCopies = false
+    message = ""
+    modeChanged?(enabled)
+    resizeForContent()
+  }
   private let copy: (Clip, PasteFormat) -> Int?
   let close: () -> Void
   var active = true
@@ -238,7 +382,7 @@ final class PickerPanel: NSPanel {
     defer { self.destination = nil }
     guard destination.generation == model.historyGeneration, model.history.boards.contains(board),
       rows.indices.contains(index), destination.item.matches(rows[index])
-    else { message = "记录或分组已变化，请重新选择"; return }
+    else { message = "记录或收藏板已变化，请重新选择"; return }
     organize(rows[index], .move(board.id))
   }
   // Only retain identities for this presentation, never clipboard payloads.
@@ -262,7 +406,7 @@ final class PickerPanel: NSPanel {
     let current = rows
     guard let i = current.firstIndex(where: ClipVersion(item).matches) else { return }
     let flags = NSApp.currentEvent?.modifierFlags.intersection([.command, .shift]) ?? []
-    if !flags.isEmpty, canOrganize, current.indices.contains(index) {
+    if !queueMode, !flags.isEmpty, canOrganize, current.indices.contains(index) {
       var selection = ClipBatch()
       if flags.contains(.shift) {
         selection.selectAll(current[min(i, index)...max(i, index)])
@@ -274,12 +418,17 @@ final class PickerPanel: NSPanel {
       rangeEnd = current[i].id
       preview = nil
       batch = selection
+    } else if queueMode {
+      if let event = NSApp.currentEvent, event.type == .leftMouseUp && event.clickCount > 1 { return }
+      if let position = model.queue.ids.firstIndex(of: item.id) {
+        model.queue.remove(at: position)
+      } else { use(i, expected: ClipVersion(item)) }
     } else if useImmediately { use(i, expected: ClipVersion(item)) }
     else { select(item, previewing: preview != nil) }
   }
 
   func pasteBatch(_ item: Clip) {
-    guard canOrganize, batch != nil, let target, let version = copy(item, .original) else { return }
+    guard !queueMode, canOrganize, batch != nil, let target, let version = copy(item, .original) else { return }
     active = false
     close()
     model.sendCopiedVersion(version, to: target)
@@ -358,7 +507,7 @@ final class PickerPanel: NSPanel {
         rememberOrganization([before])
         if case .move(let id) = action {
           let name = model.history.boards.first { $0.id == id }?.name
-          message = name.map { "已移入「" + $0 + "」" } ?? "已移出分组并加星标"
+          message = name.map { "已移入「" + $0 + "」" } ?? "已移出收藏板并加星标"
         } else if case .star(let value) = action {
           message = value ? "已加星标" : "已取消星标"
         } else {
@@ -368,7 +517,7 @@ final class PickerPanel: NSPanel {
       return true
     } catch ClipBatch.Failure.expiredFavorite {
       pendingUnpin = ClipVersion(item)
-    } catch { message = "记录或分组已变化，请重新选择" }
+    } catch { message = "记录或收藏板已变化，请重新选择" }
     return false
   }
 
@@ -485,8 +634,9 @@ final class PickerPanel: NSPanel {
 
   init(
     model: Model, target: PasteTarget?, copy: ((Clip, PasteFormat) -> Int?)? = nil,
-    close: @escaping () -> Void
+    progress: QueueProgress = QueueProgress(), close: @escaping () -> Void
   ) {
+    self.progress = progress
     self.copy = copy ?? { model.copyForPaste($0, format: $1) }
     self.model = model
     self.target = target
@@ -682,12 +832,15 @@ final class PickerPanel: NSPanel {
         if preview != nil { preview = ClipVersion(current[next]) }
       }
     case 36, 76:
+      if queueMode && flags.isEmpty && preview == nil {
+        if !event.isARepeat { startQueue() }
+        return true
+      }
       if flags == .command {
         guard !event.isARepeat, !model.historyStorage.restoring, rows.indices.contains(index),
           !rows[index].expired(at: Date())
         else { return true }
-        model.queue.enqueue(rows[index].id)
-        message = "已加入队列 · 待粘贴 " + String(model.queue.ids.count) + " 项"
+        enqueue(rows[index])
         if preview == nil && rows.indices.contains(index + 1) {
           index += 1
           selected = rows[index].id
@@ -706,7 +859,9 @@ final class PickerPanel: NSPanel {
       else { return false }
       switch key {
       case .newBoard: beginBoard()
-      case .quick(let n, let plain): use(n - 1, plain: plain)
+      case .quick(let n, let plain):
+        if queueMode, rows.indices.contains(n - 1) { click(rows[n - 1]) }
+        else { use(n - 1, plain: plain) }
       case .stepBoard(let step): filter.stepBoard(model.history.boards, by: step)
       case .board(0):
         filter.boardID = nil
@@ -727,6 +882,11 @@ final class PickerPanel: NSPanel {
       !current[position].expired(at: Date()), expected?.matches(current[position]) != false
     else { return }
     selected = current[position].id
+    if queueMode && !copyOnly {
+      index = position
+      enqueue(current[position])
+      return
+    }
     guard let version = copy(current[position], plain ? .plain : .automatic)
     else {
       feedbackGeneration = model.historyGeneration
@@ -753,7 +913,7 @@ struct PickerReading: View {
         item: item, navigation: session, groupName: session.model.history.boards.first { $0.id == item.boardID }?.name,
         close: { session.preview = nil },
         copy: { session.use(session.index, expected: preview, copyOnly: true) },
-        paste: session.target == nil ? nil : { session.use(session.index, expected: preview, plain: $0 == .plain) })
+        paste: session.queueMode || session.target == nil ? nil : { session.use(session.index, expected: preview, plain: $0 == .plain) })
         .padding(10).menuBarGlass()
     }
   }
@@ -764,11 +924,41 @@ struct PickerList: View {
   @FocusState private var searching: Bool
   @State private var compact = false
 
+  @ViewBuilder private func recordMenu(_ item: Clip, at i: Int) -> some View {
+    if session.renaming == nil {
+      Button("仅复制") { session.copyItem(item) }
+      if session.target != nil && !session.queueMode {
+        ClipPasteActions(item: item) {
+          session.use(i, expected: ClipVersion(item), plain: $0 == .plain)
+        }
+      }
+      Divider()
+      Button(item.starred ? "取消星标" : "加星标") {
+        session.organize(item, .star(!item.starred))
+      }
+      Menu("移到收藏板") { PickerDestinations(session: session, item: item) }
+      Button("预览") { session.select(item, previewing: true) }
+      Button("重命名…  ⌘R") { session.beginWork("r", item: item) }
+      Button("编辑副本…  ⌘E") { session.beginWork("e", item: item) }
+        .disabled(!ClipImage.supports(item) && !ClipDraft.supports(item) && !ClipKind.rich.includes(item))
+      if ClipKind.file.includes(item) || ClipKind.url.includes(item) {
+        Button(ClipKind.file.includes(item) ? "在访达显示  ⌘O" : "打开链接  ⌘O") {
+          session.openItem(item)
+        }
+      }
+      Button("删除记录…  ⌫", role: .destructive) { session.beginWork("delete", item: item) }
+        .disabled(item.pinned || !session.canOrganize)
+      Button("加入连续粘贴") { session.enqueue(item) }
+    }
+  }
+
   var body: some View {
     let request = session.request
     let rows = session.rows
     VStack(spacing: 8) {
-      if let work = session.work, session.renaming == nil {
+      if session.executing {
+        RunningQueue(session: session)
+      } else if let work = session.work, session.renaming == nil {
         switch work {
         case .rich(let item, let bytes): PickerRichText(session: session, source: item, bytes: bytes)
         case .remove(let item, let generation):
@@ -791,16 +981,19 @@ struct PickerList: View {
           }
         }
       } else if let batch = session.batch {
-        let applyBatch: ((Clip) -> Void)? = session.target == nil ? nil : { clip in session.pasteBatch(clip) }
+        let applyBatch: ((Clip) -> Void)? = session.queueMode || session.target == nil ? nil : { clip in session.pasteBatch(clip) }
         ClipBatchView(
           model: session.model, rows: rows, request: request,
           ready: session.canOrganize && session.page?.request == request, initialSelection: batch, anchor: session.rangeAnchor, end: session.rangeEnd,
-          organized: session.rememberOrganization, paste: applyBatch
+          organized: session.rememberOrganization, paste: applyBatch, queued: session.didEnqueue
         ) {
           session.batch = nil
         }.frame(maxWidth: 960)
         Text(session.model.note).font(.caption).lineLimit(1)
       } else {
+        if session.queueMode {
+          PickerQueue(session: session).disabled(!session.canSearch)
+        }
         VStack(spacing: 0) {
           if session.model.historyStorage.restoring || session.page?.request != request {
             Spacer()
@@ -832,7 +1025,7 @@ struct PickerList: View {
                     ForEach(rows.indices, id: \.self) { i in
                       let item = rows[i]
                       ClipCard(
-                        model: session.model, item: item, active: i == session.index,
+                        model: session.model, item: item, active: session.queueMode ? session.model.queue.ids.contains(item.id) : i == session.index,
                         select: { session.click(item) },
                         use: { session.use(i, expected: ClipVersion(item)) },
                         preview: { session.select(item, previewing: true) },
@@ -840,35 +1033,7 @@ struct PickerList: View {
                         shortcutNumber: i < 9 ? i + 1 : nil, picker: session
                       )
                       .contextMenu {
-                        if session.renaming == nil {
-                          Button("仅复制") { session.copyItem(item) }
-                          if session.target != nil {
-                            ClipPasteActions(item: item) {
-                              session.use(i, expected: ClipVersion(item), plain: $0 == .plain)
-                            }
-                          }
-                          Divider()
-                          Button(item.starred ? "取消星标" : "加星标") {
-                            session.organize(item, .star(!item.starred))
-                          }
-                          Menu("移到分组") { PickerDestinations(session: session, item: item) }
-                          Button("预览") { session.select(item, previewing: true) }
-                          Button("重命名…  ⌘R") { session.beginWork("r", item: item) }
-                          Button("编辑副本…  ⌘E") { session.beginWork("e", item: item) }
-                            .disabled(!ClipImage.supports(item) && !ClipDraft.supports(item) && !ClipKind.rich.includes(item))
-                          if ClipKind.file.includes(item) || ClipKind.url.includes(item) {
-                            Button(ClipKind.file.includes(item) ? "在访达显示  ⌘O" : "打开链接  ⌘O") {
-                              session.openItem(item)
-                            }
-                          }
-                          Button("删除记录…  ⌫", role: .destructive) { session.beginWork("delete", item: item) }
-                            .disabled(item.pinned || !session.canOrganize)
-                          Button("加入粘贴队列") {
-                            if session.rows.contains(where: ClipVersion(item).matches) {
-                              session.model.queue.enqueue(item.id)
-                            }
-                          }
-                        }
+                        recordMenu(item, at: i)
                       }.id(i)
                     }
                   }.padding(.horizontal, 4).padding(.vertical, 3)
@@ -886,7 +1051,7 @@ struct PickerList: View {
                           Image(systemName: "line.3.horizontal").foregroundStyle(Color.clayDetail)
                             .frame(width: 22, height: 32)
                             .overlay(ClipDragHandle(model: session.model, item: clip, picker: session))
-                            .accessibilityLabel("按原格式拖出").panelHint("拖到分组或其他应用")
+                            .accessibilityLabel("按原格式拖出").panelHint("拖到收藏板或其他应用")
                           Button {
                             session.organize(clip, .star(!clip.starred))
                           } label: {
@@ -902,7 +1067,11 @@ struct PickerList: View {
                                 Text(verbatim: clip.title).lineLimit(1).truncationMode(.middle)
                               }.help(clip.cardName + " · " + clip.source)
                               Spacer()
-                              Text(i < 9 ? "⌘\(i + 1)" : "").monospacedDigit().frame(width: 28)
+                              if session.queueMode, let position = session.model.queue.ids.firstIndex(of: clip.id) {
+                                QueueNumber(position: position)
+                              } else {
+                                Text(i < 9 ? "⌘\(i + 1)" : "").monospacedDigit().frame(width: 28)
+                              }
                             }.padding(.horizontal, 10).frame(height: 36)
                               .foregroundStyle(i == session.index ? Color.clayActionInk : Color.ink)
                               .background(
@@ -913,22 +1082,8 @@ struct PickerList: View {
                           }.buttonStyle(.plain).accessibilityAddTraits(
                             i == session.index ? .isSelected : [])
                         }.contextMenu {
-                          Button("仅复制") { session.copyItem(clip) }
-                          if session.target != nil {
-                            ClipPasteActions(item: clip) {
-                              session.use(i, expected: ClipVersion(clip), plain: $0 == .plain)
-                            }
-                          }
-                          Divider()
-                          Button("预览") { session.select(clip, previewing: true) }
-                          Button("重命名…  ⌘R") { session.beginWork("r", item: clip) }
-                          Button("编辑副本…  ⌘E") { session.beginWork("e", item: clip) }
-                          Button("加入粘贴队列") {
-                            if session.rows.contains(where: ClipVersion(clip).matches) { session.model.queue.enqueue(clip.id) }
-                          }
-                          Button("删除记录…  ⌫", role: .destructive) { session.beginWork("delete", item: clip) }
-                            .disabled(clip.pinned || !session.canOrganize)
-                        }.disabled(session.renaming != nil).id(i)
+                          recordMenu(clip, at: i)
+                        }.id(i)
                       }
                     }
                   }
@@ -965,11 +1120,23 @@ struct PickerList: View {
             .background(.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 8))
             .disabled(session.draft != nil || session.renaming != nil)
           PickerBoards(session: session, compact: compact).disabled(session.renaming != nil)
+          if !session.queueMode {
+            Button { session.setQueueMode(true) } label: {
+              let count = session.model.queue.ids.count
+              Label(count == 0 ? "连续粘贴" : "连续粘贴 \(count)", systemImage: "list.number")
+                .labelStyle(.titleAndIcon).font(.callout).fixedSize()
+            }.buttonStyle(PanelAction()).disabled(!session.canSearch)
+              .panelHint("按顺序选取多条记录，连续粘贴")
+          }
           if let settings = session.settings {
             Button { session.close(); settings() } label: {
               Image(systemName: "gearshape").frame(width: 24, height: 24)
             }.buttonStyle(.plain).panelHint("打开七巧 ⌘,").accessibilityLabel("打开七巧")
           }
+          Button { session.atTop.toggle() } label: {
+            Image(systemName: session.atTop ? "arrow.down.to.line" : "arrow.up.to.line")
+          }.buttonStyle(.plain).accessibilityLabel(session.atTop ? "移到底部" : "移到顶部")
+            .panelHint(session.atTop ? "移到底部" : "移到顶部")
           Button { session.close() } label: {
             Image(systemName: "xmark").frame(width: 24, height: 24)
           }.accessibilityLabel("关闭").buttonStyle(.plain).panelHint("关闭 Esc")
@@ -978,10 +1145,10 @@ struct PickerList: View {
     }.padding(.horizontal, 12).padding(.vertical, 9)
       .frame(maxWidth: .infinity, maxHeight: .infinity).foregroundStyle(Color(nsColor: .labelColor))
       .menuBarGlass()
-      .overlay(alignment: .top) {
-        if session.preview == nil && session.work == nil && session.draft == nil && session.batch == nil {
+      .overlay(alignment: session.atTop ? .bottom : .top) {
+        if !session.executing && session.preview == nil && session.work == nil && session.draft == nil && session.batch == nil {
           Capsule().fill(Color.clayCaption.opacity(0.55)).frame(width: 48, height: 3)
-            .frame(width: 120, height: 12).contentShape(Rectangle()).panelHint("向上拖动调整历史高度")
+            .frame(width: 120, height: 12).contentShape(Rectangle()).panelHint("拖动调整历史高度")
             .gesture(DragGesture(minimumDistance: 2).onChanged { _ in session.adjustHeight?() })
         }
       }
@@ -1003,8 +1170,11 @@ struct PickerList: View {
       .onChange(of: session.work != nil) { _, active in searching = !active }
       .onChange(of: session.batch != nil) { _, active in searching = !active }
       .onChange(of: session.draft?.id) { _, id in searching = id == nil }
+      .onChange(of: session.model.queue.revision) { if session.executing { session.progress.reconcile(session.model) } }
+      .onChange(of: session.model.queue.prepared) { if session.executing { session.progress.reconcile(session.model) } }
+      .onChange(of: session.model.collectingCopies) { if session.executing { session.progress.reconcile(session.model) } }
       .onChange(of: session.model.note) { _, note in
-        if !note.isEmpty { session.message = note }
+        if !session.executing && !note.isEmpty { session.message = note }
       }
       .onChange(of: session.model.history.boards) { _, boards in
         if let id = session.filter.boardID, !boards.contains(where: { $0.id == id }) {

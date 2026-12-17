@@ -260,7 +260,7 @@ struct WindowFilterMenu: View {
           ForEach(DesktopScope.allCases, id: \.self) { Text($0.label).tag($0) }
         }.pickerStyle(.inline)
         Text("屏外也包括最小化或隐藏的窗口")
-        if !catalog.trusted { Text("应用有一个窗口在屏就算在屏。仅屏外和未确认使用所有屏幕。") }
+        if !catalog.trusted { Text("应用有一个窗口在屏就算在屏。「仅屏外」和「位置未知」会查找所有屏幕。") }
       }
       Picker(
         "屏幕",

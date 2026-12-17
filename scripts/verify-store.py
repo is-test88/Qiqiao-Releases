@@ -205,6 +205,9 @@ def distribution(app, entitlements, signature, args, arch):
 # markers after a fixture is removed. Short Swift flags may be inlined, so keep
 # independent long sample strings and scenario diagnostics as well.
 DEVELOPMENT_FLAGS = (
+    b"--edit-return", b"--editor-returns", b"--queue-selected",
+    b"--feature-browser", b"--feature-images", b"--feature-missing", b"--feature-results",
+    b"--feature-return", b"--feature-visit",
     b"--action-damaged", b"--action-hover", b"--action-settings", b"--awake", b"--awake-custom", b"--awake-minutes", b"--awake-timing-check",
     b"--awake-launch", b"--awake-running", b"--bar", b"--bar-collect", b"--bar-damaged", b"--bar-missing",
     b"--bar-search-check", b"--bar-strip-check",

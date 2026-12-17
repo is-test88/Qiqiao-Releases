@@ -26,6 +26,9 @@ struct ClipDraftView: View {
           if !draft.isLink && ClipColor.parse(draft.text) != nil {
             Button("编辑颜色") { draft.isColor = true }
           }
+          if !draft.isLink && draft.text.contains(where: \.isNewline) {
+            Button("合并为一行") { draft.apply(.singleLine) }
+          }
           Menu(draft.isLink ? "整理链接" : "转换文本") {
             ForEach(draft.actions, id: \.self) { action in
               Button(action.rawValue) { draft.apply(action) }

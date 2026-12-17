@@ -84,41 +84,28 @@ import SwiftUI
   }
 }
 
-struct ShelfTriggerEditor: View {
-  @Bindable var settings: ShelfTriggerSettings
+struct ShelfTriggerOptions: View {
+  @Bindable var trigger: ShelfTriggerSettings
   let manage: () -> Void
-  let finish: () -> Void
 
   var body: some View {
-    WorkspacePage {
-      WorkspaceGroup("拖动时唤出") {
-        StudioRow("按住 Shift") { Toggle("按住 Shift", isOn: $settings.shift).labelsHidden() }
-        Divider()
-        StudioRow("来回摇动指针") { Toggle("来回摇动指针", isOn: $settings.shake).labelsHidden() }
-        if settings.shake {
-          StudioRow("摇动灵敏度") {
-            Picker("摇动灵敏度", selection: $settings.sensitivity) {
-              Text("稳重").tag(0)
-              Text("标准").tag(1)
-              Text("灵敏").tag(2)
-            }.pickerStyle(.segmented).labelsHidden()
+    WorkspaceGroup("拖动时唤出") {
+      HStack(spacing: 26) {
+        ShelfCornerScreen(corner: $trigger.corner)
+        VStack(spacing: 10) {
+          Toggle("摇动指针", isOn: $trigger.shake)
+          if trigger.shake {
+            StudioScale(name: "摇动灵敏度", labels: ["稳重", "标准", "灵敏"], index: $trigger.sensitivity)
           }
+          Toggle("按住 Shift", isOn: $trigger.shift)
         }
-        Divider()
-        StudioRow("拖到屏幕角落") {
-          Picker("触发角", selection: $settings.corner) {
-            ForEach(0..<5) { Text(["关闭", "左上角", "右上角", "左下角", "右下角"][$0]).tag($0) }
-          }.labelsHidden()
-        }
-        Divider()
-        StudioRow("停在刘海下方", "仅适用于有刘海的屏幕。") {
-          Toggle("停在刘海下方", isOn: $settings.notch).labelsHidden()
-        }
-      }.toggleStyle(.switch)
-      StudioRow("忽略应用", settings.exclusions.invalid ? "列表损坏，已暂停自动唤出。" : nil) {
-        Button(settings.exclusions.invalid ? "修复列表…" : "管理…", action: manage)
-        Button("完成", action: finish).buttonStyle(.borderedProminent)
       }
-    }
+      if NSScreen.screens.contains(where: { $0.safeAreaInsets.top > 0 }) || trigger.notch {
+        Toggle("停在刘海下方", isOn: $trigger.notch)
+      }
+      Button("拖动时忽略的应用…") {
+        manage()
+      }
+    }.toggleStyle(ClaySwitch())
   }
 }

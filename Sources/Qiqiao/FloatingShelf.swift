@@ -239,7 +239,7 @@ struct FloatingShelfCard: View {
           .frame(height: 28)
         } else {
           HStack(spacing: 6) {
-            Button("展开", action: expand).buttonStyle(PanelAction())
+            Button(ShelfBrowser.imageBatch(files) ? "处理图片" : "展开", action: expand).buttonStyle(PanelAction())
             Menu {
               ForEach([ShelfAction.preview, .copy, .paths, .reveal, .duplicate, .zip]) { action in
                 Button {

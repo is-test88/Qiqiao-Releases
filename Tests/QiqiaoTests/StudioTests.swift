@@ -56,7 +56,7 @@ import Testing
   #expect(Set(all.map(\.purpose)).count == all.count)
   for module in Module.allCases {
     let group = groups.first { $0.title == module.rawValue }
-    #expect(group?.actions.contains(module.entry.action) == true)
+    #expect(group?.actions.contains(module.primaryAction) == true)
   }
 }
 

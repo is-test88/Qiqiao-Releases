@@ -49,7 +49,7 @@ struct BarRecovery {
         owners.insert(key).inserted
       else { return nil }
       return Target(
-        pid: app.pid, name: app.name, detail: "图标未确认", appOnly: true, bundle: app.bundle, launched: app.launched)
+        pid: app.pid, name: app.name, detail: "打开应用", appOnly: true, bundle: app.bundle, launched: app.launched)
     }
     return rules.merge(live: live + fallback, running: running)
   }

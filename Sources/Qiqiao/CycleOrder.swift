@@ -87,7 +87,7 @@ struct CycleDesktopChoices: View {
   @Binding var scope: DesktopScope
 
   static let appHint = "应用有一个窗口在屏就算在屏，全部窗口都在屏外才算屏外。"
-  static let windowHint = "按窗口切换时，无法按位置唯一匹配的窗口归入「位置未确认」。"
+  static let windowHint = "找不到窗口时，可试试「位置未知」。"
   static let offScreenHint = "屏外也可能是最小化或隐藏，无法据此判断是否在其他桌面。"
 
   var body: some View {
@@ -104,7 +104,7 @@ struct CycleDesktopChoices: View {
 struct CyclePointerChoices: View {
   @Binding var mode: CyclePointerMode
 
-  static let hint = "确认切换且目标可见时，指针移到窗口可见区域中心。移动鼠标或按住鼠标键时不移动。按应用切换时需能确认前台可见窗口。"
+  static let hint = "切换后将指针移到窗口中央。正在操作鼠标或窗口不可见时，指针留在原处。"
 
   var body: some View {
     Picker("指针跟随焦点", selection: $mode) {
@@ -113,7 +113,7 @@ struct CyclePointerChoices: View {
     Divider()
     Text("确认切换后，移到窗口可见区域中心")
     Text("鼠标移动中或按住鼠标键时不移动指针")
-    Text("按应用切换时需能确认前台可见窗口")
+    Text("仅在切换后能看到窗口时移动")
   }
 }
 

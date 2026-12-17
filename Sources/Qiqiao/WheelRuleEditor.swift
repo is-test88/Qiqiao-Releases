@@ -38,7 +38,7 @@ struct WheelRuleEditor: View {
         Label("滚轮应用规则", systemImage: "computermouse").font(.headline)
         Spacer()
         Text("按前台应用切换").font(.system(size: 12))
-        Button("完成", action: onClose).buttonStyle(ClayButton(primary: true))
+        Button("完成", action: onClose).keyboardShortcut(.cancelAction).buttonStyle(ClayButton(primary: true))
           .keyboardShortcut(.defaultAction)
       }
       HStack {

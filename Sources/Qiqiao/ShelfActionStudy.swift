@@ -39,7 +39,7 @@
       guard model.shelfSharing === second, service.delegate === second,
         lookups == 2, batches == [files, files] else { throw Failure.sideEffect }
       second.sharingService(service, didShareItems: files)
-      guard model.shelfSharing == nil, model.note.contains("未确认送达") else { throw Failure.sideEffect }
+      guard model.shelfSharing == nil, model.note.contains("请检查是否送达") else { throw Failure.sideEffect }
       print("shelf-share sandbox=1 synthetic=1 stale=blocked ordered=2 cancel=verified late=ignored receipt=unconfirmed sent=0")
     }
 

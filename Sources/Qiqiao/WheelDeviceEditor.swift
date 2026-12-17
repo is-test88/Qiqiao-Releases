@@ -30,7 +30,7 @@ struct WheelDeviceEditor: View {
           .accessibilityAddTraits(.isHeader)
         Spacer()
         Text("设备规则自动保存在这台 Mac 上。").font(.caption)
-        Button("完成", action: onClose).buttonStyle(ClayButton(primary: true))
+        Button("完成", action: onClose).keyboardShortcut(.cancelAction).buttonStyle(ClayButton(primary: true))
       }
       VStack(alignment: .leading, spacing: 7) {
         HStack(spacing: 10) {
@@ -61,7 +61,7 @@ struct WheelDeviceEditor: View {
       }.disabled(wheel.enabled)
       VStack(alignment: .leading, spacing: 3) {
         Label("按型号和连接方式识别。应用规则优先，已识别但未配置的鼠标沿用全局和应用规则。", systemImage: "info.circle")
-        Text("同型号同连接或来源不明时用系统滚动。多鼠标同时滚动且报告丢失时可能误判，建议先试滚。")
+        Text("无法区分鼠标时使用系统滚动。请逐个试滚，避免同时使用多只鼠标。")
       }.font(.system(size: 12)).frame(maxWidth: .infinity, alignment: .leading)
     }
     .padding(20).frame(width: 600, height: 420)

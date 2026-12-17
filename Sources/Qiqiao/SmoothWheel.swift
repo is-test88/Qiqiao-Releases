@@ -142,72 +142,105 @@ struct WheelTuning: Equatable {
   }
 }
 
-extension WheelFeel {
-  // Blend a soft start with immediate response. Both curves end at rest.
-  func progress(_ t: Double) -> Double {
-    let u = min(1, max(0, t))
-    let soft = u * u * (3 - 2 * u)
-    let direct = u * (2 - u)
-    let response: Double = switch self {
-    case .gentle: 0.15
-    case .standard: 0.55
-    case .quick: 0.95
-    }
-    return soft + response * (direct - soft)
-  }
-}
-
+// One critically damped system per axis. Distances are CGEvent point deltas,
+// never backing pixels. A notch shifts the destination without jumping velocity.
 struct WheelMotion {
-  private struct Impulse {
-    let start: Double
-    var pixels: Int
-  }
   private(set) var remaining = 0
-  private var impulses: [Impulse] = []
+  private var residual = 0.0
+  private var velocity = 0.0
+  private var lastTime = 0.0
+  private var lastInput = 0.0
   private var started = false
 
-  mutating func add(_ pixels: Int, at time: Double) {
-    guard pixels != 0 else { return }
-    if remaining.signum() != pixels.signum() {
-      impulses.removeAll(keepingCapacity: true)
-      remaining = 0
-      started = false
+  private mutating func advance(to time: Double, feel: WheelFeel, tuning: WheelTuning) {
+    guard time > lastTime else { return }
+    let duration = Double(tuning.milliseconds(feel)) / 1000
+    let end = lastInput + duration
+    guard time < end else {
+      residual = 0
+      velocity = 0
+      lastTime = time
+      return
     }
-    // Keep each notch's velocity intact when the next one arrives. Coalesce
-    // within 2 ms, below one display refresh even at 240 Hz.
-    if let last = impulses.last, time - last.start < 0.002 {
-      impulses[impulses.count - 1].pixels += pixels
-    } else {
-      impulses.append(Impulse(start: time, pixels: pixels))
+    // A fixed terminal cubic reaches zero distance AND velocity at the
+    // configured deadline, without dumping the remaining points in one frame.
+    let boundary = lastInput + duration * 0.6
+    if lastTime < boundary {
+      let until = min(time, boundary)
+      spring(dt: until - lastTime, duration: duration, feel: feel)
+      lastTime = until
     }
-    remaining += pixels
+    if time > lastTime {
+      let span = end - lastTime
+      let t = (time - lastTime) / span
+      let u = 1 - t
+      let r = residual
+      residual = u * u * ((1 + 2 * t) * r - velocity * span * t)
+      velocity = u * ((1 - 3 * t) * velocity + 6 * t * r / span)
+      lastTime = time
+    }
   }
+
+  private mutating func spring(dt: Double, duration: Double, feel: WheelFeel) {
+    let decay: Double = switch feel {
+    case .gentle: 5.4
+    case .standard: 5.8
+    case .quick: 6.2
+    }
+    // Exact solution of r'' + 2ωr' + ω²r = 0, with velocity = -r'.
+    // Use elapsed seconds even when the display changes refresh rate mid-scroll.
+    let omega = decay / duration
+    let factor = exp(-omega * dt)
+    // A tiny new tick can interrupt the final cubic. Bound the carried
+    // velocity to the no-overshoot solution after that interruption.
+    if abs(velocity) > abs(omega * residual) { velocity = omega * residual }
+    let slope = omega * residual - velocity
+    residual = (residual + slope * dt) * factor
+    velocity = (velocity + omega * slope * dt) * factor
+  }
+
+  mutating func add(_ points: Int, at time: Double, feel: WheelFeel = .standard,
+                    tuning: WheelTuning = WheelTuning()) {
+    guard points != 0 else { return }
+    if remaining.signum() != points.signum() {
+      self = Self()
+      lastTime = time
+    } else {
+      advance(to: time, feel: feel, tuning: tuning)
+    }
+    lastInput = lastTime
+    residual += Double(points)
+    remaining += points
+  }
+
   mutating func take(at time: Double, feel: WheelFeel, tuning: WheelTuning = WheelTuning()) -> Int {
     guard remaining != 0 else { return 0 }
-    let duration = Double(tuning.milliseconds(feel)) / 1000
-    var rest = 0.0
-    var expired = 0
-    for impulse in impulses {
-      let t = (time - impulse.start) / duration
-      if t >= 1 { expired += 1; continue }
-      rest += Double(impulse.pixels) * (1 - feel.progress(t))
-    }
-    // Round once across all overlapping notches, never per pulse.
-    // An isolated 1–3 px tick can otherwise sit still for half the easing
-    // duration. Advance one pixel on the first frame, borrowing from this
-    // tick's budget. Never let later rounding move it back.
-    var next = Int(rest.rounded())
+    advance(to: time, feel: feel, tuning: tuning)
+    // Round only at dispatch. Borrow the first point from the total for tiny
+    // ticks, and never undo that advance on a later frame.
+    var next = Int(residual.rounded())
     if abs(next) > abs(remaining) { next = remaining }
-    if !started, let first = impulses.first, time > first.start {
+    if !started, time > lastInput || next != remaining {
       if next == remaining { next -= remaining.signum() }
       started = true
     }
-    if next == 0 { impulses.removeAll(keepingCapacity: true) }
-    else if expired > 0 { impulses.removeFirst(expired) }
     defer { remaining = next }
     return remaining - next
   }
 }
+
+// Keep a short main-thread stall from turning into a single large scroll event.
+// The display clock only runs during a gesture. Never queue missed frames.
+struct WheelClock {
+  private var previous: Double?
+  private var elapsed = 0.0
+  mutating func sample(_ now: Double) -> Double {
+    if let previous { elapsed += min(0.05, max(0, now - previous)) }
+    previous = max(previous ?? now, now)
+    return elapsed
+  }
+}
+
 struct WheelDestination: Equatable {
   let window: Int
   let foreground: pid_t?
@@ -253,7 +286,8 @@ struct WheelBuffer {
   private var destination: WheelDestination?
   var active: Bool { x.remaining != 0 || y.remaining != 0 }
   mutating func add(x dx: Int, y dy: Int, target: WheelDestination, at time: Double,
-                    mouse: CGEvent? = nil, multiplier: Int = 1, tuning: WheelTuning = WheelTuning()) {
+                    mouse: CGEvent? = nil, multiplier: Int = 1, tuning: WheelTuning = WheelTuning(),
+                    feel: WheelFeel = .standard) {
     if destination != target {
       self = Self()
       destination = target
@@ -269,7 +303,7 @@ struct WheelBuffer {
       }
       singleAxisX = axis
     }
-    x.add(dx, at: time)
+    x.add(dx, at: time, feel: feel, tuning: tuning)
     let distance = mouse.map {
       let stamp = $0.timestamp
       guard tuning.minimum == 0,
@@ -278,7 +312,7 @@ struct WheelBuffer {
                                        at: stamp == 0 ? time : Double(stamp) * 1e-9)
       return tuning.distance(normalized / multiplier) * multiplier
     } ?? dy
-    y.add(distance, at: time)
+    y.add(distance, at: time, feel: feel, tuning: tuning)
   }
   mutating func take(
     target: WheelDestination?, at time: Double, feel: WheelFeel, tuning: WheelTuning = WheelTuning()

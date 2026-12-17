@@ -27,8 +27,8 @@
         switch self {
         case .input: "请检查服务地址、权限、链接及凭据"
         case .changed: "文件有变化或未下载，请重新选择"
-        case .response: "服务未确认结果，请在服务端核对"
-        case .rejected(let n): "服务返回 HTTP \(n)，请在服务端核对"
+        case .response: "请到云端检查操作结果"
+        case .rejected(let n): "云服务未接受操作，请到云端检查（\(n)）"
         case .expired: "预签名已过期或缺少有效期"
         case .large: "仅支持 32 MiB 以内的普通文件"
         }

@@ -110,10 +110,10 @@ struct BarArrangement: View {
 
   private var hasTargets: Bool { canHide(c.rules.normal + c.rules.hidden) }
 
+  @Environment(\.featureVisit) private var visit
   private var c: Catalog { model.catalog }
   private var supportsGroups: Bool {
-    model.divider.compact && !AppEnvironment.sandboxed
-      && ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 27
+    model.divider.compact && model.divider.canChooseInline
   }
 
   // A collapsed app can lose its AX item. Keep its saved rule editable without
@@ -151,19 +151,16 @@ struct BarArrangement: View {
 
   private var summary: String {
     let divider = model.divider
-    if divider.arranging { return "松开鼠标后自动排列，移动指针可中止" }
-    if AppEnvironment.sandboxed { return "分组仅用于七巧浮条和列表，系统栏不变" }
-    if !divider.compact { return "松开鼠标后自动排列图标和分隔符" }
-    if !supportsGroups { return "分组仅用于七巧浮条和列表，系统栏不变" }
-    if divider.orderUnconfirmed {
-      return divider.mode == .collapsed ? "已收起 · 图标顺序尚未确认" : "图标顺序尚未确认"
-    }
+    if divider.arranging { return "正在排列，移动鼠标可停止" }
+    if AppEnvironment.sandboxed { return "分组只影响七巧浮条和列表" }
+    if !divider.compact { return "拖动图标调整分组" }
+    if !supportsGroups { return "分组只影响七巧浮条和列表" }
     if !divider.applicationMode || divider.mode == .off {
-      return hasTargets ? "系统栏未收起 · 拖动第三方图标即可生效" : "拖入「收起」或「始终隐藏」即可生效"
+      return hasTargets ? "拖动应用图标调整分组" : "把想收起的图标拖到下方分组"
     }
     if !hasTargets { return "把应用拖到下方分组即可收起" }
     if !canHide(c.rules.normal) && divider.hidingPrivate { return "已隐藏「始终隐藏」组" }
-    if divider.mode == .collapsed { return "分组已收起" }
+    if divider.mode == .collapsed { return "已收起" }
     return divider.hidingPrivate ? "已展开「收起」组" : "已展开"
   }
 
@@ -173,7 +170,7 @@ struct BarArrangement: View {
     if c.barStorage.blocksList {
       BarStorageRecovery(catalog: c)
     } else {
-      WorkspaceGroup("图标分组") {
+      WorkspaceGroup("图标分组", target: .groups) {
         if c.access == .needsPermission {
           StudioRow("需要辅助功能权限才能识别图标") { AccessibilitySettingsButton() }
         }
@@ -217,9 +214,12 @@ struct BarArrangement: View {
         }
         HStack {
           if c.loading { ProgressView().controlSize(.small) }
-          Text(c.trusted ? "同组拖动排序，跨组拖动换组 · 系统图标固定" : "仅显示七巧和已保存的规则")
+          Text(c.trusted ? "拖动图标排序或换组，系统图标除外" : "可拖动已添加的应用调整分组")
             .font(.callout).foregroundStyle(Color.studioDetail)
           Spacer()
+          Button("找回图标") { model.runFromPreferences(.findBar) }
+            .panelHint("按名称查找菜单栏图标，不更改分组")
+          BarLayoutMenu(model: model)
           BarSaveMenu(catalog: c)
           if model.divider.arranging { ProgressView().controlSize(.small).accessibilityLabel("正在排列图标") }
         }
@@ -244,18 +244,24 @@ struct BarArrangement: View {
       .onDisappear { drag = nil; choosing = nil }
 
       HStack(spacing: 12) {
-        Text("左击七巧").font(WorkspaceType.row)
+        VStack(alignment: .leading, spacing: 3) {
+          Text("左击七巧").font(WorkspaceType.row)
+          if !model.divider.canChooseInline {
+            Text("浮条模式下再点七巧收起，不按延时收起").font(.callout).foregroundStyle(Color.studioDetail)
+          }
+        }
         Spacer()
         if !model.clickForBar && model.statusClick != .menu {
           Text("当前 · " + model.statusClick.title).foregroundStyle(Color.studioDetail)
         }
-        if !model.divider.compact || supportsGroups { modeButton(.inline) }
+        if model.divider.canChooseInline { modeButton(.inline) }
         modeButton(.strip)
         modeButton(.menu)
       }.padding(.horizontal, 16).padding(.vertical, 12).workspaceSurface()
+        .featureTarget(model.divider.mode == .off && visit?.target == .collapse ? .collapse : .mode)
 
       if model.divider.mode != .off {
-        WorkspaceGroup("菜单栏偏好") {
+        WorkspaceGroup("菜单栏偏好", target: .collapse) {
           automaticOptions
         }
       }
@@ -357,10 +363,8 @@ struct BarArrangement: View {
                   } else if !row.appOnly || c.loading || (!c.trusted && row.pid != 0) {
                     Image(systemName: "app").frame(width: 20, height: 20).accessibilityHidden(true)
                   }
-                  if row.appOnly && !c.loading && c.trusted {
-                    Image(systemName: "questionmark.circle").accessibilityLabel("未检测到图标")
-                  }
                   Text(row.name).lineLimit(1).frame(maxWidth: 112)
+                    .foregroundStyle(row.pid == 0 && !own ? Color.studioDetail : Color.primary)
                   if count > 1 { Text("×\(count)").monospacedDigit() }
                 }.padding(.horizontal, 7).frame(height: 34)
                   .contentShape(Rectangle())
@@ -436,7 +440,7 @@ struct BarArrangement: View {
               }
               .contextMenu { if !own && !fixed { choices } }
               .disabled(c.loading || fixed).allowsHitTesting(!c.loading && !fixed)
-              .panelHint(own ? "七巧 · 始终显示，可在本行排序" : fixed ? "系统图标 · 由 macOS 管理" : row.name + (row.appOnly ? " · 已保存规则，图标未确认" : " · 同一应用的图标一起换组"))
+              .panelHint(own ? "七巧 · 始终显示，可在本行排序" : fixed ? "系统图标 · 由 macOS 管理" : row.name + (row.pid == 0 ? " · 打开应用后沿用此分组" : " · 同一应用的图标一起换组"))
             }
           }
         }.frame(height: 50)

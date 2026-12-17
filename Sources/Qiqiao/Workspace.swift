@@ -196,7 +196,7 @@ struct WorkspaceCapture: View {
         }
       }
       HStack(spacing: 12) {
-        ShotOptionsMenu(model: model)
+        Button("截图选项…") { model.configure(.capture) }
         Text(model.shotOptions.summary).lineLimit(2).help(model.shotOptions.summary)
         Spacer(minLength: 6)
         Button {
@@ -238,7 +238,7 @@ struct WorkspaceCapture: View {
 #if PREVIEW_FIXTURES
   // Track the real button through layout changes without invoking its action directly.
   struct ManagementTarget: NSViewRepresentable {
-    enum Kind { case management, shortcuts, editor, search, clearSearch, wakeTiming, wakeStart }
+    enum Kind { case management, shortcuts, editor, search, clearSearch, wakeTiming, wakeStart, appearanceOpen, appearanceBack }
     var kind: Kind = .management
     final class Marker: NSView {
       var kind = Kind.management
@@ -863,6 +863,37 @@ struct WorkspaceCapture: View {
         print("workspace appearance", style.rawValue, value)
         guard color.alphaComponent > 0.95, style == .aqua ? value > 0.7 : value < 0.4 else { exit(115) }
       }
+    }
+
+    func verifyEditorReturns() async {
+      panel.makeKeyAndOrderFront(nil)
+      model.configure(.mouse)
+      for editor in ["rules", "devices", "buttons"] {
+        switch editor {
+        case "rules": model.wheel.showRules()
+        case "devices": model.wheel.editingDevices = true
+        default: model.wheel.buttons.editing = true
+        }
+        try? await Task.sleep(for: .milliseconds(330))
+        guard model.wheel.showingEditor,
+          let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+            context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+            isARepeat: false, keyCode: 53) else { exit(196) }
+        NSApp.postEvent(event, atStart: true)
+        try? await Task.sleep(for: .milliseconds(260))
+        guard !model.wheel.showingEditor, panel.isVisible, model.tab == .mouse else {
+          print("escape failed", editor, model.wheel.showingEditor, panel.isVisible)
+          exit(197)
+        }
+      }
+      model.configure(.windows)
+      try? await Task.sleep(for: .milliseconds(300))
+      await tap(.appearanceOpen)
+      guard model.cycleProfile.editing else { exit(198) }
+      await tap(.appearanceBack)
+      guard !model.cycleProfile.editing, model.configuring, model.tab == .windows else { exit(199) }
+      print("workspace escape=rules,devices,buttons appearance=returned")
     }
 
     func verifyWorkspaceWindow() async {

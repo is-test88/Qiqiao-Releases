@@ -278,7 +278,7 @@ struct ShelfMenuRequest {
 struct ShelfBrowser: View {
   let model: Model
   let origin: UUID
-  @State private var selected = Set<URL>()
+  @Binding var selected: Set<URL>
   @State private var preview = ShelfPreview()
   @State private var removal: ShelfRemoval?
   @State private var confirming = false
@@ -474,6 +474,31 @@ struct ShelfBrowser: View {
     }.disabled(count == 0 || pending || !model.acceptsShelfFiles)
   }
 
+  @ViewBuilder private var imageActions: some View {
+    let request = ShelfMenuRequest(model: model, origin: origin, selection: selected)
+    if Self.imageBatch(request.files) {
+      HStack(spacing: 8) {
+        Label("\(request.files.count) 张图片", systemImage: "photo.on.rectangle")
+          .font(.callout).foregroundStyle(Color.studioDetail)
+        Spacer()
+        if request.files.count > 1 {
+          Button("拼图…") { request.export(in: model, pending: pending, output: .collage) }
+        } else {
+          Button("提取文字…") { request.startReading(in: model, pending: pending) }
+        }
+        Button("转 PDF…") { request.export(in: model, pending: pending, output: .pdf) }
+        Button("转换格式…") { request.export(in: model, pending: pending) }
+          .panelHint("缩放图片、转换格式或去除拍摄信息")
+      }.disabled(pending || !model.acceptsShelfFiles)
+    }
+  }
+
+  static func imageBatch(_ files: [URL]) -> Bool {
+    !files.isEmpty && files.allSatisfy {
+      !$0.hasDirectoryPath && UTType(filenameExtension: $0.pathExtension)?.conforms(to: .image) == true
+    }
+  }
+
   var body: some View {
     if model.reading.active {
       ReadingControls(model: model)
@@ -491,8 +516,8 @@ struct ShelfBrowser: View {
             LazyHStack(spacing: 10) { ForEach(model.shelf.urls, id: \.self) { url in tile(url) } }
           }
         }
+        imageActions
         HStack {
-
           Button(list ? "图标" : "列表") {
             if model.deck.isDefaultPage {
               showList.toggle()
@@ -561,7 +586,7 @@ struct ShelfBrowser: View {
             } else if request.includesContent {
               Text("文字、图片和链接也会从此架的存档移除。若没有其他副本，请先导出。")
             } else {
-              Text("仅移除引用，原文件不变。")
+              Text("仅从暂存架移除，原文件不变。")
             }
           }
         }

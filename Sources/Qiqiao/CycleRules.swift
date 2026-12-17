@@ -35,7 +35,7 @@ struct CycleRules: Equatable, Sendable {
       case .duplicate: "这条规则已存在"
       case .damaged: "窗口切换规则无法读取，已保留原数据"
       case .newer: "窗口切换规则由更高版本保存，请升级七巧后再试"
-      case .write: "未能确认窗口切换规则已保存，请重试"
+      case .write: "请检查切换例外是否已保存"
       }
     }
   }

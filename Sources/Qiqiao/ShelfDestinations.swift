@@ -230,7 +230,7 @@ extension Model {
   }
 
   func sharingService(_ sharingService: NSSharingService, didShareItems items: [Any]) {
-    finish(sharingService, channel + "已处理分享请求，未确认送达")
+    finish(sharingService, channel + "已完成分享操作，请检查是否送达")
   }
 
   func sharingService(

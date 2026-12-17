@@ -42,13 +42,14 @@ struct PickerBoards: View {
     Button(action: action) {
       HStack(spacing: 5) {
         Image(systemName: icon).foregroundStyle(color).frame(width: 16)
-        Text(verbatim: name).lineLimit(1).fixedSize()
+        Text(verbatim: name).lineLimit(1).truncationMode(.middle)
+          .frame(maxWidth: icon == "folder.fill" ? 140 : nil)
         if !compact { Text("\(count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
       }.padding(.horizontal, 10).frame(height: 28)
         .background {
           if active { RoundedRectangle(cornerRadius: 7).fill(Color.studioAccent.opacity(0.15)) }
         }.contentShape(Rectangle())
-    }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : []).panelHint(icon == "folder.fill" ? "切换分组 · 右键编辑" : icon == "star.fill" ? "查看加星标的记录" : "查看剪贴板历史").disabled(session.draft != nil)
+    }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : []).panelHint(icon == "folder.fill" ? "切换收藏板 · 右键编辑" : icon == "star.fill" ? "查看加星标的记录" : "查看剪贴板历史").disabled(session.draft != nil)
   }
 
   var body: some View {
@@ -67,7 +68,7 @@ struct PickerBoards: View {
       Divider().frame(height: 17)
       Button { session.beginBoard() } label: {
         Image(systemName: "plus.circle.fill").frame(width: 28, height: 28)
-      }.buttonStyle(.plain).panelHint("新建分组 ⇧⌘N").accessibilityLabel("新建分组")
+      }.buttonStyle(.plain).panelHint("新建收藏板 ⇧⌘N").accessibilityLabel("新建收藏板")
         .disabled(session.draft != nil)
 
       ScrollViewReader { reader in
@@ -93,27 +94,34 @@ struct PickerBoards: View {
                         } label: { Label(tint.rawValue, systemImage: tint == board.tint ? "checkmark" : "circle") }
                       }
                     }
-                    Button("删除分组…", role: .destructive) { removing = board }
+                    Button("删除收藏板…", role: .destructive) { removing = board }
                   }
               }
             }
             if let draft = session.draft, draft.board == nil {
               InlineBoardName(session: session, draft: draft).id(draft.id)
             }
-          }
+          }.fixedSize(horizontal: true, vertical: false)
         }.onScrollGeometryChange(for: Bool.self) { geometry in
           geometry.contentSize.width > geometry.containerSize.width + 1
         } action: { _, clipped in overflow = clipped }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+          // The overflow menu takes space after the initial scroll. Recenter the
+          // selection when the final viewport is known, including mode switches.
+          if width > 0, session.draft == nil, let id = scope.boardID {
+            reader.scrollTo(id, anchor: .center)
+          }
+        }
         .onChange(of: session.draft?.id, initial: true) { _, id in
           if let id { reader.scrollTo(id, anchor: .trailing) }
-          else if let board = scope.boardID { reader.scrollTo(board) }
+          else if let board = scope.boardID { reader.scrollTo(board, anchor: .center) }
         }
         .onChange(of: scope.boardID, initial: true) { _, id in
-          if session.draft == nil, let id { reader.scrollTo(id) }
+          if session.draft == nil, let id { reader.scrollTo(id, anchor: .center) }
         }
       }
       HStack(spacing: 8) {
-        if overflow && session.draft == nil {
+        if (overflow || compact && !boards.isEmpty) && session.draft == nil {
           Menu {
             ForEach(boards) { board in
               Button { session.scope(board.id) } label: {
@@ -121,8 +129,8 @@ struct PickerBoards: View {
               }
             }
           } label: {
-            Image(systemName: "chevron.down.circle").accessibilityLabel("所有分组")
-          }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().panelHint("所有分组")
+            Image(systemName: "chevron.down.circle").accessibilityLabel("所有收藏板")
+          }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().panelHint("所有收藏板")
         }
       }.buttonStyle(.plain).padding(.horizontal, 9).frame(height: 26)
       if session.model.historyStorage.locked || !session.model.historyStorage.error.isEmpty {
@@ -132,7 +140,7 @@ struct PickerBoards: View {
       }
     }.font(.system(size: 13, weight: .medium)).frame(height: 30)
       .disabled(session.pendingUnpin != nil)
-      .confirmationDialog("仅删除分组，保留其中的记录？", isPresented: Binding(
+      .confirmationDialog("仅删除收藏板，保留其中的记录？", isPresented: Binding(
         get: { removing != nil }, set: { if !$0 { removing = nil } }
       ), titleVisibility: .visible, presenting: removing) { board in
         Button("删除「" + board.name + "」", role: .destructive) {
@@ -152,12 +160,12 @@ private struct InlineBoardName: View {
   var body: some View {
     HStack(spacing: 5) {
       Image(systemName: "folder.fill").foregroundStyle(draft.tint.color)
-      TextField("分组名称", text: $draft.name).textFieldStyle(.plain)
+      TextField("收藏板名称", text: $draft.name).textFieldStyle(.plain)
         .frame(width: 104).focused($focused)
         .onSubmit { session.saveInlineBoard(draft) }
         .onChange(of: draft.name) { _, _ in session.boardError = "" }
       Button { session.saveInlineBoard(draft) } label: { Image(systemName: "checkmark.circle.fill") }
-        .foregroundStyle(Color.studioAccent).accessibilityLabel("保存分组").panelHint("保存分组 ↩")
+        .foregroundStyle(Color.studioAccent).accessibilityLabel("保存收藏板").panelHint("保存收藏板 ↩")
       Button { session.draft = nil } label: { Image(systemName: "xmark.circle") }
         .accessibilityLabel("取消编辑").panelHint("取消编辑 Esc")
     }.buttonStyle(.plain).padding(.horizontal, 7).frame(height: 28)
@@ -176,11 +184,11 @@ struct PickerBoardMenu: View {
     Menu {
       PickerDestinations(session: session, item: item)
     } label: {
-      Label(group?.name ?? "分组", systemImage: group == nil ? "folder.badge.plus" : "folder.fill")
+      Label(group?.name ?? "收藏板", systemImage: group == nil ? "folder.badge.plus" : "folder.fill")
         .foregroundStyle(group?.tint.color ?? Color.clayCaption).lineLimit(1).truncationMode(
           .middle)
     }.menuStyle(.borderlessButton).frame(width: 94)
-      .help((group?.name ?? "加入分组") + " · " + item.created.formatted())
+      .help((group?.name ?? "加入收藏板") + " · " + item.created.formatted())
       .disabled(!session.canOrganize)
   }
 }
@@ -200,9 +208,9 @@ struct PickerDestinations: View {
       }
     }
     if group != nil {
-      Button("移出分组并加星标") { session.organize(item, .move(nil)) }
+      Button("移出收藏板并加星标") { session.organize(item, .move(nil)) }
     }
-    Button("新建分组…") { session.beginBoard(item: item) }
+    Button("新建收藏板…") { session.beginBoard(item: item) }
   }
 }
 
@@ -242,11 +250,11 @@ struct PickerDestinationView: View {
     let choices = destination.matches(session.model.history.boards)
     VStack(spacing: 8) {
       HStack {
-        TextField("搜索分组", text: $destination.query).focused($focused)
+        TextField("搜索收藏板", text: $destination.query).focused($focused)
         Button("取消") { session.destination = nil }
       }
       if choices.isEmpty {
-        Text("没有匹配的分组").foregroundStyle(.secondary)
+        Text("没有匹配的收藏板").foregroundStyle(.secondary)
       } else {
         ScrollViewReader { reader in
           ScrollView {
@@ -270,7 +278,7 @@ struct PickerDestinationView: View {
         }
       }
       if destination.query.isEmpty {
-        Button("新建分组…") {
+        Button("新建收藏板…") {
           session.destination = nil
           if session.rows.indices.contains(session.index),
             destination.item.matches(session.rows[session.index]),

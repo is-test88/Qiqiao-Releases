@@ -2,13 +2,20 @@ import SwiftUI
 
 /// Keep long status messages and newly revealed controls reachable at the smallest window size.
 struct WorkspacePage<Content: View>: View {
+  @Environment(\.featureVisit) private var visit
   @ViewBuilder var content: () -> Content
 
   var body: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: 20, content: content)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 5).padding(.horizontal, 4)
+    ScrollViewReader { proxy in
+      ScrollView {
+        VStack(alignment: .leading, spacing: 20, content: content)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.vertical, 5).padding(.horizontal, 4)
+      }.task(id: visit?.id) {
+        guard let target = visit?.target else { return }
+        await Task.yield()
+        if !Task.isCancelled { proxy.scrollTo(target, anchor: .center) }
+      }
     }
   }
 }
@@ -21,11 +28,13 @@ enum WorkspaceType {
 
 struct WorkspaceGroup<Content: View>: View {
   let title: String
+  let target: FeatureTarget?
   let spacing: CGFloat
   @ViewBuilder var content: () -> Content
 
-  init(_ title: String, spacing: CGFloat = 12, @ViewBuilder content: @escaping () -> Content) {
+  init(_ title: String, target: FeatureTarget? = nil, spacing: CGFloat = 12, @ViewBuilder content: @escaping () -> Content) {
     self.title = title
+    self.target = target
     self.spacing = spacing
     self.content = content
   }
@@ -41,6 +50,7 @@ struct WorkspaceGroup<Content: View>: View {
         .workspaceSurface()
     }
     .frame(maxWidth: .infinity, alignment: .leading)
+    .featureTarget(target)
   }
 }
 

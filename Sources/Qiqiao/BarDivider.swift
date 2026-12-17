@@ -138,7 +138,6 @@ struct DividerSchedule {
   private var placementID = UUID()
   private(set) var arrangementTask: Task<Void, Never>?
   var movingStatusItem = false
-  var orderUnconfirmed = false
   var didCollapse: (() -> Void)?
   var arranging: Bool { arrangementTask != nil }
   func cancelArrangement() { arrangementTask?.cancel() }
@@ -240,6 +239,10 @@ struct DividerSchedule {
   private let visibility = BarVisibility()
   var alignBoundary: (() -> Void)?
   var visibilityRules: (() -> BarRules?)?
+  var canChooseInline: Bool {
+    !compact || (!AppEnvironment.sandboxed && ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 27)
+  }
+
   var compact: Bool {
     if #available(macOS 27, *) { return true }
     return false
@@ -363,7 +366,7 @@ struct DividerSchedule {
   @objc func showAllTemporarily() {
     guard item != nil, privateMode == .collapsed || showingAllTemporarily else { return }
     guard lockItem.connected, decision(settled: false) == .ready else {
-      keepOpen("控制入口已变化，请检查分隔符位置")
+      keepOpen("请检查分隔符位置后重试")
       return
     }
     var next = temporary
@@ -527,7 +530,7 @@ struct DividerSchedule {
       let removed = privateMode == .off
       releaseLock(remove: removed)
       expand(automatic: false)
-      let message = removed ? "锁连接已失效，已移除并释放占位" : "锁位置异常，已取消收起"
+      let message = removed ? "锁已移除，请重新添加" : "锁位置异常，已取消收起"
       privateWarning = message
       recovery = message
       notice?(message)
@@ -567,7 +570,7 @@ struct DividerSchedule {
     if compact {
       if mode != .off && (anchor?.isVisible != true || anchorBound?() != true) {
         repairAnchor?()
-        keepOpen("七巧入口已重新连接，已恢复全部图标")
+        keepOpen("已显示全部图标")
       }
       return
     }
@@ -638,7 +641,7 @@ struct DividerSchedule {
     repairAnchor?()
     if !item.isVisible { item.isVisible = true }
     bindControls()
-    keepOpen("菜单栏入口已变化，已暂停自动收起")
+    keepOpen("自动收起已暂停，请检查分隔符位置")
     checkAttachment()
   }
 
@@ -660,7 +663,7 @@ struct DividerSchedule {
       case .remove:
         stop()
         repairAnchor?()
-        notice?("分隔符无法连接，已移除。可在菜单栏页重新添加")
+        notice?("分隔符已移除，可在「菜单栏」中重新添加")
       }
     }
   }
@@ -684,7 +687,7 @@ struct DividerSchedule {
 
     func previewRecovery() {
       mode = .expanded
-      recovery = "控制入口可能被遮挡，已保持展开"
+      recovery = "请给七巧图标留出空间后再收起"
     }
   #endif
 
@@ -876,7 +879,7 @@ struct DividerSchedule {
         DividerSchedule.check(layout, width: self.width) == .keep {
         self.validatedRow = layout
       } else {
-        self.keepOpen("控制入口可能被遮挡，已保持展开")
+        self.keepOpen("请给七巧图标留出空间后再收起")
       }
     }
   }
@@ -946,7 +949,7 @@ struct DividerSchedule {
     if compact {
       guard anchor?.isVisible == true, anchorBound?() == true else {
         repairAnchor?()
-        keepOpen("七巧入口尚未就绪，已恢复全部图标")
+        keepOpen("暂时无法收起，已显示全部图标")
         return
       }
       timeout?.cancel()

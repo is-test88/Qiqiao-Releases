@@ -54,6 +54,7 @@ import SwiftUI
 
 struct CycleRulePage: View {
   let model: Model
+  let back: () -> Void
   private var state: CycleRuleSettings { model.cycleRules }
 
   var body: some View {
@@ -67,7 +68,7 @@ struct CycleRulePage: View {
         model.shortcut.refreshCycleRules()
       }),
       damaged: state.damaged,
-      close: { state.editing = false },
+      close: back,
       reset: {
         state.reset()
         model.shortcut.refreshCycleRules()

@@ -163,7 +163,7 @@ struct CycleBindingMenu: View {
         Text("窗口优先").tag(false)
       }.pickerStyle(.inline)
       if !group.appsOnly && access != .controls {
-        Text(access == .sandbox ? "沙盒版当前按应用切换" : "未获辅助功能权限，当前按应用切换")
+        Text(access == .sandbox ? "此版本只能切换应用" : "未获辅助功能权限，当前按应用切换")
         Text("当前排序 · " + group.order.label(applications: true))
       }
       Divider()

@@ -7,7 +7,7 @@ struct CapturePreferences: View {
   private var quick: QuickDestination { model.quickDestination }
 
   var body: some View {
-    WorkspaceGroup("快速保存") {
+    WorkspaceGroup("快速保存", target: .saving) {
       StudioRow(
         "标注后快速保存到",
         quick.folder.map {
@@ -74,7 +74,7 @@ struct SwitchPreferences: View {
   var body: some View {
     let keys = model.shortcut
     VStack(alignment: .leading, spacing: 14) {
-      WorkspaceGroup("循环切换") {
+      WorkspaceGroup("循环切换", target: .cycle) {
         if let profile {
           CycleStyleChooser(
             style: binding(\.style, .detail), apps: profile.appsOnly || access != .controls)
@@ -99,7 +99,7 @@ struct SwitchPreferences: View {
             .labelsHidden().panelHint("按住 ⌥ 连按 Tab，松开切换，Esc 取消")
         }
         if access != .controls {
-          StudioRow(access == .sandbox ? "此版本仅支持切换应用" : "允许辅助功能后，可切换到具体窗口") {
+          StudioRow(access == .sandbox ? "此版本仅支持切换应用。请在原应用中恢复窗口或查找标签页。" : "允许辅助功能后，可切换到具体窗口") {
             if access != .sandbox { AccessibilitySettingsButton() }
           }
         }
@@ -111,7 +111,7 @@ struct SwitchPreferences: View {
       }
       if let profile {
         let apps = profile.appsOnly || access != .controls
-        WorkspaceGroup("切换范围与顺序") {
+        WorkspaceGroup("切换范围与顺序", target: .order) {
           if access == .controls {
             StudioRow("切换对象") {
               Picker("切换对象", selection: binding(\.appsOnly, false)) {
@@ -121,7 +121,7 @@ struct SwitchPreferences: View {
             }
             Divider()
           }
-          StudioRow("显示范围") {
+          StudioRow("显示范围", "「当前在屏」包含各屏幕上的窗口，可能被遮挡") {
             Picker("屏幕位置", selection: binding(\.desktopScope, .all)) {
               ForEach(DesktopScope.allCases, id: \.self) { Text($0.label).tag($0) }
             }.labelsHidden()

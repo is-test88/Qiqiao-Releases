@@ -147,11 +147,11 @@ struct BarRules: Equatable, Sendable {
       guard !matched.contains(id) else { continue }
       if let app = apps[id] {
         rows.append(
-          Target(pid: app.pid, name: app.name, detail: "图标未确认", appOnly: true, bundle: app.bundle, launched: app.launched))
+          Target(pid: app.pid, name: app.name, detail: "打开应用", appOnly: true, bundle: app.bundle, launched: app.launched))
       } else {
         rows.append(
           Target(
-            pid: 0, name: labels[id] ?? bundle, detail: "未运行或未识别", appOnly: true, bundle: bundle))
+            pid: 0, name: labels[id] ?? bundle, detail: "应用未打开", appOnly: true, bundle: bundle))
       }
     }
     // Stable for multiple live icons of one application and unconfigured applications.

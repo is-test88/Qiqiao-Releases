@@ -43,7 +43,7 @@ struct MouseButtonEditor: View {
               })
           ).toggleStyle(ClaySwitch()).disabled(busy)
         }
-        Button(buttons.choosing ? "退出编辑" : "完成", action: onClose).buttonStyle(
+        Button(buttons.choosing ? "退出编辑" : "完成", action: onClose).keyboardShortcut(.cancelAction).buttonStyle(
           ClayButton(primary: true))
       }.disabled(recording != nil)
       if buttons.damaged {
@@ -153,23 +153,31 @@ struct MouseButtonEditor: View {
     notice = ""
   }
 
-  private func name(_ n: Int) -> String { n == 2 ? "中键" : "侧键 \(n)" }
+  private func name(_ n: Int) -> String { n == 2 ? "中键" : n == 3 ? "侧键 1（常用后退）" : n == 4 ? "侧键 2（常用前进）" : "按钮 \(n)" }
 
   private var trigger: some View {
     HStack(spacing: 12) {
       Label("鼠标按键", systemImage: "computermouse")
       Menu {
-        ForEach(2...31, id: \.self) { n in
-          Button(name(n) + (mapped.contains(n) ? " · 已设置" : "")) {
+        ForEach(2...4, id: \.self) { n in
+          Button(name(n) + (n == 2 ? "" : " · 按钮 \(n)") + (mapped.contains(n) ? " · 已设置" : "")) {
             number = n
             notice = ""
+          }
+        }
+        Menu("更多按键（5–31）") {
+          ForEach(5...31, id: \.self) { n in
+            Button(name(n) + (mapped.contains(n) ? " · 已设置" : "")) {
+              number = n
+              notice = ""
+            }
           }
         }
       } label: {
         Text(name(number)).frame(minWidth: 55)
       }
       .clayMenu().fixedSize().accessibilityLabel("手动选择鼠标按键").panelHint("手动选择鼠标按键").accessibilityValue(name(number))
-      Button("录制按键…") { begin(.mouse) }.accessibilityHint("在本窗口按一次中键或侧键，按 Esc 取消")
+      Button("录制按键…") { begin(.mouse) }.buttonStyle(ClayButton(primary: true)).accessibilityHint("在本窗口按一次中键或侧键，按 Esc 取消")
       Spacer()
       Menu("已设置 · \(mapped.count)") {
         ForEach(mapped, id: \.self) { n in

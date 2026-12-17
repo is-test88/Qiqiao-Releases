@@ -35,7 +35,7 @@ extension ClipBoard.Tint {
     var next = model.history
     let board = ClipBoard(id: self.board?.id ?? id, name: name, tint: tint)
     guard next.saveBoard(board) else {
-      return "请输入不重复的分组名，最多 32 个字符"
+      return "请输入不重复的收藏板名，最多 32 个字符"
     }
     if let item {
       guard let current = next.entries.first(where: { $0.id == item.id }),
@@ -203,7 +203,7 @@ struct BoardDestinations: View {
       }
     }
     if item.boardID != nil {
-      Button("移出分组并加星标") { model.history.file(item, in: nil) }
+      Button("移出收藏板并加星标") { model.history.file(item, in: nil) }
     }
     Button("新建收藏板…") { model.clipEditor = .board(BoardDraft(item: item)) }
   }

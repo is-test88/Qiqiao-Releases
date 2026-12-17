@@ -65,6 +65,15 @@ struct WindowTabIndex<Handle: Hashable> {
 extension Desktop {
   private typealias Index = WindowTabIndex<AXUIElement>
 
+  // Chrome exposes its tab strip as nested native groups with AXTabButton
+  // children. Never descend into web areas, toolbars or arbitrary controls.
+  private func chromeMembers(_ group: AXUIElement) -> [AXUIElement] {
+    guard attribute(group, kAXRoleAttribute) as? String == kAXTabGroupRole,
+      let children = attribute(group, kAXChildrenAttribute) as? [AXUIElement],
+      children.count <= 256 else { return [] }
+    return children
+  }
+
   private func tabEntries(_ row: Target) -> [Index.Entry] {
     guard row.pid > 0, !AppEnvironment.sandboxed, AXIsProcessTrusted(), let window = activeWindow(row) else { return [] }
     let deadline = ContinuousClock.now + .seconds(2)
@@ -93,6 +102,30 @@ extension Desktop {
         }
       }
     }
+    let chrome = row.bundle == "com.google.Chrome" && groups.allSatisfy { $0.1.isEmpty }
+    if chrome {
+      groups.removeAll()
+      var pending = [(window, 0)]
+      var visited = Set<AXUIElement>()
+      while let (parent, depth) = pending.popLast() {
+        guard visited.insert(parent).inserted else { continue }
+        guard visited.count <= 128, valid(parent) else { return [] }
+        let children = attribute(parent, kAXChildrenAttribute) as? [AXUIElement] ?? []
+        guard children.count <= 128, pending.count + children.count <= 256 else { return [] }
+        for child in children {
+          guard valid(child) else { return [] }
+          switch attribute(child, kAXRoleAttribute) as? String {
+          case kAXGroupRole where depth < 8:
+            pending.append((child, depth + 1))
+          case kAXTabGroupRole:
+            guard groups.isEmpty, let owner = attribute(child, kAXWindowAttribute),
+              CFEqual(owner, window) else { return [] }
+            groups.append((child, chromeMembers(child)))
+          default: break
+          }
+        }
+      }
+    }
     var result: [Index.Entry] = []
     for (group, members) in groups {
       guard members.count <= 256 - result.count else { return [] }
@@ -101,6 +134,10 @@ extension Desktop {
           let owner = attribute(tab, kAXWindowAttribute), CFEqual(owner, window),
           let role = attribute(tab, kAXRoleAttribute) as? String,
           role == kAXRadioButtonRole || role == kAXButtonRole else { return [] }
+        if chrome {
+          guard role == kAXRadioButtonRole,
+            attribute(tab, kAXSubroleAttribute) as? String == "AXTabButton" else { return [] }
+        }
         let title = attribute(tab, kAXTitleAttribute) as? String
           ?? attribute(tab, kAXDescriptionAttribute) as? String ?? ""
         guard title.utf8.count <= 4096,
@@ -131,9 +168,10 @@ extension Desktop {
       input.current && AXUIElementPerformAction(entry.tab, kAXPressAction as CFString) == .success
     }, read: {
       guard input.current, tabIndex?.0 == token, AXIsProcessTrusted(), let window = activeWindow(row),
-        let owner = attribute(entry.tab, kAXWindowAttribute), CFEqual(window, owner),
-        let tabs = attribute(entry.group, kAXTabsAttribute) as? [AXUIElement],
-        tabs.contains(entry.tab) else { return nil }
+        let owner = attribute(entry.tab, kAXWindowAttribute), CFEqual(window, owner) else { return nil }
+      let tabs = attribute(entry.group, kAXTabsAttribute) as? [AXUIElement] ?? []
+      guard tabs.contains(entry.tab) || (row.bundle == "com.google.Chrome" && tabs.isEmpty
+        && chromeMembers(entry.group).contains(entry.tab)) else { return nil }
       return attribute(entry.tab, kAXSelectedAttribute) as? Bool
         ?? (attribute(entry.tab, kAXValueAttribute) as? Bool)
     })
@@ -217,7 +255,7 @@ extension Desktop {
         } else {
           switch outcome {
           case .denied: self.failure = "应用未接受切换，请返回窗口手动选择"
-          case .timedOut: self.failure = "未能确认切换结果，请刷新查看当前标签页"
+          case .timedOut: self.failure = "请刷新列表，查看当前标签页"
           default: self.failure = "标签页或访问权限已变化，请刷新"
           }
         }
@@ -267,7 +305,7 @@ struct WindowTabPage: View {
         Text(row.name + " · " + row.detail).lineLimit(1).truncationMode(.middle)
           .help(row.name + " · " + row.detail)
         Spacer()
-        if tabs.busy { ProgressView().controlSize(.small).accessibilityLabel("正在核对标签页") }
+        if tabs.busy { ProgressView().controlSize(.small).accessibilityLabel("正在查找标签页") }
         Button("刷新") { tabs.show(row, desktop: catalog.desktop) }.disabled(tabs.busy)
       }
       ClaySearch(hint: "查找此窗口的标签页", query: $query)

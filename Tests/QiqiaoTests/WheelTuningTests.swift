@@ -40,9 +40,9 @@ private func wheelSample(x: Int64, y: Int64) throws -> CGEvent {
       buffer.add(x: tuning.distance(2), y: tuning.distance(-40), target: target, at: 0)
       let first = buffer.take(target: target, at: duration / 2, feel: feel, tuning: tuning)
       let halfway: (Int, Int) = switch feel {
-      case .gentle: (9, -32)
-      case .standard: (10, -38)
-      case .quick: (12, -44)
+      case .gentle: (12, -45)
+      case .standard: (13, -47)
+      case .quick: (13, -49)
       }
       #expect(first.x == halfway.0 && first.y == halfway.1)
       let last = buffer.take(target: target, at: duration, feel: feel, tuning: tuning)
@@ -176,7 +176,7 @@ private func wheelSample(x: Int64, y: Int64) throws -> CGEvent {
       var sum = 0
       for frame in 0...hz {
         let t = Double(frame) / Double(hz)
-        if frame % (hz / 10) == 0 && t < 0.5 { m.add(91, at: t) }
+        if frame % (hz / 10) == 0 && t < 0.5 { m.add(91, at: t, feel: feel) }
         let step = m.take(at: t, feel: feel)
         #expect(step >= 0)
         sum += step
@@ -228,4 +228,70 @@ private func wheelSample(x: Int64, y: Int64) throws -> CGEvent {
       #expect(buffer.take(target: target, at: 2, feel: .standard, tuning: tuning).y == -expected)
     }
   }
+}
+
+@Test func wheelPathIndependentOfDisplayCadenceAndRotation() {
+  // A display change can occur in any part of the curve, including the tail.
+  for feel in WheelFeel.allCases {
+    for gain in [50, 100, 250] {
+      let tuning = WheelTuning(durationPercent: gain)
+      let duration = Double(tuning.milliseconds(feel)) / 1000
+      for rates in [[60], [90], [120], [144], [165], [240], [120, 60, 144, 90]] {
+        var x = WheelMotion(), y = WheelMotion()
+        var total = 0, t = 0.0, i = 0
+        x.add(4096, at: 0, feel: feel, tuning: tuning)
+        y.add(-4096, at: 0, feel: feel, tuning: tuning)
+        for fraction in [0.25, 0.5, 0.65, 0.85, 1.0] {
+          let until = duration * fraction
+          while t < until {
+            t = min(until, t + 1 / Double(rates[i % rates.count]))
+            let dx = x.take(at: t, feel: feel, tuning: tuning)
+            let dy = y.take(at: t, feel: feel, tuning: tuning)
+            #expect(dx >= 0 && dy == -dx)
+            total += dx
+            i += 1
+          }
+          var direct = WheelMotion()
+          direct.add(4096, at: 0, feel: feel, tuning: tuning)
+          #expect(total == direct.take(at: until, feel: feel, tuning: tuning))
+        }
+        #expect(total == 4096 && x.remaining == 0 && y.remaining == 0)
+      }
+    }
+  }
+}
+
+@Test func wheelDenseInputAndReversalDuringTail() {
+  for feel in WheelFeel.allCases {
+    var motion = WheelMotion()
+    var sum = 0
+    for i in 0..<4000 {
+      let t = Double(i) / 1000
+      motion.add(3, at: t, feel: feel)
+      if i % 8 == 0 { sum += motion.take(at: t, feel: feel) }
+    }
+    for n in 1...90 {
+      let delta = motion.take(at: 4 + Double(n) / 120, feel: feel)
+      #expect(delta >= 0)
+      sum += delta
+    }
+    #expect(sum == 12000 && motion.remaining == 0)
+    motion.add(4096, at: 5, feel: feel)
+    let end = 5 + feel.duration * 0.9
+    _ = motion.take(at: end, feel: feel)
+    motion.add(1, at: end, feel: feel)
+    #expect(motion.take(at: end + 0.004, feel: feel) >= 0)
+    motion.add(-91, at: end + 0.005, feel: feel)
+    let reversed = motion.take(at: end + 0.01, feel: feel)
+    #expect(reversed < 0)
+    #expect(reversed + motion.take(at: 7, feel: feel) == -91)
+  }
+}
+
+@Test func wheelClockDoesNotReplayLostFrames() {
+  var clock = WheelClock()
+  #expect(clock.sample(100) == 0)
+  #expect(clock.sample(101) == 0.05)
+  #expect(clock.sample(100.9) == 0.05)
+  #expect(abs(clock.sample(101.01) - 0.06) < 1e-9)
 }

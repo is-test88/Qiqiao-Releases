@@ -77,7 +77,7 @@ private extension History {
       error = active ? Self.conflictMessage : ""
     }
   #endif
-  private static let conflictMessage = "存档已变化，已暂停写入。请先保留本次内容，再重新载入"
+  private static let conflictMessage = "历史已变化，已暂停保存。请先备份本次记录，再重新载入"
   private func changed(_ model: Model, message: String = Retention.conflictMessage) {
     pending = nil
     conflict = true
@@ -154,17 +154,17 @@ private extension History {
       } catch History.RestoreFailure.capacity {
         locked = true
         model.record(false)
-        error = "合并超出历史容量，原库未覆盖。请先加密导出，确认备份后清理本次记录再重试"
+        error = "合并超出历史容量，原有记录未被覆盖。请先加密导出，确认备份后清理本次记录再重试"
         model.say(error)
       } catch History.RestoreFailure.conflict {
         changed(model, message: "历史记录或收藏板冲突，已暂停合并。请先保留本次内容，再重新载入")
       } catch StoreError.incompatible {
         locked = true
-        error = kind.title + "来自更新的七巧，请使用新版打开。原库已保留"
+        error = kind.title + "来自更新的七巧，请使用新版打开。原有记录已保留"
         model.say(error)
       } catch {
         locked = true
-        self.error = "无法读取" + kind.title + "，保留原库"
+        self.error = "无法读取" + kind.title + "，保留原有记录"
         model.say(self.error)
       }
     }

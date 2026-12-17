@@ -42,7 +42,7 @@ struct ClipboardBehavior: View {
   let privacy: () -> Void
 
   private var blocked: Bool {
-    model.historyStorage.busy || model.historyStorage.locked || model.clipMigration.active
+    !model.historyStorage.enabled || model.historyStorage.busy || model.historyStorage.locked || model.clipMigration.active
       || !model.historyStorage.error.isEmpty || model.clipEditor != nil
   }
   private func commit() {
@@ -54,12 +54,11 @@ struct ClipboardBehavior: View {
     model.expireHistory()
   }
   var body: some View {
-    WorkspaceGroup("记录与保存") {
+    WorkspaceGroup("记录与保存", target: .retention) {
       StudioRow(model.recording ? "正在记录" : "记录已暂停",
         model.historyStorage.enabled ? "自动加密保存在这台 Mac 上" : "仅本次使用") {
         Button("忽略应用…", action: privacy)
-        Button(model.recording ? "暂停记录" : "恢复记录") { model.setRecording(!model.recording) }
-          .disabled(model.historyStorage.locked || model.historyStorage.restoring)
+        RecordingControl(model: model)
       }
       if !model.historyStorage.error.isEmpty || !model.historyStorage.enabled {
         if model.historyStorage.restoring {
@@ -77,9 +76,14 @@ struct ClipboardBehavior: View {
         }
       }
       Divider()
-      retention
+      if model.historyStorage.enabled {
+        retention
+      } else {
+        Text("退出时清空记录，包括固定项。开启本机保存后可设置保留时间。")
+          .font(.callout).foregroundStyle(Color.studioDetail)
+      }
     }
-    WorkspaceGroup("选中记录后") {
+    WorkspaceGroup("选中记录后", target: .behavior) {
       HStack(spacing: 10) {
         ForEach([false, true], id: \.self) { copy in
           let selected = copyOnly == copy
@@ -150,6 +154,28 @@ struct ClipboardBehavior: View {
       Button("确认缩短", role: .destructive) { commit() }
     } message: {
       Text("按复制时间计算，当前有 \(draft.affected(model.history.entries, now: .now)) 条普通记录将被移除。到期记录无法恢复，固定记录保留。")
+    }
+  }
+}
+
+struct RecordingControl: View {
+  let model: Model
+  @ViewBuilder var body: some View {
+    if model.recording {
+      Menu("暂停记录") {
+        Button("暂停 5 分钟") { model.pauseRecording(minutes: 5) }
+        Button("暂停 30 分钟") { model.pauseRecording(minutes: 30) }
+        Divider()
+        Button("暂停到手动恢复") { model.setRecording(false) }
+      }.clayMenu().fixedSize().disabled(model.historyStorage.locked || model.historyStorage.restoring)
+    } else {
+      if let until = model.resumeTime {
+        Text("暂停至 " + until.formatted(date: .omitted, time: .shortened))
+          .font(.callout).foregroundStyle(Color.studioDetail)
+      }
+      Button("恢复记录") { model.setRecording(true) }
+        .buttonStyle(PanelAction(primary: true))
+        .disabled(model.historyStorage.locked || model.historyStorage.restoring)
     }
   }
 }

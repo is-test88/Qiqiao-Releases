@@ -77,7 +77,15 @@ struct TargetBrowser: View {
       if !bar { WindowFilterMenu(catalog: c) }
       refresh
     }
-    if bar { sections }
+    if bar {
+      HStack {
+        sections
+        Spacer()
+        if !c.barRecents.isEmpty && c.section != .privateItems {
+          BarRecentMenu(model: model, filter: $filter)
+        }
+      }
+    }
   }
 
   private var search: some View {
@@ -256,15 +264,15 @@ struct TargetBrowser: View {
     if !bar {
       if c.trusted {
         return c.filters.windowScope == .all
-          ? "选择要前置的窗口" : "仅显示状态可确认的窗口 · 不影响 ⌥ Tab"
+          ? "选择要切换的窗口" : "筛选只影响此列表，不影响 ⌥ Tab"
       }
       return c.access == .sandbox
         ? "按应用切换 · 按屏幕筛选仅含可见窗口" : "授权前可以直接切换应用"
     }
     if c.access == .needsPermission { return "当前仅显示已配置的运行中应用 · 允许辅助功能后识别图标" }
-    if c.access == .sandbox { return "仅显示已配置的运行中应用 · 沙盒无法点按图标" }
+    if c.access == .sandbox { return "只能打开已分组的运行中应用，无法直接点按图标" }
     if c.retrying { return "正在重新查找菜单栏图标…" }
-    if c.groupUnavailable { return "未检测到本组图标 · 已保存的规则可在「分组」中查看" }
+    if c.groupUnavailable { return "暂时找不到图标，可到「分组」查看应用" }
     if model.divider.mode != .off {
       if model.divider.compact { return "按当前分组收展 · ⌥ 点击七巧恢复全部图标" }
       return "⌘ 拖动调整系统顺序 · " + model.divider.optionHint + " · 右键分隔符恢复"
@@ -364,6 +372,12 @@ struct TargetBrowser: View {
   @ViewBuilder private func rowActions(_ row: Target) -> some View {
 
     if row.pid > 0 {
+      if !bar && !row.appOnly && c.trusted {
+        Button("查标签页") {
+          guard !c.isBar, c.trusted, c.rows.contains(where: { $0.id == row.id }) else { return }
+          c.tabs.show(row, desktop: c.desktop)
+        }.disabled(c.actionTarget != nil).panelHint("查找此窗口公开的标签页")
+      }
       if !bar && row.canPreview {
         Button {
           c.previewWindow(row)
@@ -383,7 +397,7 @@ struct TargetBrowser: View {
       }
       if !bar {
         if c.actionTarget == row.id {
-          ProgressView().controlSize(.small).accessibilityLabel("正在核对操作结果")
+          ProgressView().controlSize(.small).accessibilityLabel("正在处理…")
         } else {
           WindowMenu(model: model, row: row).disabled(c.actionTarget != nil)
         }

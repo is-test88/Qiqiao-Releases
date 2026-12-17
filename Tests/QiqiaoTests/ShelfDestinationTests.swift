@@ -172,7 +172,7 @@ import Testing
   start()
   #expect(handoffs.count == 2 && model.shelfSharing === second)
   second.sharingService(service, didShareItems: ordered)
-  #expect(model.shelfSharing == nil && model.note.contains("未确认送达"))
+  #expect(model.shelfSharing == nil && model.note.contains("请检查是否送达"))
   start()
   let last = try #require(model.shelfSharing)
   last.sharingService(service, didFailToShareItems: ordered, error: CocoaError(.fileReadUnknown))
