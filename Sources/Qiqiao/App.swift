@@ -1998,7 +1998,7 @@ enum WorkspaceSheetPolicy {
     floats.retain([])
     #if !QIQIAO_STORE
       #if !PREVIEW_FIXTURES
-        LogiButtonCoordinator.shared.stop()
+        LogiButtonCoordinator.shared.shutdown()
       #endif
     #endif
     model.stop()

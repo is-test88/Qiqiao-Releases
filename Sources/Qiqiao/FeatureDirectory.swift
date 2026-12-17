@@ -122,7 +122,7 @@ struct Feature: Identifiable {
     Feature("shelf.cloud", .shelf, "云分享单个文件", "选一份文件，在操作的分享菜单中选择服务并确认", .manage(.shelf), "iCloud Dropbox GoogleDrive Google Drive OneDrive S3 Imgur Nextcloud 预签名 分享链接 上传进度 云分享记录"),
     Feature("mouse.tune", .mouse, "平滑滚动与速度", "分轴调整平滑，更多参数在高级与快捷键中", .settings(.mouse), "水平平滑 垂直平滑 步长 缓动 增益 旁路 加速键 恢复默认 速度 手感 修饰键"),
     Feature("mouse.compatibility", .mouse, "滚动兼容性", "点「滚动兼容性」调整模拟触控板和高精度滚轮", .settings(.mouse), "滚动兼容性与更多设置 模拟触控板 精密滚轮 高精度滚轮"),
-    Feature("mouse.extras", .mouse, "我的鼠标", "自动发现罗技鼠标，直接调节 DPI、SmartShift 和切换主机，按键脚本归入中键与侧键", .settings(.mouse), "我的鼠标 罗技 Logi MX Master Bolt DPI 指针速度 SmartShift Easy-Switch 切换主机 设备与脚本 本机脚本"),
+    Feature("mouse.extras", .mouse, "我的罗技鼠标", "识别型号后设置按键、DPI、回报率、SmartShift 和主机切换，选项以设备能力为准", .settings(.mouse), "我的鼠标 罗技 Logi MX Master Bolt DPI 回报率 轮询率 指针速度 SmartShift Easy-Switch 切换主机 设备与脚本 本机脚本"),
     Feature("windows.cycle", .windows, "循环切换窗口", "设置 ⌥ Tab 与切换对象，按住选择，松开切换", .settings(.windows), "应用级切换 窗口级切换 反向切换 OptionTab 手势 方向键 快捷键冲突"),
     Feature("windows.order", .windows, "切换范围与排序", "选择屏幕范围和顺序，具体选项取决于窗口权限", .settings(.windows), "显示范围 当前在屏 仅屏外 全部桌面 位置未知 位置未确认 切换范围与顺序 按名称排序 最近使用 新到旧 同应用分组 全部屏幕 排序方式"),
     Feature("windows.filter", .windows, "筛选窗口和应用", "在范围菜单按应用、桌面、可见性或窗口状态筛选", .manage(.windows), "同一应用 隐藏应用 其他桌面 全屏窗口 本桌面 显示全部"),

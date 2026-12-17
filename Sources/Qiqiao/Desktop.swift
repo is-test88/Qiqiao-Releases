@@ -1193,11 +1193,12 @@ actor Desktop {
         event.getIntegerValueField(.eventSourceStateID) == Int64(CGEventSourceStateID.hidSystemState.rawValue),
         event.flags.intersection(WheelKeys.mask).isEmpty else { return false }
       let y = event.getIntegerValueField(.scrollWheelEventDeltaAxis1) != 0
+        || event.getIntegerValueField(.scrollWheelEventPointDeltaAxis1) != 0
+        || event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1) != 0
       let x = event.getIntegerValueField(.scrollWheelEventDeltaAxis2) != 0
-      guard x != y,
-        event.getIntegerValueField(x ? .scrollWheelEventPointDeltaAxis1 : .scrollWheelEventPointDeltaAxis2) == 0,
-        event.getDoubleValueField(x ? .scrollWheelEventFixedPtDeltaAxis1 : .scrollWheelEventFixedPtDeltaAxis2) == 0
-      else { return false }
+        || event.getIntegerValueField(.scrollWheelEventPointDeltaAxis2) != 0
+        || event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2) != 0
+      guard x != y else { return false }
     }
     return marker != tag && marker != ScrollDriver.tag
       && event.getIntegerValueField(.scrollWheelEventMomentumPhase) == 0
@@ -1499,13 +1500,13 @@ actor Desktop {
       stop()
       return "未能启用滚轮处理，已保留原有滚动"
     }
+    #if !QIQIAO_STORE
+      if !trialOnly, LogiConflictDetector.liveConflict() == nil {
+        Task { await NativeLogiHIDTransport.resetStaleHiResWheelIfNeeded() }
+      }
+    #endif
     guard trialOnly else {
       rememberEnhancement()
-      #if !QIQIAO_STORE
-        if LogiConflictDetector.liveConflict() == nil {
-          Task { await NativeLogiHIDTransport.resetStaleHiResWheelIfNeeded() }
-        }
-      #endif
       return changedPreset ? "滚轮增强已开启 · 参数未保存" : "滚轮增强已开启"
     }
     trial.begin { [weak self] in self?.restore("试滚结束") }

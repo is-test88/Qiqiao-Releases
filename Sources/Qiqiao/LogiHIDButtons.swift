@@ -13,7 +13,7 @@
     case thumbWheel
     case forward
     case back
-    case gesture
+    case gesture, haptic, tiltLeft, tiltRight
 
     var id: String { rawValue }
 
@@ -25,6 +25,9 @@
       case .forward: "前进（侧键 5）"
       case .back: "后退（侧键 4）"
       case .gesture: "手势按钮"
+      case .haptic: "触觉面板"
+      case .tiltLeft: "滚轮左倾"
+      case .tiltRight: "滚轮右倾"
       }
     }
 
@@ -36,6 +39,9 @@
       case .forward: "前进"
       case .back: "后退"
       case .gesture: "手势按钮"
+      case .haptic: "触觉面板"
+      case .tiltLeft: "滚轮左倾"
+      case .tiltRight: "滚轮右倾"
       }
     }
 
@@ -46,7 +52,9 @@
       case .thumbWheel: "arrow.left.and.right"
       case .forward: "arrow.right.circle"
       case .back: "arrow.left.circle"
-      case .gesture: "hand.tap"
+      case .gesture, .haptic: "hand.tap"
+      case .tiltLeft: "arrow.left"
+      case .tiltRight: "arrow.right"
       }
     }
 
@@ -59,6 +67,9 @@
       case .forward: 0x0056
       case .back: 0x0053
       case .gesture: 0x00C3
+      case .haptic: 0x01A0
+      case .tiltLeft: 0x005B
+      case .tiltRight: 0x005D
       }
     }
 
@@ -69,12 +80,12 @@
       case .middle: 2
       case .back: 3
       case .forward: 4
-      case .modeShift, .gesture, .thumbWheel: nil
+      case .modeShift, .gesture, .thumbWheel, .haptic, .tiltLeft, .tiltRight: nil
       }
     }
 
     var requiresHIDPPDivert: Bool {
-      self == .gesture || self == .modeShift
+      standardButtonNumber == nil && !isWheelSlot
     }
 
     var isWheelSlot: Bool {
@@ -88,7 +99,7 @@
       case .thumbWheel: "水平滚动"
       case .forward: "前进（侧键 5）"
       case .back: "后退（侧键 4）"
-      case .gesture: "系统默认"
+      case .gesture, .haptic, .tiltLeft, .tiltRight: "系统默认"
       }
     }
 
@@ -206,6 +217,7 @@
     static let storageKey = "logi.buttonProfile.v1"
 
     var bindings: [String: LogiButtonAction] = [:]
+    var gaming: [Int:LogiButtonAction]?
     var dpiPresets: [Int] = [1000, 1500, 2400]
 
     func action(for slot: LogiButtonSlot) -> LogiButtonAction {
@@ -225,7 +237,7 @@
     }
 
     func nextDPI(after current: Int) -> Int {
-      let clean = Array(Set(dpiPresets.filter { (200...8000).contains($0) })).sorted()
+      let clean = Array(Set(dpiPresets.filter { (50..<0xE000).contains($0) })).sorted()
       guard !clean.isEmpty else { return current }
       if let next = clean.first(where: { $0 > current }) {
         return next
@@ -271,209 +283,83 @@
     }
   }
 
-  /// Dedicated background IOKit HID++ `0x1B04` divert listener for MX Master gesture & mode-shift buttons.
+  /// Serialize release and reacquisition. Never divert a button on the first arbitrary receiver.
   final class LogiHIDButtonInterceptor: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "qiqiao.mouse.controls", qos: .userInitiated)
     private let lock = NSLock()
-    private var thread: Thread?
-    private var runLoop: CFRunLoop?
-    private var stopping = false
-    private var activeDiverted: Set<UInt16> = []
+    private var generation = 0
 
-    var isRunning: Bool {
-      lock.lock()
-      defer { lock.unlock() }
-      return thread != nil && !stopping
-    }
+    func stop() { lock.withLock { generation &+= 1 } }
 
-    func start(divertedSlots: [LogiButtonSlot], onPress: @escaping @MainActor (LogiButtonSlot) -> Void) {
+    func drain() {
       stop()
-      let targetCIDs = Set(divertedSlots.map(\.cid))
-      guard !targetCIDs.isEmpty else { return }
-      guard IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted else { return }
-
-      lock.lock()
-      stopping = false
-      activeDiverted = targetCIDs
-      let worker = Thread { [weak self] in
-        self?.runLoopMain(targetCIDs: targetCIDs, onPress: onPress)
-      }
-      worker.name = "qiqiao.logi.reprog.listener"
-      worker.qualityOfService = .userInteractive
-      thread = worker
-      lock.unlock()
-      worker.start()
+      let done = DispatchSemaphore(value:0)
+      queue.async { done.signal() }
+      _ = done.wait(timeout:.now()+3)
     }
 
-    func stop() {
-      lock.lock()
-      stopping = true
-      let rl = runLoop
-      let worker = thread
-      thread = nil
-      runLoop = nil
-      lock.unlock()
-      if let rl {
-        CFRunLoopStop(rl)
-      }
-      // Wait briefly for clean undivert on worker thread without blocking UI for long
-      if let worker, worker != Thread.current {
-        let deadline = Date().addingTimeInterval(0.35)
-        while worker.isExecuting && Date() < deadline {
-          Thread.sleep(forTimeInterval: 0.01)
-        }
-      }
-    }
-
-    private func runLoopMain(targetCIDs: Set<UInt16>, onPress: @escaping @MainActor (LogiButtonSlot) -> Void) {
-      guard let currentRL = CFRunLoopGetCurrent() else { return }
-      lock.lock()
-      if stopping {
-        lock.unlock()
-        return
-      }
-      runLoop = currentRL
-      lock.unlock()
-
-      let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
-      let matching: [String: Any] = [
-        kIOHIDVendorIDKey as String: NativeLogiHIDTransport.logitechVendorID,
-        kIOHIDPrimaryUsagePageKey as String: 0xFF00,
-      ]
-      IOHIDManagerSetDeviceMatching(manager, matching as CFDictionary)
-      guard IOHIDManagerOpen(manager, IOOptionBits(kIOHIDOptionsTypeNone)) == kIOReturnSuccess else { return }
-      defer { IOHIDManagerClose(manager, IOOptionBits(kIOHIDOptionsTypeNone)) }
-
-      guard let rawDevices = IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice>,
-        let dev = rawDevices.first
-      else { return }
-
-      let reportBuf = UnsafeMutablePointer<UInt8>.allocate(capacity: 64)
-      reportBuf.initialize(repeating: 0, count: 64)
-      defer { reportBuf.deallocate() }
-
-      final class CallbackState {
-        var responses: [[UInt8]] = []
-        var reprogFeatureIdx: UInt8?
-        var targetSlot: UInt8 = 1
-        var pressed: Set<UInt16> = []
-        var listening = false
-        var onPress: (@MainActor (LogiButtonSlot) -> Void)?
-      }
-
-      let state = CallbackState()
-      state.onPress = onPress
-      IOHIDDeviceScheduleWithRunLoop(dev, currentRL, CFRunLoopMode.defaultMode.rawValue)
-      let ctx = Unmanaged.passUnretained(state).toOpaque()
-      IOHIDDeviceRegisterInputReportCallback(
-        dev, reportBuf, 64,
-        { context, _, _, _, _, report, length in
-          guard let context, length > 0 else { return }
-          let st = Unmanaged<CallbackState>.fromOpaque(context).takeUnretainedValue()
-          let bytes = Array(UnsafeBufferPointer(start: report, count: length))
-          if !st.listening {
-            st.responses.append(bytes)
+    func start(device: LogiDevice, slots: [LogiButtonSlot], gaming:Set<Int>,
+      gamePress: @escaping @MainActor @Sendable (Int) -> Void,
+      ready: @escaping @MainActor @Sendable (Bool) -> Void,
+      onPress: @escaping @MainActor @Sendable (LogiButtonSlot) -> Void
+    ) {
+      stop()
+      let ticket = lock.withLock { generation }
+      queue.async { [self] in
+        func current() -> Bool { lock.withLock { generation == ticket } }
+        guard current() else { return }
+        defer { if current() { Task { @MainActor in ready(false) } } }
+        try? NativeLogiHIDTransport().withMatchedSession(for:device) { session, index in
+          if !gaming.isEmpty {
+            guard current(), let spy = session.featureIndex(for:.gamingButtons,deviceIndex:index),
+              let mode = session.featureIndex(for:.onboardProfiles,deviceIndex:index) else { return }
+            let controls = session.gaming(index:index,spy:spy,onboard:mode)
+            let restored = controls.capture(slots:gaming) {
+              var previous: UInt16 = 0
+              session.eventHandler = { data in
+                guard data.count >= 6, data[0] == 0x11, data[1] == index, data[2] == spy, data[3] == 0,
+                      let (mask,pressed) = GamingButtons.newPresses(previous:previous,payload:Array(data[4...5]),slots:gaming)
+                else { return }
+                previous = mask
+                for key in pressed { Task { @MainActor in gamePress(key) } }
+              }
+              Task { @MainActor in ready(true) }
+              while current() { CFRunLoopRunInMode(.defaultMode,0.08,false) }
+              session.eventHandler = nil
+            }
+            if !restored { Task { @MainActor in ready(false) } }
             return
           }
-          guard let idx = st.reprogFeatureIdx,
-            bytes.count >= 12,
-            bytes[1] == st.targetSlot,
-            let currentCIDs = LogiReprogParser.pressedCIDs(from: bytes, expectedFeatureIndex: idx)
-          else { return }
-          let newlyPressed = currentCIDs.subtracting(st.pressed)
-          st.pressed = currentCIDs
-          for cid in newlyPressed {
-            if let slot = LogiButtonSlot.from(cid: cid), let handler = st.onPress {
-              Task { @MainActor in handler(slot) }
+          guard let feature = session.featureIndex(for:.reprogControlsV4, deviceIndex:index) else { return }
+          var owned = [UInt16:LogiButtonSlot]()
+          defer {
+            session.eventHandler = nil
+            for cid in owned.keys {
+              _ = session.request(deviceIndex:index,featureIndex:feature,functionID:3,
+                params:LogiReprogParser.encodeSetCidReporting(cid:cid,divert:false),timeout:0.15)
             }
           }
-        },
-        ctx
-      )
-      defer {
-        IOHIDDeviceRegisterInputReportCallback(dev, reportBuf, 64, nil, nil)
-        IOHIDDeviceUnscheduleFromRunLoop(dev, currentRL, CFRunLoopMode.defaultMode.rawValue)
-      }
-
-      func sendSync(devIdx: UInt8, featIdx: UInt8, fn: UInt8, params: [UInt8] = [], timeout: TimeInterval = 0.25) -> [UInt8]? {
-        state.responses.removeAll(keepingCapacity: true)
-        var pkt = [UInt8](repeating: 0, count: 20)
-        pkt[0] = 0x11
-        pkt[1] = devIdx
-        pkt[2] = featIdx
-        pkt[3] = ((fn & 0x0F) << 4) | 0x0C
-        for i in 0..<min(16, params.count) { pkt[4 + i] = params[i] }
-        let kr = pkt.withUnsafeBufferPointer {
-          IOHIDDeviceSetReport(dev, kIOHIDReportTypeOutput, 0x11, $0.baseAddress!, 20)
-        }
-        guard kr == kIOReturnSuccess else { return nil }
-        let dl = Date().addingTimeInterval(timeout)
-        while Date() < dl {
-          CFRunLoopRunInMode(.defaultMode, 0.015, true)
-          if let hit = state.responses.first(where: { r in
-            r.count >= 5 && r[0] == 0x11 && r[1] == devIdx && r[2] == featIdx && r[3] == pkt[3]
-          }) {
-            return hit
+          for slot in slots {
+            guard current(), let cid = slot.control(in:device.hardware.divertable) else { continue }
+            let params = LogiReprogParser.encodeSetCidReporting(cid:cid,divert:true)
+            guard let reply = session.request(deviceIndex:index,featureIndex:feature,functionID:3,params:params),
+              reply.count >= 6, reply[4...5].elementsEqual(params.prefix(2)) else { continue }
+            owned[cid] = slot
           }
-        }
-        return nil
-      }
-
-      // Probe slot 1 (or 0xFF for direct BLE/USB)
-      let pid = (IOHIDDeviceGetProperty(dev, kIOHIDProductIDKey as CFString) as? Int) ?? 0
-      let isReceiver = pid == NativeLogiHIDTransport.boltPID || NativeLogiHIDTransport.unifyingPIDs.contains(pid)
-      let candidateSlots: [UInt8] = isReceiver ? [1, 2, 3, 4, 5, 6] : [0xFF, 1]
-      var foundSlot: UInt8?
-      var foundIdx: UInt8?
-      for slot in candidateSlots {
-        var alive = false
-        for _ in 0..<3 {
-          if let r = sendSync(devIdx: slot, featIdx: 0x00, fn: 0x01, params: [0, 0, 0xAA]),
-            r.count >= 7, r[6] == 0xAA
-          {
-            alive = true
-            break
+          guard !owned.isEmpty, current() else { return }
+          var pressed = Set<UInt16>()
+          session.eventHandler = { bytes in
+            guard bytes.count >= 12, bytes[1] == index, bytes[3] == 0,
+                  let ids = LogiReprogParser.pressedCIDs(from:bytes,expectedFeatureIndex:feature) else { return }
+            for id in ids.subtracting(pressed) {
+              if let slot = owned[id] { Task { @MainActor in onPress(slot) } }
+            }
+            pressed = ids
           }
+          let complete = owned.count == slots.count
+          Task { @MainActor in ready(complete) }
+          while current() { CFRunLoopRunInMode(.defaultMode,0.08,false) }
         }
-        guard alive else { continue }
-        if let f = sendSync(devIdx: slot, featIdx: 0x00, fn: 0x00, params: [0x1B, 0x04]),
-          f.count >= 5, f[4] != 0
-        {
-          foundSlot = slot
-          foundIdx = f[4]
-          break
-        }
-      }
-      guard let slot = foundSlot, let reprogIdx = foundIdx else { return }
-      state.targetSlot = slot
-      state.reprogFeatureIdx = reprogIdx
-
-      // Configure divert state for HID++-only controls
-      let allDivertable: [UInt16] = [LogiButtonSlot.gesture.cid, LogiButtonSlot.modeShift.cid]
-      for cid in allDivertable {
-        let shouldDivert = targetCIDs.contains(cid)
-        _ = sendSync(
-          devIdx: slot, featIdx: reprogIdx, fn: 0x03,
-          params: LogiReprogParser.encodeSetCidReporting(cid: cid, divert: shouldDivert)
-        )
-      }
-
-      state.listening = true
-      while true {
-        lock.lock()
-        let shouldStop = stopping
-        lock.unlock()
-        if shouldStop { break }
-        CFRunLoopRunInMode(.defaultMode, 0.25, false)
-      }
-
-      // Cleanly undivert on exit so mouse returns to native hardware behavior
-      state.listening = false
-      for cid in targetCIDs {
-        _ = sendSync(
-          devIdx: slot, featIdx: reprogIdx, fn: 0x03,
-          params: LogiReprogParser.encodeSetCidReporting(cid: cid, divert: false),
-          timeout: 0.12
-        )
       }
     }
   }
@@ -485,6 +371,9 @@
 
     var profile: LogiButtonProfile
     private let defaults: UserDefaults
+    private var activation: Task<Void,Never>?
+    private var revision = 0
+    private let targetKey = "logi.buttons.target.v1"
     private let interceptor = LogiHIDButtonInterceptor()
     private var activeQuickAction: ((QuickAction) -> Void)?
     private var activeNotice: ((String) -> Void)?
@@ -495,17 +384,44 @@
       self.profile = LogiButtonProfile.load(from: defaults)
     }
 
-    func action(for slot: LogiButtonSlot, buttons: MouseButtons) -> LogiButtonAction {
+    func action(for slot: LogiButtonSlot, buttons: MouseButtons, device:LogiDevice? = nil) -> LogiButtonAction {
       if let stdBtn = slot.standardButtonNumber {
         return LogiButtonAction.matching(binding: buttons.rules.binding(stdBtn, app: nil))
       }
+      if let device, let target = defaults.string(forKey:targetKey), target != device.id { return .systemDefault }
       return profile.action(for: slot)
+    }
+
+    private func select(_ device:LogiDevice) {
+      if let old = defaults.string(forKey:targetKey), old != device.id {
+        profile.save(to:defaults)
+        defaults.set(defaults.data(forKey:LogiButtonProfile.storageKey),forKey:"logi.saved."+old)
+        let saved = defaults.data(forKey:"logi.saved."+device.id)
+        profile = saved.flatMap { try? JSONDecoder().decode(LogiButtonProfile.self,from:$0) } ?? LogiButtonProfile()
+      }
+      defaults.set(device.id,forKey:targetKey)
+    }
+
+    func gameAction(_ key:Int, device:LogiDevice) -> LogiButtonAction {
+      guard defaults.string(forKey:targetKey) == device.id else { return .systemDefault }
+      return profile.gaming?[key] ?? .systemDefault
+    }
+
+    func setGameAction(_ action:LogiButtonAction,key:Int,device:LogiDevice) {
+      guard device.hardware.gamingSlots.contains(key) else { return }
+      select(device)
+      var map = profile.gaming ?? [:]
+      map[key] = action == .systemDefault ? nil : action
+      profile.gaming = map
+      profile.save(to:defaults)
+      reconcile()
     }
 
     func setAction(
       _ action: LogiButtonAction,
       for slot: LogiButtonSlot,
       buttons: MouseButtons,
+      device: LogiDevice? = nil,
       quickAction: ((QuickAction) -> Void)? = nil,
       notice: ((String) -> Void)? = nil
     ) {
@@ -519,13 +435,14 @@
         }
         return
       }
+      if let device { select(device) }
       profile.set(action, for: slot)
       profile.save(to: defaults)
       reconcile()
     }
 
     func updateDPIPresets(_ presets: [Int]) {
-      let clean = Array(Set(presets.filter { (200...8000).contains($0) })).sorted()
+      let clean = Array(Set(presets.filter { (50..<0xE000).contains($0) })).sorted()
       guard !clean.isEmpty else { return }
       profile.dpiPresets = clean
       profile.save(to: defaults)
@@ -539,26 +456,53 @@
 
     func reconcile() {
       let diverted = profile.divertedSlots
-      guard !diverted.isEmpty,
+      let game = Set((profile.gaming ?? [:]).keys)
+      guard !diverted.isEmpty || !game.isEmpty,
         LogiConflictDetector.liveConflict() == nil,
         !InputConflict.mouse.isRunning
       else {
         stop()
         return
       }
-      interceptor.start(divertedSlots: diverted) { [weak self] slot in
-        self?.handleDivertedPress(slot)
+      stop()
+      let ticket = revision
+      let target = defaults.string(forKey:targetKey)
+      activation = Task { [weak self] in
+        guard let all = try? await NativeLogiHIDTransport().discoverDevices(), !Task.isCancelled,
+              let self, ticket == revision, LogiConflictDetector.liveConflict() == nil else { return }
+        let matches = all.filter { device in
+          device.awake && (target == nil || device.id == target) &&
+            (game.isEmpty ? diverted.contains { $0.control(in:device.hardware.divertable) != nil } : game.isSubset(of:device.hardware.gamingSlots))
+        }
+        guard matches.count == 1, let device = matches.first else { return }
+        interceptor.start(device:device,slots:diverted,gaming:game,gamePress: { [weak self] key in
+          guard let self, revision == ticket, let action = profile.gaming?[key] else { return }
+          perform(action,deviceID:device.id)
+        },ready: { [weak self] active in
+          guard let self, revision == ticket else { return }
+          interceptorActive = active
+          if !active { activeNotice?("部分鼠标按键未能接管，请检查设备和输入监控权限") }
+        }) { [weak self] slot in
+          guard let self, revision == ticket else { return }
+          perform(profile.action(for:slot), deviceID:device.id)
+        }
       }
-      interceptorActive = interceptor.isRunning
     }
 
     func stop() {
+      revision &+= 1
+      activation?.cancel()
       interceptor.stop()
       interceptorActive = false
     }
 
-    private func handleDivertedPress(_ slot: LogiButtonSlot) {
-      let action = profile.action(for: slot)
+    func shutdown() {
+      stop()
+      interceptor.drain()
+    }
+
+    private func perform(_ action:LogiButtonAction, deviceID: String) {
+      guard PasteTarget.sessionActive, !IsSecureEventInputEnabled(), LogiConflictDetector.liveConflict() == nil else { return }
       switch action {
       case .systemDefault, .disabled:
         return
@@ -567,9 +511,9 @@
       case .qiqiaoCapture:
         activeQuickAction?(.area)
       case .cycleDPI:
-        Task { await cycleHardwareDPI() }
+        Task { await cycleHardwareDPI(deviceID) }
       case .toggleSmartShift:
-        Task { await toggleHardwareSmartShift() }
+        Task { await toggleHardwareSmartShift(deviceID) }
       default:
         if let shortcut = action.shortcut {
           Self.postShortcut(shortcut)
@@ -589,25 +533,29 @@
       up.post(tap: .cgSessionEventTap)
     }
 
-    private func cycleHardwareDPI() async {
+    private func cycleHardwareDPI(_ deviceID: String) async {
       guard LogiConflictDetector.liveConflict() == nil else { return }
       let transport = NativeLogiHIDTransport()
       guard let devices = try? await transport.discoverDevices(),
-        let dev = devices.first(where: { $0.supportedHIDPP && $0.awake && $0.capabilities.contains(.adjustableDPI) }),
+        let dev = devices.first(where: { $0.id == deviceID && $0.awake && $0.canSetDPI }),
         let curDPI = dev.hardware.dpi
       else { return }
-      let next = profile.nextDPI(after: curDPI)
+      let choices = profile.dpiPresets.filter { dev.hardware.dpiLevels.contains($0) }.sorted()
+      guard let next = choices.first(where: { $0 > curDPI }) ?? choices.first else {
+        activeNotice?("此鼠标不支持当前 DPI 预设，请先添加可用档位")
+        return
+      }
       if let readback = try? await transport.writeDPI(next, to: dev) {
         activeNotice?("鼠标灵敏度已切换至 \(readback) DPI")
       }
     }
 
-    private func toggleHardwareSmartShift() async {
+    private func toggleHardwareSmartShift(_ deviceID: String) async {
       guard LogiConflictDetector.liveConflict() == nil else { return }
       let transport = NativeLogiHIDTransport()
       guard let devices = try? await transport.discoverDevices(),
         let dev = devices.first(where: {
-          $0.supportedHIDPP && $0.awake
+          $0.id == deviceID && $0.supportedHIDPP && $0.awake
             && ($0.capabilities.contains(.smartShift) || $0.capabilities.contains(.smartShiftEnhanced))
         })
       else { return }

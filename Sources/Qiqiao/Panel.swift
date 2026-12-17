@@ -54,7 +54,6 @@ struct Panel: View {
   @FocusState private var historyFocused: Bool
   @Environment(\.appearsActive) private var windowActive
   @State private var wheelAuthorized = false
-  @State private var showingMyMouse = false
   @FocusState private var functionFocused: Bool
   @State private var cards: Bool = {
     #if PREVIEW_FIXTURES
@@ -1681,10 +1680,7 @@ struct Panel: View {
           Label("滚动兼容性", systemImage: "slider.horizontal.3")
         }.clayMenu().fixedSize().disabled(wheel.trial.remaining > 0)
         #if !QIQIAO_STORE
-          Button("我的鼠标…") { showingMyMouse = true }
-            .disabled(wheel.trial.remaining > 0)
-            .sheet(isPresented: $showingMyMouse) { MyMouseView(wheel: wheel) }
-            .panelHint("原生直连罗技鼠标，查看电量、调节 DPI、SmartShift 与切换主机")
+          LogiMouseEntry(wheel:wheel)
         #endif
         Toggle("滚轮增强", isOn: Binding(
           get: { wheel.enhancementRequested },

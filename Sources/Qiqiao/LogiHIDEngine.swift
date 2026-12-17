@@ -17,6 +17,13 @@
     case smartShiftEnhanced = 0x2111
     case hiResWheel = 0x2121
     case adjustableDPI = 0x2201
+    case extendedDPI = 0x2202
+    case thumbWheel = 0x2150
+    case gamingButtons = 0x8110
+    case onboardProfiles = 0x8100
+    case reportRate = 0x8060
+    case extendedRate = 0x8061
+    case batteryVoltage = 0x1001
   }
 
   enum LogiConnectionKind: String, Sendable, Equatable {
@@ -56,6 +63,13 @@
     var dpiStep: Int = 50
     var smartShiftMode: LogiSmartShiftMode?
     var smartShiftSensitivity: Int? // 1...100
+    var controls: Set<UInt16> = []
+    var divertable: Set<UInt16> = []
+    var dpiLevels: [Int] = []
+    var rates: [Int:UInt8] = [:]
+    var rate: Int?
+    var millivolts: Int?
+    var gamingSlots: [Int] = []
     var hiResWheel: Bool?
     var wheelInvertHardware: Bool?
   }
@@ -75,8 +89,9 @@
     var capabilities: Set<LogiHIDFeature>
     var hardware: LogiHardwareSnapshot
     var hostChannels: [LogiHostChannel]
+    var rateConnection: UInt8 { slotIndex == 0xFF ? 0 : 1 }
     var firmwareNote: String {
-      supportedHIDPP ? "DPI 与 SmartShift 更改会保存在鼠标硬件中；七巧滚轮手感仅作用于本机软件层，不与硬件叠加。"
+      supportedHIDPP ? "硬件选项以当前连接实际报告的能力为准。七巧滚轮手感仅作用于本机。"
         : "此设备不支持 HID++ 硬件直控，仍可使用七巧通用滚轮增强与中键/侧键映射。"
     }
   }
@@ -116,15 +131,22 @@
   /// Protocol abstraction allowing native IOKit HID++ 2.0 I/O in production and deterministic mocks in tests.
   protocol LogiHIDTransport: Sendable {
     func checkPermission() -> Bool
+    func writeRate(_ hz: Int, to device: LogiDevice) async throws -> Int
     func discoverDevices() async throws -> [LogiDevice]
     func writeDPI(_ dpi: Int, to device: LogiDevice) async throws -> Int
     func writeSmartShift(mode: LogiSmartShiftMode, sensitivity: Int, to device: LogiDevice) async throws -> (LogiSmartShiftMode, Int)
     func switchHost(channel: Int, on device: LogiDevice) async throws
   }
 
+  extension LogiHIDTransport {
+    func writeRate(_ hz: Int, to device: LogiDevice) async throws -> Int { throw LogiHIDError.unsupportedFeature }
+  }
+
   /// Detects competing Logitech / mouse control software without terminating or uninstalling them.
   enum LogiConflictDetector {
     static let competingBundles: [(prefix: String, displayName: String)] = [
+      ("com.logi.ghub", "Logitech G HUB"),
+      ("com.logitech.gaming", "Logitech Gaming Software"),
       ("com.logi.optionsplus", "Logi Options+"),
       ("com.logitech.manager", "Logi Options"),
       ("com.logitech.ghub", "Logitech G HUB"),
@@ -157,11 +179,12 @@
   }
 
   /// Synchronous IOKit HID++ 2.0 report transceiver bound to a single opened `IOHIDDevice`.
-  private final class LogiHIDPPSession {
+  final class LogiHIDPPSession {
     private let device: IOHIDDevice
     private let buffer: UnsafeMutablePointer<UInt8>
     private let bufferLength = 64
     private var responses: [[UInt8]] = []
+    var eventHandler: (([UInt8]) -> Void)?
     private var swCounter: UInt8 = 1
 
     init(device: IOHIDDevice) {
@@ -177,7 +200,9 @@
         { context, _, _, _, _, report, length in
           guard let context, length > 0 else { return }
           let session = Unmanaged<LogiHIDPPSession>.fromOpaque(context).takeUnretainedValue()
-          session.responses.append(Array(UnsafeBufferPointer(start: report, count: length)))
+          let data = Array(UnsafeBufferPointer(start: report, count: length))
+          if let handler = session.eventHandler { handler(data) }
+          else { session.responses.append(data) }
         },
         ctx
       )
@@ -230,7 +255,7 @@
           { return true }
           return false
         }) {
-          return hit
+          return hit[2] == 0xFF || (hit[2] == 0x8F && hit[0] == 0x10 && !(featureIndex == 0 && functionID == 1)) ? nil : hit
         }
       }
       return nil
@@ -393,9 +418,9 @@
 
     /// Parses DPI value from HID++ 2.0 feature 0x2201 `getSensorDpi` response bytes (big-endian UInt16 at payload[1..2]).
     static func parseCurrentDPI(from response: [UInt8]) -> Int? {
-      guard response.count >= 7 else { return nil }
+      guard response.count >= 7, response[2] != 0xFF, response[4] == 0 else { return nil }
       let dpi = (Int(response[5]) << 8) | Int(response[6])
-      return (100...32_000).contains(dpi) ? dpi : nil
+      return (50..<0xE000).contains(dpi) ? dpi : nil
     }
 
     /// Parses DPI range `(min, max, step)` from HID++ 2.0 feature 0x2201 `getSensorDpiList` response bytes.
@@ -420,7 +445,7 @@
 
     /// Parses SmartShift mode and sensitivity from HID++ 2.0 feature 0x2110 / 0x2111 response.
     static func parseSmartShift(from response: [UInt8]) -> (mode: LogiSmartShiftMode, sensitivity: Int)? {
-      guard response.count >= 6 else { return nil }
+      guard response.count >= 6, response[2] != 0xFF, (1...2).contains(response[4]) else { return nil }
       let wheelMode = response[4]
       let autoDisengage = response[5]
       if wheelMode == 1 {
@@ -434,7 +459,7 @@
 
     /// Builds payload for feature 0x2201 `setSensorDpi(sensorIdx=0, dpi)`.
     static func encodeSetDPI(_ dpi: Int) -> [UInt8] {
-      let clamped = max(200, min(8000, dpi))
+      let clamped = max(50, min(0xDFFF, dpi))
       return [0x00, UInt8((clamped >> 8) & 0xFF), UInt8(clamped & 0xFF)]
     }
 
@@ -442,7 +467,8 @@
     static func encodeSmartShift(mode: LogiSmartShiftMode, sensitivity: Int) -> [UInt8] {
       let wheelMode: UInt8 = mode == .freeSpin ? 1 : 2
       let autoDisengage: UInt8 = mode == .auto ? UInt8(max(1, min(100, sensitivity))) : 0xFF
-      return [wheelMode, autoDisengage, autoDisengage]
+      // Zero preserves the default threshold (2110) or ratchet torque (2111).
+      return [wheelMode, autoDisengage, 0]
     }
 
     /// Builds payload for feature 0x1814 Change Host `setCurrentHost(zeroBasedHostIndex)`.
@@ -498,7 +524,11 @@
       }
     }
 
-    private func discoverDevicesSync() throws -> [LogiDevice] {
+    func identifyMice() async throws -> [LogiDevice] {
+      try await runOnIOQueue { try self.discoverDevicesSync(identityOnly:true) }
+    }
+
+    private func discoverDevicesSync(identityOnly:Bool = false) throws -> [LogiDevice] {
       let (manager, rawDevices) = try openManager()
       defer { IOHIDManagerClose(manager, IOOptionBits(kIOHIDOptionsTypeNone)) }
 
@@ -523,14 +553,15 @@
           let boltPaired = (conn == .bolt) ? session.readBoltPairedDevice(slot: slot) : nil
           // On a Bolt receiver, an unpaired slot cannot have an active HID++ device; skip immediately.
           if conn == .bolt && boltPaired == nil { continue }
-          let isAwake = session.ping(deviceIndex: slot, attempts: boltPaired != nil ? 4 : 2)
+          let knownPair = boltPaired.map { MouseShell.resolve(name:$0.name,product:$0.wpid) != .generic } ?? false
+          let isAwake = !(identityOnly && knownPair) && session.ping(deviceIndex: slot, attempts: identityOnly ? 1 : (boltPaired != nil ? 4 : 2))
           guard isAwake || boltPaired != nil else { continue }
           let effectiveSerial = boltPaired?.serialHex ?? serial
           let uniqueID = Self.deviceID(pid: pid, location: location, serial: effectiveSerial, conn: conn, slot: slot)
           guard seenIDs.insert(uniqueID).inserted else { continue }
-          coveredLocations.insert(location)
 
           if !isAwake, let paired = boltPaired {
+            coveredLocations.insert(location)
             discovered.append(LogiDevice(
               id: uniqueID,
               modelName: paired.name,
@@ -543,7 +574,7 @@
               batteryPercent: nil,
               charging: false,
               isCurrent: discovered.isEmpty,
-              capabilities: [.root, .deviceName, .adjustableDPI, .smartShift, .changeHost, .hostsInfo],
+              capabilities: [],
               hardware: LogiHardwareSnapshot(),
               hostChannels: []
             ))
@@ -552,15 +583,20 @@
 
           var features: [LogiHIDFeature: UInt8] = [.root: 0]
           for feat: LogiHIDFeature in [
-            .featureSet, .deviceName, .unifiedBattery, .batteryStatus,
-            .adjustableDPI, .smartShiftEnhanced, .smartShift, .hiResWheel, .changeHost, .hostsInfo, .reprogControlsV4,
+            .featureSet, .deviceName, .unifiedBattery, .batteryStatus, .batteryVoltage, .reportRate, .extendedRate,
+            .gamingButtons, .onboardProfiles, .adjustableDPI, .extendedDPI, .thumbWheel, .smartShiftEnhanced, .smartShift, .hiResWheel, .changeHost, .hostsInfo, .reprogControlsV4,
           ] {
+            if identityOnly && feat != .deviceName { continue }
             if let idx = session.featureIndex(for: feat, deviceIndex: slot) {
               features[feat] = idx
             }
           }
 
-          let modelName = features[.deviceName].flatMap { session.readDeviceName(deviceIndex: slot, featureIdx: $0) } ?? product
+          if let idx = features[.deviceName],
+             let kind = session.request(deviceIndex:slot,featureIndex:idx,functionID:2)?[4],
+             kind != 3 && kind != 5 { continue }
+          coveredLocations.insert(location)
+          let modelName = features[.deviceName].flatMap { session.readDeviceName(deviceIndex: slot, featureIdx: $0) } ?? boltPaired?.name ?? product
 
           var batteryPercent: Int?
           var charging = false
@@ -568,29 +604,64 @@
             let resp = session.request(deviceIndex: slot, featureIndex: batIdx, functionID: 0x01),
             resp[2] != 0xFF, resp.count >= 7
           {
-            batteryPercent = Int(resp[4])
+            batteryPercent = (1...100).contains(resp[4]) ? Int(resp[4]) : nil
             charging = resp[6] == 1 || resp[6] == 2
           } else if let batIdx = features[.batteryStatus],
             let resp = session.request(deviceIndex: slot, featureIndex: batIdx, functionID: 0x00),
             resp[2] != 0xFF, resp.count >= 7
           {
-            batteryPercent = Int(resp[4])
+            batteryPercent = (1...100).contains(resp[4]) ? Int(resp[4]) : nil
             charging = resp[6] == 1 || resp[6] == 2
           }
 
           var snapshot = LogiHardwareSnapshot()
-          if let dpiIdx = features[.adjustableDPI] {
-            if let listResp = session.request(deviceIndex: slot, featureIndex: dpiIdx, functionID: 0x01, params: [0x00]),
-              let range = Self.parseDPIList(from: listResp)
-            {
-              snapshot.dpiMin = range.min
-              snapshot.dpiMax = range.max
-              snapshot.dpiStep = range.step
+          if let spy = features[.gamingButtons], let mode = features[.onboardProfiles],
+             let map = session.gaming(index:slot,spy:spy,onboard:mode).readMapping() {
+            snapshot.gamingSlots = GamingButtons.extraSlots(map)
+          }
+          if let idx = features[.batteryVoltage],
+             let response = session.request(deviceIndex:slot,featureIndex:idx,functionID:0), response.count >= 7 {
+            let mv = Int(response[4]) * 256 + Int(response[5])
+            if mv > 0 { snapshot.millivolts = mv }
+          }
+          let fast = features[.extendedRate] != nil
+          if let idx = features[fast ? .extendedRate : .reportRate],
+             let list = session.request(deviceIndex:slot,featureIndex:idx,functionID:fast ? 1 : 0), list.count >= 6,
+             let current = session.request(deviceIndex:slot,featureIndex:idx,functionID:fast ? 2 : 1,params:fast ? [slot == 0xFF ? 0 : 1] : []) {
+            snapshot.rates = MouseProtocol.rates(mask:list[fast ? 5 : 4],extended:fast)
+            snapshot.rate = snapshot.rates.first { $0.value == current[4] }?.key
+          }
+          if let idx = features[.reprogControlsV4],
+             let count = session.request(deviceIndex:slot, featureIndex:idx, functionID:0)?[4] {
+            for i in 0..<min(count,64) {
+              guard let data = session.request(deviceIndex:slot, featureIndex:idx, functionID:1, params:[i]),
+                    let item = MouseProtocol.control(data) else { break }
+              snapshot.controls.insert(item.id)
+              if item.divertable { snapshot.divertable.insert(item.id) }
             }
-            if let curResp = session.request(deviceIndex: slot, featureIndex: dpiIdx, functionID: 0x02, params: [0x00]),
-              let cur = Self.parseCurrentDPI(from: curResp)
-            {
-              snapshot.dpi = cur
+          }
+          let extended = features[.adjustableDPI] == nil
+          if let idx = features[extended ? .extendedDPI : .adjustableDPI] {
+            var bytes = [UInt8]()
+            if extended {
+              for page in UInt8(0)..<8 {
+                guard let data = session.request(deviceIndex:slot, featureIndex:idx, functionID:2, params:[0,0,page]),
+                      data.count >= 20, data[4...6].elementsEqual([0,0,page]) else { bytes = []; break }
+                bytes += data[7..<20]
+                if stride(from:0,to:bytes.count-1,by:2).contains(where: { bytes[$0] == 0 && bytes[$0+1] == 0 }) { break }
+              }
+              if bytes.isEmpty, let list = session.request(deviceIndex:slot,featureIndex:idx,functionID:3,params:[0,0,0]),
+                 list.count >= 8, list[4] == 0, list[5] == 0 { bytes = Array(list.dropFirst(6)) }
+            } else if let list = session.request(deviceIndex:slot,featureIndex:idx,functionID:1,params:[0]),
+                      list[4] == 0 { bytes = Array(list.dropFirst(5)) }
+            if let levels = MouseProtocol.levels(bytes), let low = levels.first, let high = levels.last,
+               let cur = session.request(deviceIndex:slot,featureIndex:idx,functionID:extended ? 5 : 2,params:[0]),
+               let dpi = Self.parseCurrentDPI(from:cur) {
+              snapshot.dpiLevels = levels
+              snapshot.dpiMin = low
+              snapshot.dpiMax = high
+              snapshot.dpiStep = levels.count > 1 ? levels[1] - low : 1
+              snapshot.dpi = dpi
             }
           }
 
@@ -664,7 +735,7 @@
             connection: conn,
             slotIndex: slot,
             vendorID: Self.logitechVendorID,
-            productID: pid,
+            productID: boltPaired?.wpid ?? pid,
             supportedHIDPP: true,
             awake: true,
             batteryPercent: batteryPercent,
@@ -712,7 +783,7 @@
       return discovered.sorted { $0.id < $1.id }
     }
 
-    private func withMatchedSession<T>(
+    func withMatchedSession<T>(
       for target: LogiDevice,
       operation: (LogiHIDPPSession, UInt8) throws -> T
     ) throws -> T {
@@ -745,28 +816,48 @@
       throw LogiHIDError.deviceDisconnected
     }
 
+    func writeRate(_ hz:Int, to device:LogiDevice) async throws -> Int {
+      guard checkPermission() else { throw LogiHIDError.permissionDenied }
+      guard let code = device.hardware.rates[hz], device.awake else { throw LogiHIDError.unsupportedFeature }
+      return try await runOnIOQueue {
+        try self.withMatchedSession(for:device) { session,slot in
+          let fast = device.capabilities.contains(.extendedRate)
+          guard let idx = session.featureIndex(for:fast ? .extendedRate : .reportRate,deviceIndex:slot),
+                let list = session.request(deviceIndex:slot,featureIndex:idx,functionID:fast ? 1 : 0), list.count >= 6,
+                MouseProtocol.rates(mask:list[fast ? 5 : 4],extended:fast)[hz] == code,
+                session.request(deviceIndex:slot,featureIndex:idx,functionID:fast ? 3 : 2,params:[code]) != nil,
+                let read = session.request(deviceIndex:slot,featureIndex:idx,functionID:fast ? 2 : 1,
+                  params:fast ? [device.rateConnection] : []),
+                let actual = device.hardware.rates.first(where: { $0.value == read[4] })?.key
+          else { throw LogiHIDError.transportFailure("无法确认当前连接的回报率，请刷新设备") }
+          return actual
+        }
+      }
+    }
+
     func writeDPI(_ dpi: Int, to device: LogiDevice) async throws -> Int {
-      guard device.supportedHIDPP, device.capabilities.contains(.adjustableDPI) else {
+      guard device.supportedHIDPP, device.canSetDPI else {
         throw LogiHIDError.unsupportedFeature
       }
       guard checkPermission() else { throw LogiHIDError.permissionDenied }
       guard device.awake else { throw LogiHIDError.deviceAsleep }
       return try await runOnIOQueue {
         try self.withMatchedSession(for: device) { session, slot in
-          guard let dpiIdx = session.featureIndex(for: .adjustableDPI, deviceIndex: slot) else {
-            throw LogiHIDError.unsupportedFeature
+          let extended = !device.capabilities.contains(.adjustableDPI)
+          guard let dpiIdx = session.featureIndex(for: extended ? .extendedDPI : .adjustableDPI, deviceIndex:slot),
+                device.hardware.dpiLevels.contains(dpi) else { throw LogiHIDError.unsupportedFeature }
+          var params = Self.encodeSetDPI(dpi)
+          if extended {
+            guard let current = session.request(deviceIndex:slot,featureIndex:dpiIdx,functionID:5),
+                  let encoded = MouseProtocol.extendedWrite(dpi,current:current)
+            else { throw LogiHIDError.transportFailure("读取传感器参数失败") }
+            params = encoded
           }
-          let clamped = max(device.hardware.dpiMin, min(device.hardware.dpiMax, dpi))
-          guard let writeResp = session.request(
-            deviceIndex: slot, featureIndex: dpiIdx, functionID: 0x03,
-            params: Self.encodeSetDPI(clamped)
-          ), writeResp[2] != 0xFF else {
-            throw LogiHIDError.transportFailure("写入 DPI 未收到有效应答")
-          }
-          guard let readResp = session.request(
-            deviceIndex: slot, featureIndex: dpiIdx, functionID: 0x02, params: [0x00]
-          ), let actual = Self.parseCurrentDPI(from: readResp) else {
-            throw LogiHIDError.transportFailure("写入 DPI 后回读失败")
+          guard let ack = session.request(deviceIndex:slot,featureIndex:dpiIdx,functionID:extended ? 6 : 3,params:params),
+                ack[4] == 0,
+                let read = session.request(deviceIndex:slot,featureIndex:dpiIdx,functionID:extended ? 5 : 2,params:[0]),
+                let actual = Self.parseCurrentDPI(from:read) else {
+            throw LogiHIDError.transportFailure("写入或回读 DPI 失败")
           }
           return actual
         }
@@ -837,7 +928,7 @@
     }
 
     /// Resets any stale `0x2121` HiResWheel / divert state (e.g. left behind in mouse RAM
-    /// after another scroll utility like Mos exits) back to standard mode `0x00` so Qiqiao's
+    /// after another scroll utility like Mos exits) back to native event delivery so Qiqiao's
     /// smooth scrolling and axis reversal work reliably.
     static func resetStaleHiResWheelIfNeeded() async {
       guard IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted else { return }
@@ -864,10 +955,10 @@
               guard session.ping(deviceIndex: slot, attempts: 2),
                 let hrIdx = session.featureIndex(for: .hiResWheel, deviceIndex: slot),
                 let cur = session.request(deviceIndex: slot, featureIndex: hrIdx, functionID: 0x01),
-                cur[2] != 0xFF, cur.count >= 5, cur[4] != 0x00
+                cur[2] != 0xFF, cur.count >= 5, cur[4] & 1 != 0
               else { continue }
-              // Function 0x02 = setWheelMode(target=0, resolution=0, invert=0)
-              _ = session.request(deviceIndex: slot, featureIndex: hrIdx, functionID: 0x02, params: [0x00])
+              // Only restore native delivery. Preserve resolution, inversion and reserved flags.
+              _ = session.request(deviceIndex: slot, featureIndex: hrIdx, functionID: 0x02, params: [cur[4] & 0xFE])
             }
           }
         }
@@ -875,7 +966,7 @@
     }
   }
 
-  /// Coordinator backing「鼠标增强 → 我的鼠标」.
+  /// Coordinator backing「鼠标增强 → 我的罗技鼠标」.
   /// Enforces baseline snapshots, readback verification, conflict yielding, and device identity safety.
   @MainActor @Observable final class MyMouseController {
     private let transport: any LogiHIDTransport
@@ -901,7 +992,8 @@
       guard let base = baselines[deviceID],
         let current = devices.first(where: { $0.id == deviceID })
       else { return false }
-      return base != current.hardware
+      let hw = current.hardware
+      return base.dpi != hw.dpi || base.rate != hw.rate || base.smartShiftMode != hw.smartShiftMode || base.smartShiftSensitivity != hw.smartShiftSensitivity
     }
 
     init(
@@ -919,11 +1011,11 @@
       conflictApp = conflictProvider()
       needsPermission = !transport.checkPermission()
       do {
-        let found = try await transport.discoverDevices()
+        let found = try await transport.discoverDevices().filter(\.recognized)
         let previousSelected = selectedID
         devices = found
         // Capture initial hardware baseline once per distinct device identity
-        for dev in found where dev.supportedHIDPP && baselines[dev.id] == nil {
+        for dev in found where dev.supportedHIDPP && dev.awake && baselines[dev.id] == nil {
           baselines[dev.id] = dev.hardware
         }
         if let previousSelected, found.contains(where: { $0.id == previousSelected }) {
@@ -944,9 +1036,13 @@
           statusMessage = "已识别 \(found.count) 台设备"
         }
       } catch let err as LogiHIDError {
+        devices = []
+        selectedID = nil
         if err == .permissionDenied { needsPermission = true }
         statusMessage = err.localizedDescription
       } catch {
+        devices = []
+        selectedID = nil
         statusMessage = "设备刷新失败，请重试"
       }
     }
@@ -963,6 +1059,21 @@
       let dev = devices[idx]
       guard dev.awake else { throw LogiHIDError.deviceAsleep }
       return (idx, dev)
+    }
+
+    @discardableResult func applyRate(_ hz:Int, to id:String) async -> Bool {
+      guard !busy else { return false }
+      busy = true
+      defer { busy = false }
+      do {
+        let (index,device) = try ensureSafeWrite(for:id)
+        guard device.hardware.rates[hz] != nil else { throw LogiHIDError.unsupportedFeature }
+        let actual = try await transport.writeRate(hz,to:device)
+        guard devices.indices.contains(index), devices[index].id == id else { throw LogiHIDError.deviceIdentityChanged }
+        devices[index].hardware.rate = actual
+        statusMessage = actual == hz ? "已确认回报率为 \(actual) Hz" : "鼠标实际回报率为 \(actual) Hz"
+        return actual == hz
+      } catch { statusMessage = error.localizedDescription; return false }
     }
 
     func applyDPI(_ dpi: Int, to deviceID: String) async -> Bool {
@@ -1028,10 +1139,13 @@
     func restoreBaseline(for deviceID: String) async -> Bool {
       guard let base = baselines[deviceID] else { return false }
       var allOK = true
-      if let baseDPI = base.dpi {
+      if let rate = base.rate, devices.first(where: { $0.id == deviceID })?.hardware.rate != rate {
+        allOK = await applyRate(rate,to:deviceID) && allOK
+      }
+      if let baseDPI = base.dpi, devices.first(where: { $0.id == deviceID })?.hardware.dpi != baseDPI {
         allOK = await applyDPI(baseDPI, to: deviceID) && allOK
       }
-      if let baseMode = base.smartShiftMode {
+      if let baseMode = base.smartShiftMode, let hw = devices.first(where: { $0.id == deviceID })?.hardware, hw.smartShiftMode != baseMode || hw.smartShiftSensitivity != base.smartShiftSensitivity {
         let sens = base.smartShiftSensitivity ?? 50
         allOK = await applySmartShift(mode: baseMode, sensitivity: sens, to: deviceID) && allOK
       }

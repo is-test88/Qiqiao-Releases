@@ -17,7 +17,7 @@
     }
   }
 
-  /// 「鼠标增强 → 我的鼠标」原生硬件控制与可视化按键自定义页（M1 & M2）
+  /// 「鼠标增强 → 我的罗技鼠标」原生硬件控制与可视化按键自定义页（M1 & M2）
   struct MyMouseView: View {
     @State var controller = MyMouseController()
     let wheel: Wheel
@@ -102,7 +102,7 @@
             }
             .buttonStyle(.plain)
           } else {
-            Text(controller.selectedDevice?.modelName ?? "我的鼠标")
+            Text(controller.selectedDevice?.modelName ?? "我的罗技鼠标")
               .font(.headline)
           }
         }
@@ -213,7 +213,7 @@
 
         switch tab {
         case .buttons:
-          buttonsTab
+          ScrollView { buttonsTab.frame(minHeight: (controller.selectedDevice?.visibleSlots.filter(\.onLeft).count ?? 0) > 4 ? 390 : 342) }
         case .pointer:
           pointerTab
         case .hosts:
@@ -258,105 +258,73 @@
 
     private var buttonsTab: some View {
       VStack(alignment: .leading, spacing: 12) {
-        HStack {
-          VStack(alignment: .leading, spacing: 2) {
-            Text("按键自定义")
-              .font(.subheadline.weight(.semibold))
-            Text("点击任意按键卡片直接指定动作；中键与侧键支持在「中键与侧键」中按应用覆盖和绑定本机脚本。")
-              .font(.caption)
-              .foregroundStyle(Color.studioDetail)
-          }
-          Spacer()
-          Button {
-            dismiss()
-            wheel.buttons.editing = true
-          } label: {
-            Label("按应用规则与脚本…", systemImage: "slider.horizontal.below.rectangle")
-              .font(.caption)
-          }
+        VStack(alignment: .leading, spacing: 3) {
+          Text("按键自定义")
+            .font(.subheadline.weight(.semibold))
+          Text("点图中圆点或卡片设置动作。中键和侧键规则对所有鼠标生效。")
+            .font(.caption)
+            .foregroundStyle(Color.studioDetail)
         }
 
-        // Visual diagram canvas with left callouts, sculptural MX Master vector mouse, right callouts
-        ZStack {
-          RoundedRectangle(cornerRadius: 14)
-            .fill(Color.studioPanel.opacity(0.65))
-            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.studioLine, lineWidth: 0.75))
-
-          GeometryReader { geo in
-            let w = geo.size.width
-            let h = geo.size.height
-            let cardW: CGFloat = 178
-            let mouseCenterX = w * 0.5
-            let mouseCenterY = h * 0.51
-
-            // Callout leader lines drawn cleanly behind cards and mouse dots
-            Canvas { ctx, _ in
-              let leftX = 16 + cardW
-              let rightX = w - 16 - cardW
-              let pairs: [(LogiButtonSlot, CGPoint, CGPoint)] = [
-                (.forward, CGPoint(x: leftX, y: h * 0.31), CGPoint(x: mouseCenterX - 38, y: mouseCenterY - 22)),
-                (.back, CGPoint(x: leftX, y: h * 0.53), CGPoint(x: mouseCenterX - 36, y: mouseCenterY + 6)),
-                (.gesture, CGPoint(x: leftX, y: h * 0.75), CGPoint(x: mouseCenterX - 58, y: mouseCenterY + 34)),
-                (.middle, CGPoint(x: rightX, y: h * 0.25), CGPoint(x: mouseCenterX + 2, y: mouseCenterY - 78)),
-                (.modeShift, CGPoint(x: rightX, y: h * 0.48), CGPoint(x: mouseCenterX + 4, y: mouseCenterY - 28)),
-                (.thumbWheel, CGPoint(x: rightX, y: h * 0.71), CGPoint(x: mouseCenterX - 24, y: mouseCenterY - 6)),
-              ]
-              for (slot, start, end) in pairs {
+        let device = controller.selectedDevice
+        let shell = device?.shell ?? .generic
+        let controls = device?.visibleSlots ?? [.middle, .forward, .back]
+        GeometryReader { geo in
+          let size = geo.size
+          let scale = min((size.height - 12) / 280, size.width / 550)
+          let width = min(165, size.width * 0.265)
+          let center = CGPoint(x: size.width / 2, y: size.height / 2)
+          ZStack {
+            MousePortrait(shell: shell, awake: device?.awake ?? false, highlighted: editingSlot ?? hoveredSlot)
+              .frame(width: 200 * scale, height: 280 * scale)
+              .position(center)
+            ForEach([true, false], id: \.self) { left in
+              let column = controls.filter { $0.onLeft == left }.sorted { shell.point($0).y < shell.point($1).y }
+              ForEach(Array(column.enumerated()), id: \.element) { i, slot in
+                let local = shell.point(slot)
+                let mark = CGPoint(x: center.x + (local.x - 100) * scale, y: center.y + (local.y - 140) * scale)
+                let step = min(76, (size.height - 8) / CGFloat(column.count))
+                let row = center.y + (CGFloat(i) - CGFloat(column.count - 1) / 2) * step
+                let x = left ? width + 12 : size.width - width - 12
                 let active = hoveredSlot == slot || editingSlot == slot
-                var path = Path()
-                path.move(to: start)
-                let midX = start.x < end.x ? min(start.x + 26, end.x - 16) : max(start.x - 26, end.x + 16)
-                path.addLine(to: CGPoint(x: midX, y: start.y))
-                path.addLine(to: CGPoint(x: midX, y: end.y))
-                path.addLine(to: end)
-                ctx.stroke(
-                  path,
-                  with: .color(active ? Color.studioAccent : Color.studioDetail.opacity(0.32)),
-                  lineWidth: active ? 1.8 : 1.0
-                )
+                Path { path in
+                  path.move(to: CGPoint(x: x, y: row))
+                  path.addCurve(to: mark, control1: CGPoint(x: (x + mark.x) / 2, y: row),
+                    control2: CGPoint(x: (x + mark.x) / 2, y: mark.y))
+                }
+                .stroke(active ? Color.studioAccent : Color.studioDetail.opacity(0.64), lineWidth: active ? 1.8 : 1)
+                .allowsHitTesting(false)
+                slotCard(slot)
+                  .frame(width: width)
+                  .position(x: x + (left ? -width / 2 : width / 2), y: row)
+                anchorDot(for: slot, at: mark)
               }
             }
-
-            // Original sculptural vector top-down ergonomic mouse silhouette
-            ErgonomicMouseVectorView(
-              highlighted: editingSlot ?? hoveredSlot,
-              awake: controller.selectedDevice?.awake ?? true
-            )
-            .frame(width: 196, height: 274)
-            .position(x: mouseCenterX, y: mouseCenterY)
-
-            // Interactive anchor dots on top of mouse silhouette
-            anchorDot(for: .forward, at: CGPoint(x: mouseCenterX - 38, y: mouseCenterY - 22))
-            anchorDot(for: .back, at: CGPoint(x: mouseCenterX - 36, y: mouseCenterY + 6))
-            anchorDot(for: .gesture, at: CGPoint(x: mouseCenterX - 58, y: mouseCenterY + 34))
-            anchorDot(for: .middle, at: CGPoint(x: mouseCenterX + 2, y: mouseCenterY - 78))
-            anchorDot(for: .modeShift, at: CGPoint(x: mouseCenterX + 4, y: mouseCenterY - 28))
-            anchorDot(for: .thumbWheel, at: CGPoint(x: mouseCenterX - 24, y: mouseCenterY - 6))
-
-            // Left column button cards
-            slotCard(.forward)
-              .frame(width: cardW)
-              .position(x: 16 + cardW / 2, y: h * 0.31)
-            slotCard(.back)
-              .frame(width: cardW)
-              .position(x: 16 + cardW / 2, y: h * 0.53)
-            slotCard(.gesture)
-              .frame(width: cardW)
-              .position(x: 16 + cardW / 2, y: h * 0.75)
-
-            // Right column button cards
-            slotCard(.middle)
-              .frame(width: cardW)
-              .position(x: w - 16 - cardW / 2, y: h * 0.25)
-            slotCard(.modeShift)
-              .frame(width: cardW)
-              .position(x: w - 16 - cardW / 2, y: h * 0.48)
-            slotCard(.thumbWheel)
-              .frame(width: cardW)
-              .position(x: w - 16 - cardW / 2, y: h * 0.71)
           }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(minHeight: 255)
+        .background(Color.studioPanel.opacity(0.52), in: RoundedRectangle(cornerRadius: 16))
+        .onChange(of: device?.id) { _, _ in
+          editingSlot = nil
+          hoveredSlot = nil
+        }
+        if let device, !device.hardware.gamingSlots.isEmpty {
+          VStack(alignment:.leading,spacing:8) {
+            Text("扩展按键").font(.subheadline.bold())
+            Text("编号来自鼠标上报的物理槽位。设置后七巧会临时接管板载模式，额外按键以最后设置的鼠标为准。恢复全部默认动作或退出七巧即可释放。")
+              .font(.caption).foregroundStyle(Color.studioDetail)
+            LazyVGrid(columns:[GridItem(.adaptive(minimum:170))]) {
+              ForEach(device.hardware.gamingSlots,id: \.self) { key in
+                let current = buttonCoordinator.gameAction(key,device:device)
+                Menu("按键 \(key + 1) · \(current.title)") {
+                  ForEach(LogiButtonAction.allCases.filter { device.allows($0) }) { option in
+                    Button(option.title) { buttonCoordinator.setGameAction(option,key:key,device:device) }
+                  }
+                }.disabled(controller.busy || controller.conflictApp != nil || !device.awake)
+              }
+            }
+          }
+        }
       }
     }
 
@@ -369,18 +337,22 @@
           Circle().strokeBorder(active ? Color.cream : Color.ink.opacity(0.65), lineWidth: 1.8)
         )
         .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
-        .position(point)
+        .frame(width: 22, height: 22)
+        .contentShape(Circle())
         .onTapGesture { editingSlot = slot }
+        .accessibilityLabel(slot.title)
         .onHover { inside in hoveredSlot = inside ? slot : (hoveredSlot == slot ? nil : hoveredSlot) }
+        .position(point)
     }
 
     private func slotCard(_ slot: LogiButtonSlot) -> some View {
       let active = hoveredSlot == slot || editingSlot == slot
-      let currentAction = buttonCoordinator.action(for: slot, buttons: wheel.buttons)
+      let currentAction = buttonCoordinator.action(for: slot, buttons: wheel.buttons,device:controller.selectedDevice)
       let subtitle: String = {
         if slot.isWheelSlot {
           return wheel.horizontal ? "水平滚动（已反向）" : "水平滚动"
         }
+        if currentAction == .systemDefault && slot == .modeShift { return "设备默认" }
         return currentAction == .systemDefault ? slot.defaultSummary : currentAction.title
       }()
       let badge: String? = slot.isWheelSlot ? (wheel.smoothX ? "平滑" : nil) : currentAction.detailBadge
@@ -434,7 +406,7 @@
           get: { editingSlot == slot },
           set: { if !$0 && editingSlot == slot { editingSlot = nil } }
         ),
-        arrowEdge: (slot == .forward || slot == .back || slot == .gesture) ? .trailing : .leading
+        arrowEdge: slot.onLeft ? .trailing : .leading
       ) {
         slotEditorPopover(for: slot)
       }
@@ -455,8 +427,8 @@
         .frame(width: 240)
         .background(Color.cream)
       } else {
-        let current = buttonCoordinator.action(for: slot, buttons: wheel.buttons)
-        let options = LogiButtonAction.options(for: slot)
+        let current = buttonCoordinator.action(for: slot, buttons: wheel.buttons,device:controller.selectedDevice)
+        let options = LogiButtonAction.options(for: slot).filter { controller.selectedDevice?.allows($0) ?? !$0.hardwareAction }
         VStack(alignment: .leading, spacing: 6) {
           HStack {
             Text(slot.title).font(.headline)
@@ -475,7 +447,7 @@
               ForEach(options) { opt in
                 let isSelected = current == opt
                 Button {
-                  buttonCoordinator.setAction(opt, for: slot, buttons: wheel.buttons)
+                  buttonCoordinator.setAction(opt, for: slot, buttons: wheel.buttons, device: controller.selectedDevice)
                   editingSlot = nil
                 } label: {
                   HStack(spacing: 8) {
@@ -546,7 +518,29 @@
             }
 
             if device.supportedHIDPP {
-              if device.capabilities.contains(.adjustableDPI) {
+              if controller.canRestoreBaseline(for: device.id) {
+                Button("恢复改前设置") {
+                  Task { _ = await controller.restoreBaseline(for: device.id) }
+                }.disabled(controller.busy || !device.awake || controller.conflictApp != nil)
+              }
+              if let rate = device.hardware.rate {
+                HStack {
+                  VStack(alignment:.leading) {
+                    Text("回报率").font(.subheadline.weight(.semibold))
+                    Text("更高的回报率会增加耗电和系统负载。").font(.caption).foregroundStyle(Color.studioDetail)
+                  }
+                  Spacer()
+                  Menu("\(rate) Hz") {
+                    ForEach(device.hardware.rates.keys.sorted(),id: \.self) { hz in
+                      Button("\(hz) Hz") { Task { await controller.applyRate(hz,to:device.id) } }
+                    }
+                  }.fixedSize().disabled(controller.busy || !device.awake || controller.conflictApp != nil)
+                }.padding(14).background(Color.studioPanel,in:RoundedRectangle(cornerRadius:12))
+              }
+              if !device.canSetDPI && device.hardware.smartShiftMode == nil && device.hardware.rate == nil && device.awake {
+                emptyHardwareNotice("当前连接未报告可调的 DPI、回报率或滚轮模式。仍可在鼠标增强中调整滚动手感。")
+              }
+              if device.canSetDPI {
                 VStack(alignment: .leading, spacing: 10) {
                   HStack {
                     VStack(alignment: .leading, spacing: 2) {
@@ -560,15 +554,17 @@
                       .foregroundStyle(Color.studioAccent)
                   }
 
-                  Slider(
-                    value: $draftDPI,
-                    in: Double(device.hardware.dpiMin)...Double(device.hardware.dpiMax),
-                    step: Double(max(50, device.hardware.dpiStep))
-                  )
+                  let levels = device.hardware.dpiLevels
+                  if levels.count > 1 {
+                    Slider(value: Binding(
+                      get: { Double(levels.firstIndex(of:Int(draftDPI)) ?? 0) },
+                      set: { draftDPI = Double(levels[min(levels.count-1,max(0,Int($0.rounded())))]) }
+                    ), in: 0...Double(levels.count-1), step:1)
                   .disabled(controller.busy || !device.awake || controller.conflictApp != nil)
 
+                  }
                   HStack(spacing: 6) {
-                    ForEach(quickDPIOptions.filter { $0 >= device.hardware.dpiMin && $0 <= device.hardware.dpiMax }, id: \.self) { val in
+                    ForEach(quickDPIOptions.filter { levels.contains($0) }, id: \.self) { val in
                       let hit = Int(draftDPI) == val
                       Button("\(val)") {
                         draftDPI = Double(val)
@@ -618,7 +614,7 @@
                 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.studioLine, lineWidth: 0.75))
               }
 
-              if device.capabilities.contains(.smartShiftEnhanced) || device.capabilities.contains(.smartShift) {
+              if device.hardware.smartShiftMode != nil {
                 VStack(alignment: .leading, spacing: 10) {
                   HStack {
                     VStack(alignment: .leading, spacing: 2) {
@@ -627,12 +623,6 @@
                         .font(.caption).foregroundStyle(Color.studioDetail)
                     }
                     Spacer()
-                    if controller.canRestoreBaseline(for: device.id) {
-                      Button("恢复改前设置") {
-                        Task { _ = await controller.restoreBaseline(for: device.id) }
-                      }
-                      .disabled(controller.busy || controller.conflictApp != nil)
-                    }
                   }
 
                   Picker("模式", selection: $draftSmartShift) {
@@ -737,6 +727,7 @@
             VStack(alignment: .leading, spacing: 8) {
               Text("设备信息").font(.subheadline.weight(.semibold))
               infoRow("型号", device.modelName)
+              if let mv = device.hardware.millivolts { infoRow("电池电压", "\(mv) mV") }
               infoRow("连接方式", device.connection.rawValue + (device.slotIndex.map { " · 槽位 \($0)" } ?? ""))
               infoRow("状态", device.awake ? "在线" : "已休眠")
               if let battery = device.batteryPercent {
@@ -797,130 +788,4 @@
     }
   }
 
-  /// 100% original SwiftUI vector illustration of an ergonomic MX-style mouse in Qiqiao's warm studio aesthetic.
-  private struct ErgonomicMouseVectorView: View {
-    let highlighted: LogiButtonSlot?
-    let awake: Bool
-
-    var body: some View {
-      Canvas { ctx, size in
-        let w = size.width
-        let h = size.height
-        let cx = w * 0.52
-
-        // Soft ground shadow
-        let shadowRect = CGRect(x: w * 0.14, y: h * 0.08, width: w * 0.74, height: h * 0.88)
-        ctx.fill(
-          Path(ellipseIn: shadowRect).offsetBy(dx: 0, dy: 8),
-          with: .color(.black.opacity(0.12))
-        )
-
-        // Sculpted ergonomic body with left thumb wing
-        var bodyPath = Path()
-        bodyPath.move(to: CGPoint(x: cx - 44, y: h * 0.07))
-        bodyPath.addCurve(
-          to: CGPoint(x: cx + 46, y: h * 0.09),
-          control1: CGPoint(x: cx - 18, y: h * 0.01),
-          control2: CGPoint(x: cx + 22, y: h * 0.01)
-        )
-        bodyPath.addCurve(
-          to: CGPoint(x: cx + 64, y: h * 0.62),
-          control1: CGPoint(x: cx + 66, y: h * 0.22),
-          control2: CGPoint(x: cx + 70, y: h * 0.44)
-        )
-        bodyPath.addCurve(
-          to: CGPoint(x: cx - 4, y: h * 0.96),
-          control1: CGPoint(x: cx + 56, y: h * 0.84),
-          control2: CGPoint(x: cx + 26, y: h * 0.96)
-        )
-        bodyPath.addCurve(
-          to: CGPoint(x: cx - 78, y: h * 0.64),
-          control1: CGPoint(x: cx - 42, y: h * 0.95),
-          control2: CGPoint(x: cx - 78, y: h * 0.82)
-        )
-        bodyPath.addCurve(
-          to: CGPoint(x: cx - 54, y: h * 0.34),
-          control1: CGPoint(x: cx - 78, y: h * 0.48),
-          control2: CGPoint(x: cx - 64, y: h * 0.40)
-        )
-        bodyPath.addCurve(
-          to: CGPoint(x: cx - 44, y: h * 0.07),
-          control1: CGPoint(x: cx - 52, y: h * 0.20),
-          control2: CGPoint(x: cx - 52, y: h * 0.12)
-        )
-        bodyPath.closeSubpath()
-
-        let bodyGrad = Gradient(colors: [
-          Color(red: 0.26, green: 0.27, blue: 0.29),
-          Color(red: 0.19, green: 0.20, blue: 0.22),
-          Color(red: 0.14, green: 0.15, blue: 0.17),
-        ])
-        ctx.fill(
-          bodyPath,
-          with: .linearGradient(bodyGrad, startPoint: CGPoint(x: cx - 40, y: 0), endPoint: CGPoint(x: cx + 50, y: h))
-        )
-        ctx.stroke(bodyPath, with: .color(.white.opacity(0.14)), lineWidth: 1.2)
-
-        // Thumb rest gesture contour highlight
-        var thumbWing = Path()
-        thumbWing.move(to: CGPoint(x: cx - 54, y: h * 0.44))
-        thumbWing.addCurve(
-          to: CGPoint(x: cx - 52, y: h * 0.78),
-          control1: CGPoint(x: cx - 78, y: h * 0.54),
-          control2: CGPoint(x: cx - 76, y: h * 0.70)
-        )
-        thumbWing.addCurve(
-          to: CGPoint(x: cx - 44, y: h * 0.56),
-          control1: CGPoint(x: cx - 46, y: h * 0.74),
-          control2: CGPoint(x: cx - 42, y: h * 0.64)
-        )
-        thumbWing.closeSubpath()
-        ctx.fill(
-          thumbWing,
-          with: .color(highlighted == .gesture ? Color.studioAccent.opacity(0.32) : .white.opacity(0.05))
-        )
-
-        // Left/Right click split seam
-        var seam = Path()
-        seam.move(to: CGPoint(x: cx - 2, y: h * 0.03))
-        seam.addLine(to: CGPoint(x: cx - 2, y: h * 0.36))
-        ctx.stroke(seam, with: .color(.black.opacity(0.45)), lineWidth: 1.2)
-
-        // Main metallic MagSpeed scroll wheel (Middle button)
-        let wheelRect = CGRect(x: cx - 10, y: h * 0.11, width: 16, height: 48)
-        let wheelPath = Path(roundedRect: wheelRect, cornerRadius: 7)
-        let wheelGrad = Gradient(colors: [
-          Color(white: 0.80), Color(white: 0.52), Color(white: 0.72), Color(white: 0.36),
-        ])
-        ctx.fill(wheelPath, with: .linearGradient(wheelGrad, startPoint: CGPoint(x: wheelRect.minX, y: wheelRect.minY), endPoint: CGPoint(x: wheelRect.maxX, y: wheelRect.maxY)))
-        if highlighted == .middle {
-          ctx.stroke(wheelPath, with: .color(Color.studioAccent), lineWidth: 2)
-        }
-
-        // Top mode-shift / DPI button
-        let modeRect = CGRect(x: cx - 6, y: h * 0.34, width: 9, height: 22)
-        let modePath = Path(roundedRect: modeRect, cornerRadius: 4)
-        ctx.fill(modePath, with: .color(highlighted == .modeShift ? Color.studioAccent : Color(white: 0.12)))
-        ctx.stroke(modePath, with: .color(.white.opacity(0.20)), lineWidth: 0.8)
-
-        // Side metallic thumb wheel
-        let thumbWheelRect = CGRect(x: cx - 34, y: h * 0.42, width: 11, height: 34)
-        let thumbWheelPath = Path(roundedRect: thumbWheelRect, cornerRadius: 4.5)
-        ctx.fill(thumbWheelPath, with: .linearGradient(wheelGrad, startPoint: CGPoint(x: thumbWheelRect.minX, y: thumbWheelRect.minY), endPoint: CGPoint(x: thumbWheelRect.maxX, y: thumbWheelRect.maxY)))
-        if highlighted == .thumbWheel {
-          ctx.stroke(thumbWheelPath, with: .color(Color.studioAccent), lineWidth: 2)
-        }
-
-        // Forward (top side) & Back (bottom side) buttons
-        let fwdRect = CGRect(x: cx - 44, y: h * 0.38, width: 7, height: 22)
-        let backRect = CGRect(x: cx - 43, y: h * 0.48, width: 7, height: 22)
-        ctx.fill(Path(roundedRect: fwdRect, cornerRadius: 3), with: .color(highlighted == .forward ? Color.studioAccent : Color(white: 0.34)))
-        ctx.fill(Path(roundedRect: backRect, cornerRadius: 3), with: .color(highlighted == .back ? Color.studioAccent : Color(white: 0.34)))
-
-        // Status LED indicator
-        let ledRect = CGRect(x: cx - 31, y: h * 0.58, width: 4, height: 10)
-        ctx.fill(Path(roundedRect: ledRect, cornerRadius: 2), with: .color(awake ? Color.green.opacity(0.85) : Color.orange.opacity(0.75)))
-      }
-    }
-  }
 #endif

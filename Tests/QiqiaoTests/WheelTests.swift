@@ -117,3 +117,37 @@ import Testing
     #expect(!wheel.pendingMotion)
   }
 }
+
+@MainActor @Test func wheelSubLineContinuousHighResTicksReverseSingleAxisOnly() throws {
+  let wheel = Wheel(canPost: { Issue.record("Unexpected output"); return false })
+  wheel.smoothY = true
+  // Sub-line tick: integer line delta rounds to 0, while fixed-point and pixel deltas are non-zero.
+  let fine = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel,
+    wheelCount: 2, wheel1: 6, wheel2: 0, wheel3: 0))
+  fine.flags = []
+  fine.setIntegerValueField(.eventSourceUnixProcessID, value: 0)
+  fine.setIntegerValueField(.eventSourceStateID, value: Int64(CGEventSourceStateID.hidSystemState.rawValue))
+  fine.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+  fine.setIntegerValueField(.scrollWheelEventDeltaAxis1, value: 0)
+  fine.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: 0.25)
+  fine.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: 6)
+  #expect(!wheel.handle(fine))
+  #expect(fine.getIntegerValueField(.scrollWheelEventDeltaAxis1) == 0)
+  #expect(fine.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1) == -0.25)
+  #expect(fine.getIntegerValueField(.scrollWheelEventPointDeltaAxis1) == -6)
+  #expect(!wheel.pendingMotion)
+
+  // Diagonal continuous swipe (both axes non-zero) must still be ignored.
+  let diagonal = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel,
+    wheelCount: 2, wheel1: 6, wheel2: 2, wheel3: 0))
+  diagonal.flags = []
+  diagonal.setIntegerValueField(.eventSourceUnixProcessID, value: 0)
+  diagonal.setIntegerValueField(.eventSourceStateID, value: Int64(CGEventSourceStateID.hidSystemState.rawValue))
+  diagonal.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+  diagonal.setIntegerValueField(.scrollWheelEventDeltaAxis1, value: 0)
+  diagonal.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: 6)
+  diagonal.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: 2)
+  #expect(!wheel.handle(diagonal))
+  #expect(diagonal.getIntegerValueField(.scrollWheelEventPointDeltaAxis1) == 6)
+  #expect(diagonal.getIntegerValueField(.scrollWheelEventPointDeltaAxis2) == 2)
+}
