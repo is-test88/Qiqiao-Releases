@@ -62,6 +62,14 @@ extension Wheel {
     _ = start(trialOnly: false)
   }
 
+  /// Resumes wheel enhancement after a conflicting mouse utility (e.g. Mos) exits,
+  /// even if the user edited wheel tuning right before the conflict appeared.
+  func resumeAfterConflict() {
+    guard resumeOnLaunch, !AppEnvironment.sandboxed, !damagedPreset,
+      AXIsProcessTrusted(), deviceProfiles.isEmpty || CGPreflightListenEventAccess() else { return }
+    _ = start(trialOnly: false)
+  }
+
   func disableEnhancement() {
     setResume(false)
     stop()

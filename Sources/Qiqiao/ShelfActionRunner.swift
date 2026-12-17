@@ -193,6 +193,10 @@ private struct ActionBatch {
     }
     if action == .copy || action == .paths {
       defer { withExtendedLifetime(batch) {} }
+      if action == .paths && ShelfCopy.requiresSaveBeforePath(urls, accesses: existing) {
+        feedback("包含临时或架内副本，请先用「复制到…」保存到磁盘后再复制长期路径")
+        return false
+      }
       do {
         let version = try ShelfCopy.write(urls, paths: action == .paths, to: services.board())
         copied(version)
@@ -294,11 +298,17 @@ private struct ActionBatch {
           }
         } catch let error as ShelfFiles.Interrupted {
           feedback(action == .zip ? "打包中断，未生成 ZIP。请检查文件和可用空间" : error.message)
+        } catch is ShelfFiles.VerificationFailed {
+          feedback("已保留原副本，但目标文件校验未通过，请更换磁盘或重试")
         } catch ShelfRelocation.Failure.changed {
           if let outputID { forgetOutput(outputID) }
           feedback("文件或目标位置已变化，请重新选择")
         } catch let error as CocoaError where error.code == .fileWriteFileExists {
           feedback("存在重名或位置冲突，请换个位置或名称")
+        } catch let error as CocoaError where error.code == .fileWriteOutOfSpace {
+          feedback("目标磁盘空间不足，已保留暂存架副本，请清理空间后重试")
+        } catch let error as POSIXError where error.code == .ENOSPC {
+          feedback("目标磁盘空间不足，已保留暂存架副本，请清理空间后重试")
         } catch {
           if !Task.isCancelled { feedback("未全部完成，请检查目标目录与权限") }
         }

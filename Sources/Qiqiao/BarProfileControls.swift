@@ -236,9 +236,9 @@ struct BarLayoutMenu: View {
     return true
   }
 
-  private func apply() {
+  private func apply(forceArrange: Bool = false) {
     catalog.reloadLayout()
-    if model.divider.mode != .off { model.arrangeStatusItems() }
+    if forceArrange || model.divider.mode != .off { model.arrangeStatusItems() }
   }
 
   var body: some View {
@@ -249,7 +249,7 @@ struct BarLayoutMenu: View {
       Button("撤销上次分组更改") {
         guard current(revision) else { return }
         catalog.barLibrary.undo()
-        apply()
+        apply(forceArrange: true)
       }.disabled(!library.canUndo)
       if !layouts.profiles.isEmpty {
         Menu("切换布局") {
@@ -257,7 +257,7 @@ struct BarLayoutMenu: View {
             Button((profile.id == layouts.selected?.id ? "✓ " : "") + profile.name) {
               guard current(revision) else { return }
               catalog.barLibrary.change { _ = $0.select(profile.id) }
-              apply()
+              apply(forceArrange: true)
             }
           }
         }

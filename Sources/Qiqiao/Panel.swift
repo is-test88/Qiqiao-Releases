@@ -54,7 +54,7 @@ struct Panel: View {
   @FocusState private var historyFocused: Bool
   @Environment(\.appearsActive) private var windowActive
   @State private var wheelAuthorized = false
-  @State private var showingMouseExtras = false
+  @State private var showingMyMouse = false
   @FocusState private var functionFocused: Bool
   @State private var cards: Bool = {
     #if PREVIEW_FIXTURES
@@ -1315,7 +1315,7 @@ struct Panel: View {
                 ClipCard(model: model, item: item, active: item.id == active?.id,
                   select: { choose(item) }, use: { useClip(item) },
                   preview: { choose(item, preview: true) },
-                  pin: { togglePin(item) }, shortcutNumber: number(item))
+                  pin: { togglePin(item) }, shortcutNumber: number(item), searchQuery: filter)
                   .contextMenu { clipActions(item) }
                   .id(item.id)
               }
@@ -1681,9 +1681,10 @@ struct Panel: View {
           Label("滚动兼容性", systemImage: "slider.horizontal.3")
         }.clayMenu().fixedSize().disabled(wheel.trial.remaining > 0)
         #if !QIQIAO_STORE
-          Button("设备与脚本…") { showingMouseExtras = true }
+          Button("我的鼠标…") { showingMyMouse = true }
             .disabled(wheel.trial.remaining > 0)
-            .sheet(isPresented: $showingMouseExtras) { MouseExtras(buttons: wheel.buttons) }
+            .sheet(isPresented: $showingMyMouse) { MyMouseView(wheel: wheel) }
+            .panelHint("原生直连罗技鼠标，查看电量、调节 DPI、SmartShift 与切换主机")
         #endif
         Toggle("滚轮增强", isOn: Binding(
           get: { wheel.enhancementRequested },

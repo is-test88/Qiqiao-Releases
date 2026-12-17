@@ -1,6 +1,9 @@
 import AppKit
 import Observation
+import OSLog
 import UniformTypeIdentifiers
+
+private let switchLog = Logger(subsystem: "io.github.is-test88.Qiqiao", category: "WindowActivation")
 
 extension NSRunningApplication {
   @MainActor func requestVisibility(hidden: Bool, for row: Target) -> Bool {
@@ -892,21 +895,61 @@ actor Desktop {
     }
     let revision = recentRevision
     let group = rules.section(target.bundle)
-    let input = bar || target.appOnly || application ? nil : (windowInput ?? WindowInput())
+    let input = bar ? nil : (windowInput ?? WindowInput())
     guard input?.current != false else { return }
     let pointer = CyclePointer.begin(bar: bar)
     let selection = CyclePointer.revision
 
+    let initial = bar ? nil : NSWorkspace.shared.frontmostApplication?.processIdentifier
     let operation = Task {
-      guard bar || (!Task.isCancelled && selection == CyclePointer.revision
-        && input?.current != false) else { return }
-      let initial = input == nil ? nil : NSWorkspace.shared.frontmostApplication?.processIdentifier
+      @MainActor func valid() -> Bool {
+        !Task.isCancelled && selection == CyclePointer.revision && input?.current == true
+          && !app.isTerminated && (target.launched == nil || app.processStartDate == target.launched)
+      }
       if !bar || target.appOnly || application {
-        guard app.activate() else {
-          model.select(bar ? .bar : .windows)
-          model.reveal()
-          model.say("无法打开该应用")
-          return
+        if bar {
+          guard WindowActivation.activateApplication(app, appOnly: true) else {
+            model.select(.bar)
+            model.reveal()
+            model.say("无法打开该应用")
+            return
+          }
+        } else {
+          let appOnlySwitch = target.appOnly || application
+          let hasVisible = !WindowSurface.visible(owners: [target.pid]).isEmpty
+          let needsForceRequest = app.isHidden
+            || (WindowActivation.shouldReopen(
+              appOnly: appOnlySwitch, hidden: app.isHidden, visibleWindows: hasVisible,
+              regularPolicy: app.activationPolicy == .regular) && app.bundleURL != nil)
+          let arrived = await WindowActivation.resolve(
+            initial: initial, target: target.pid, current: valid,
+            front: { NSWorkspace.shared.frontmostApplication?.processIdentifier },
+            forceRequest: needsForceRequest,
+            request: {
+              WindowActivation.activateApplication(
+                app, appOnly: appOnlySwitch, hasVisibleWindows: hasVisible)
+            },
+            fallback: {
+              #if QIQIAO_STORE
+                return false
+              #else
+                guard !AppEnvironment.sandboxed, AXIsProcessTrusted(), valid(),
+                  app.activationPolicy == .regular, target.launched != nil,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == initial
+                else { return false }
+                let root = AXUIElementCreateApplication(target.pid)
+                AXUIElementSetMessagingTimeout(root, 0.15)
+                switchLog.info("Retry foreground activation")
+                return AXUIElementSetAttributeValue(root, kAXFrontmostAttribute as CFString, kCFBooleanTrue) == .success
+              #endif
+            })
+          guard arrived, valid() else {
+            switchLog.info("Activation interrupted or unavailable")
+            if valid(), NSWorkspace.shared.frontmostApplication?.processIdentifier == initial {
+              model.say("未切换应用，请重试")
+            }
+            return
+          }
         }
         if target.appOnly || application {
           if bar { rememberBar(target, query: query, section: group, revision: revision) }
@@ -959,6 +1002,7 @@ actor Desktop {
   private var source: CFRunLoopSource?
   var enabled: Bool { port != nil }
   private(set) var waitingForMouseTool = false
+  private(set) var waitingButtonsForMouseTool = false
   var enhancementRequested: Bool { waitingForMouseTool || (enabled && trial.remaining == 0) }
   @ObservationIgnored private var lastTapTimeout: ContinuousClock.Instant?
   private(set) var recovery: String?
@@ -1050,17 +1094,26 @@ actor Desktop {
       restore("其他鼠标增强工具已启动")
       waitingForMouseTool = shouldResume
     }
-    if buttons.enabled { buttons.stop("其他鼠标增强工具已启动，已恢复系统按键") }
+    if buttons.enabled {
+      waitingButtonsForMouseTool = true
+      buttons.stop("其他鼠标增强工具已启动，已恢复系统按键")
+    }
   }
   // Only a conflict suspends a retained setting. A disabled switch, failed
   // permission check or temporary trial must never arm an automatic restart.
   func reconcileMouseTool() {
     if conflictingMouseTool() {
       yieldToMouseTool()
-    } else if waitingForMouseTool {
-      waitingForMouseTool = false
-      recovery = "未恢复滚轮增强，请检查权限和设置后重新开启"
-      resumeIfRequested()
+    } else {
+      if waitingForMouseTool {
+        waitingForMouseTool = false
+        recovery = "未恢复滚轮增强，请检查权限和设置后重新开启"
+        resumeAfterConflict()
+      }
+      if waitingButtonsForMouseTool {
+        waitingButtonsForMouseTool = false
+        buttons.start()
+      }
     }
   }
 
@@ -1178,6 +1231,12 @@ actor Desktop {
   }
   var precisionWheel = false { didSet { resetMotion() } }
   var phaseTrial = false { didSet { resetMotion() } }
+  private(set) var longCaptureBypass = false
+  func setLongCaptureBypass(_ active: Bool) {
+    guard longCaptureBypass != active else { return }
+    longCaptureBypass = active
+    resetMotion()
+  }
   private var phaseDestination: WheelDestination?
   private func resetMotion() {
     if let target = phaseDestination {
@@ -1284,8 +1343,10 @@ actor Desktop {
       resetMotion()
       return false
     }
+    let effectiveSmoothX = longCaptureBypass ? false : selected.smoothX
+    let effectiveSmoothY = longCaptureBypass ? false : selected.smoothY
     guard let mode = selected.tuning.keys.mode(
-      flags: event.flags, smoothX: selected.smoothX, smoothY: selected.smoothY)
+      flags: event.flags, smoothX: effectiveSmoothX, smoothY: effectiveSmoothY)
     else {
       report(.bypass(.modifier))
       resetMotion()
@@ -1440,6 +1501,11 @@ actor Desktop {
     }
     guard trialOnly else {
       rememberEnhancement()
+      #if !QIQIAO_STORE
+        if LogiConflictDetector.liveConflict() == nil {
+          Task { await NativeLogiHIDTransport.resetStaleHiResWheelIfNeeded() }
+        }
+      #endif
       return changedPreset ? "滚轮增强已开启 · 参数未保存" : "滚轮增强已开启"
     }
     trial.begin { [weak self] in self?.restore("试滚结束") }

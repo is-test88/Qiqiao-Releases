@@ -6,8 +6,8 @@ struct ImageReading: Sendable, Equatable {
   var issue: String?
   var empty: Bool { text.isEmpty && codes.isEmpty }
 
-  static func words(_ image: CGImage) throws -> String {
-    let original = try recognize(image)
+  static func words(_ image: CGImage, rows: Range<Double> = 0..<1) throws -> String {
+    let original = try recognize(image, rows: rows)
     // Vision sometimes confuses digits in dense Retina captures. Keep the
     // original layout and spelling, and only reconcile independent digit runs.
     guard image.width >= 800, image.height >= 800,
@@ -23,7 +23,7 @@ struct ImageReading: Sendable, Equatable {
       context.interpolationQuality = .high
       context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
       guard let copy = context.makeImage() else { return nil }
-      return try recognize(copy)
+      return try recognize(copy, rows: rows)
     }
     do {
       guard let first = try reduced(0.75),
@@ -55,14 +55,18 @@ struct ImageReading: Sendable, Equatable {
     return output
   }
 
-  private static func recognize(_ image: CGImage) throws -> String {
+  private static func recognize(_ image: CGImage, rows: Range<Double>) throws -> String {
     try Task.checkCancellation()
     let request = VNRecognizeTextRequest()
     request.recognitionLevel = .accurate
     request.recognitionLanguages = ["zh-Hans", "en-US"]
     try VNImageRequestHandler(cgImage: image).perform([request])
     try Task.checkCancellation()
-    return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(
+    return (request.results ?? []).compactMap { observation -> String? in
+      // Vision uses a bottom-left origin. Assign overlapping tiles by line center.
+      guard rows.contains(1 - Double(observation.boundingBox.midY)) else { return nil }
+      return observation.topCandidates(1).first?.string
+    }.joined(
       separator: "\n")
   }
   private static func payloads(_ image: CGImage) throws -> [String] {

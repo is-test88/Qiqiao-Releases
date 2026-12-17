@@ -124,7 +124,15 @@ struct Editor: View {
   @State private var selecting = false
   @State private var resizeHandle: Int?
   @State private var selected: Int?
+  @State private var canvasStyle = EditorCanvasStyle()
+  @State private var showBeautify = false
+  @State private var measuring = false
+  @State private var ruler: EditorRulerMeasurement?
+  @State private var redactionSuggestions: [RedactionSuggestion] = []
+  @State private var findingRedactions = false
+  @State private var showSuggestions = false
   private var original: CGSize { CGSize(width: image.width, height: image.height) }
+  private var exportDimensions: CGSize { canvasStyle.outputSize(for: original) }
   private func modify(_ edit: (inout Mark) -> Void) {
     guard let selected, marks.indices.contains(selected) else { return }
     history.change { edit(&$0[selected]) }
@@ -280,6 +288,36 @@ struct Editor: View {
           .disabled(!history.canRedo || !commands.acceptsTools)
           .keyboardShortcut(commands.shortcut("z", modifiers: [.command, .shift]))
           .panelHint("重做上一步标注 · ⇧⌘Z")
+        Divider().frame(height: 18)
+        Button(findingRedactions ? "查找中…" : "查找遮挡", systemImage: "eye.slash.circle") {
+          findRedactionAreas()
+        }
+        .disabled(findingRedactions || !commands.acceptsTools)
+        .panelHint("主动识别图中手机号、邮箱、密钥等可遮挡区域，确认后再应用")
+        .popover(isPresented: $showSuggestions) {
+          redactionSuggestionPopover
+        }
+        Button("美化", systemImage: "sparkles.rectangle.stack") {
+          showBeautify.toggle()
+        }
+        .buttonStyle(ClayButton(primary: canvasStyle.enabled))
+        .disabled(!commands.acceptsTools)
+        .panelHint("设置留白、渐变背景、圆角、阴影与比例预设")
+        .popover(isPresented: $showBeautify) {
+          beautifyPopover
+        }
+        Button("标尺", systemImage: "ruler") {
+          measuring.toggle()
+          if measuring {
+            selecting = false
+            stopPicking()
+          } else {
+            ruler = nil
+          }
+        }
+        .buttonStyle(ClayButton(primary: measuring))
+        .disabled(!commands.acceptsTools)
+        .panelHint("按原图像素测距，导出时不包含标尺线")
       }
       HStack {
         if selection != nil {
@@ -332,9 +370,19 @@ struct Editor: View {
             EditorPointerSurface(pointer: pointer, original: original, marks: marks,
               live: live, selected: selected, mosaic: mosaic, previewMasks: previewMasks)
               .allowsHitTesting(false)
+            if let ruler {
+              rulerOverlay(ruler, in: geo.size)
+                .allowsHitTesting(false)
+            }
           }.contentShape(Rectangle()).gesture(
             DragGesture(minimumDistance: 0).onChanged { v in
               guard !picking else { return }
+              if measuring {
+                let start = Mark.unitPoint(v.startLocation, in: geo.size)
+                let end = Mark.unitPoint(v.location, in: geo.size)
+                ruler = EditorRulerMeasurement(startUnit: start, endUnit: end, imageSize: original)
+                return
+              }
               if copiedColor != nil { stopPicking() }
               if selecting {
                 let scale = original.width / geo.size.width
@@ -374,6 +422,12 @@ struct Editor: View {
             }.onEnded { gesture in
               if picking {
                 copyColor(gesture.location, in: geo.size)
+                return
+              }
+              if measuring {
+                let start = Mark.unitPoint(gesture.startLocation, in: geo.size)
+                let end = Mark.unitPoint(gesture.location, in: geo.size)
+                ruler = EditorRulerMeasurement(startUnit: start, endUnit: end, imageSize: original)
                 return
               }
               if var stroke = live {
@@ -424,7 +478,9 @@ struct Editor: View {
           .frame(width: 15, height: 15).overlay(Circle().stroke(Color.ink.opacity(0.25)))
         }
         Text(
-          picking ? "点击图片复制颜色，Esc 退出" : (error.isEmpty ? "\(image.width) × \(image.height)" : error)
+          picking ? "点击图片复制颜色，Esc 退出"
+            : measuring ? (ruler?.label ?? "拖动两点按原图像素测距")
+            : (error.isEmpty ? "\(Int(exportDimensions.width)) × \(Int(exportDimensions.height))" : error)
         )
         .font(.caption).lineLimit(2).help(error)
         Spacer()
@@ -642,7 +698,8 @@ struct Editor: View {
     exportTask = Task {
       defer { activity.progress = nil; quickWriting = false }
       do {
-        let data = try await EditorExport.encode(image, marks: marks, options: ShelfImages())
+        let style = canvasStyle
+        let data = try await EditorExport.encode(image, marks: marks, style: style, options: ShelfImages())
         let file = try await writePNG(data, location.bookmark, stem)
         // Publication succeeded even if cancellation arrived on the way back.
         done(.saved, "已保存 " + file.lastPathComponent)
@@ -701,7 +758,8 @@ struct Editor: View {
         pinning = false
       }
       do {
-        let data = try await EditorExport.encode(image, marks: marks, options: options)
+        let style = canvasStyle
+        let data = try await EditorExport.encode(image, marks: marks, style: style, options: options)
         guard !Task.isCancelled else { return }
         if pin {
           let item = try await PinImage.make(data)
@@ -732,6 +790,141 @@ struct Editor: View {
   @concurrent static func write(_ data: Data, _ url: URL) async throws {
     try Task.checkCancellation()
     try data.write(to: url, options: .atomic)
+  }
+
+  private func findRedactionAreas() {
+    guard !findingRedactions else { return }
+    findingRedactions = true
+    error = ""
+    let snapshot = image
+    Task {
+      defer { findingRedactions = false }
+      do {
+        let found = try await EditorRedactionFinder.find(in: snapshot)
+        redactionSuggestions = found
+        if found.isEmpty {
+          error = "未发现常见的可遮挡区域，可手动使用实色遮挡"
+        } else {
+          showSuggestions = true
+        }
+      } catch {
+        self.error = "未能识别可遮挡区域，可手动使用实色遮挡"
+      }
+    }
+  }
+
+  private var redactionSuggestionPopover: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack {
+        Text("可遮挡区域建议（\(redactionSuggestions.count) 处）").font(.headline)
+        Spacer()
+        Button("关闭") { showSuggestions = false }
+      }
+      ScrollView {
+        VStack(alignment: .leading, spacing: 6) {
+          ForEach($redactionSuggestions) { $item in
+            Toggle(isOn: $item.selected) {
+              Text("\(item.category.rawValue) · (\(Int(item.unitRect.minX * original.width)), \(Int(item.unitRect.minY * original.height)))")
+            }
+          }
+        }
+      }.frame(maxHeight: 180)
+      HStack {
+        Button("清空建议") {
+          redactionSuggestions.removeAll()
+          showSuggestions = false
+        }
+        Spacer()
+        Button("应用所选遮挡") {
+          let chosen = redactionSuggestions.filter(\.selected).map { $0.asMark() }
+          if !chosen.isEmpty {
+            history.change { $0.append(contentsOf: chosen) }
+            error = "已添加 \(chosen.count) 处实色遮挡，可 ⌘Z 撤销"
+          }
+          showSuggestions = false
+        }
+        .buttonStyle(ClayButton(primary: true))
+        .disabled(!redactionSuggestions.contains(where: \.selected))
+      }
+    }
+    .padding(14)
+    .frame(width: 300)
+  }
+
+  private var beautifyPopover: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack {
+        Toggle("启用背景美化", isOn: $canvasStyle.enabled).font(.headline)
+        Spacer()
+        Button("还原原图") { canvasStyle = EditorCanvasStyle() }
+          .disabled(!canvasStyle.enabled)
+      }
+      if canvasStyle.enabled {
+        HStack {
+          Text("渐变").frame(width: 40, alignment: .leading)
+          Picker("渐变", selection: $canvasStyle.gradient) {
+            ForEach(EditorCanvasStyle.GradientPreset.allCases, id: \.self) {
+              Text($0.rawValue).tag($0)
+            }
+          }.labelsHidden()
+        }
+        HStack {
+          Text("比例").frame(width: 40, alignment: .leading)
+          Picker("比例", selection: $canvasStyle.aspect) {
+            ForEach(EditorCanvasStyle.AspectPreset.allCases, id: \.self) {
+              Text($0.rawValue).tag($0)
+            }
+          }.labelsHidden()
+        }
+        HStack {
+          Text("留白").frame(width: 40, alignment: .leading)
+          Picker("留白", selection: $canvasStyle.padding) {
+            ForEach(EditorCanvasStyle.paddingOptions, id: \.self) {
+              Text("\($0) px").tag($0)
+            }
+          }.labelsHidden()
+        }
+        HStack {
+          Text("圆角").frame(width: 40, alignment: .leading)
+          Picker("圆角", selection: $canvasStyle.cornerRadius) {
+            ForEach(EditorCanvasStyle.radiusOptions, id: \.self) {
+              Text("\(Int($0)) px").tag($0)
+            }
+          }.labelsHidden()
+        }
+        HStack {
+          Text("阴影").frame(width: 40, alignment: .leading)
+          Picker("阴影", selection: $canvasStyle.shadowRadius) {
+            ForEach(EditorCanvasStyle.shadowOptions, id: \.self) {
+              Text("\(Int($0))").tag($0)
+            }
+          }.labelsHidden()
+        }
+        Text("导出尺寸：\(Int(exportDimensions.width)) × \(Int(exportDimensions.height)) px")
+          .font(.caption).foregroundStyle(.secondary)
+      }
+    }
+    .padding(14)
+    .frame(width: 280)
+  }
+
+  private func rulerOverlay(_ m: EditorRulerMeasurement, in size: CGSize) -> some View {
+    let start = CGPoint(x: m.startUnit.x * size.width, y: m.startUnit.y * size.height)
+    let end = CGPoint(x: m.endUnit.x * size.width, y: m.endUnit.y * size.height)
+    let mid = CGPoint(x: (start.x + end.x) / 2, y: max(18, (start.y + end.y) / 2 - 14))
+    return ZStack {
+      Path { p in
+        p.move(to: start)
+        p.addLine(to: end)
+      }
+      .stroke(Color.studioAccent, style: StrokeStyle(lineWidth: 1.5, dash: [5, 3]))
+      Text(m.label)
+        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+        .padding(.horizontal, 7).padding(.vertical, 3)
+        .background(Color.black.opacity(0.78), in: Capsule())
+        .foregroundStyle(.white)
+        .position(mid)
+    }
   }
 }
 extension Model {

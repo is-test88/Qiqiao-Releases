@@ -35,12 +35,12 @@ struct CaptureImageImport {
     version = nil
   }
 
-  @MainActor init(board: NSPasteboard) throws {
+  @MainActor init(board: NSPasteboard, scope: ClipRecordingScope = ClipRecordingScope.active) throws {
     self.board = board
     version = board.changeCount
     guard let items = board.pasteboardItems, let item = items.first else { throw Failure.empty }
     guard items.count == 1 else { throw Failure.multiple }
-    guard Clip.safe(item.types.map(\.rawValue)) else { throw Failure.protected }
+    guard Clip.allowsTags(item.types.map(\.rawValue), scope: scope) else { throw Failure.protected }
     // Finder may also offer a preview. Open the original file, not its thumbnail.
     if item.types.contains(.fileURL) {
       guard

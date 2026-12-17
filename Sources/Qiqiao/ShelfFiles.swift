@@ -1,7 +1,39 @@
+import CryptoKit
 import Darwin
 import Foundation
 
 enum ShelfFiles {
+  struct VerificationFailed: Error, Equatable {}
+
+  static func digest(of file: URL) throws -> Data {
+    guard FileManager.default.isReadableFile(atPath: file.path) else {
+      throw CocoaError(.fileReadNoPermission)
+    }
+    let handle = try FileHandle(forReadingFrom: file)
+    defer { try? handle.close() }
+    var hasher = SHA256()
+    while true {
+      guard let chunk = try handle.read(upToCount: 64 * 1024), !chunk.isEmpty else { break }
+      hasher.update(data: chunk)
+    }
+    return Data(hasher.finalize())
+  }
+
+  private static func verifyFileCopy(source: URL, target: URL) throws {
+    var srcInfo = stat()
+    var dstInfo = stat()
+    guard lstat(source.path, &srcInfo) == 0 else { throw ShelfRelocation.Failure.changed }
+    guard lstat(target.path, &dstInfo) == 0,
+      FileManager.default.isReadableFile(atPath: target.path)
+    else { throw VerificationFailed() }
+    guard srcInfo.st_mode & S_IFMT == S_IFREG else { return }
+    guard dstInfo.st_mode & S_IFMT == S_IFREG, srcInfo.st_size == dstInfo.st_size else {
+      throw VerificationFailed()
+    }
+    let expected = try digest(of: source)
+    let actual = try digest(of: target)
+    guard expected == actual else { throw VerificationFailed() }
+  }
   // fileExists follows links. Even a dangling link already occupies its name.
   private static func requireVacant(_ url: URL) throws {
     var entry = stat()
@@ -50,6 +82,11 @@ enum ShelfFiles {
         else { throw ShelfRelocation.Failure.changed }
         try requireVacant(target)
         try write(files[index], target)
+        if (try? ShelfRelocation.Directory(root)) == directory {
+          try verifyFileCopy(source: files[index], target: target)
+        } else if files.count == 1 {
+          throw ShelfRelocation.Failure.changed
+        }
       } catch {
         // Never roll back by name in a directory the user or another app can edit.
         if index > 0 { throw Interrupted(completed: index, total: files.count) }

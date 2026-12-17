@@ -132,13 +132,13 @@ struct ShelfCapturedBatch: Sendable {
     return offered.contains(.string) ? .string : nil
   }
 
-  private static func inspect(_ board: NSPasteboard) throws -> [(
+  private static func inspect(_ board: NSPasteboard, scope: ClipRecordingScope = ClipRecordingScope.active) throws -> [(
     NSPasteboardItem, NSPasteboard.PasteboardType
   )] {
     guard let items = board.pasteboardItems, !items.isEmpty else {
       throw ShelfIntakeError.unavailable
     }
-    guard items.allSatisfy({ Clip.safe($0.types.map(\.rawValue)) }) else {
+    guard items.allSatisfy({ Clip.allowsTags($0.types.map(\.rawValue), scope: scope) }) else {
       throw ShelfIntakeError.protected
     }
     return try items.map { item in

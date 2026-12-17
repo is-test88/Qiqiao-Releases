@@ -3,6 +3,27 @@ import os
 
 private let placementLog = Logger(subsystem: "io.github.is-test88.Qiqiao", category: "BarPlacement")
 
+enum BarPlacementTrigger: Equatable, Sendable {
+  case explicitEdit
+  case routineReveal
+  case routineCollapse
+  case visibilityRestore
+  case showAllRecovery
+
+  // Only explicit user edits to grouping, ordering, or saved layouts may
+  // synthesize Command-drags. Routine reveal/collapse, background visibility
+  // refresh, and emergency recovery change visibility without rewriting
+  // the user's persistent system menu bar order.
+  func allowsPhysicalReorder(compact: Bool) -> Bool {
+    switch self {
+    case .explicitEdit:
+      return true
+    case .routineReveal, .routineCollapse, .visibilityRestore, .showAllRecovery:
+      return false
+    }
+  }
+}
+
 // Frames are read again after every move. Neither the saved order nor a sent
 // mouse event proves that the corresponding item moved on the system bar.
 struct BarPlacement: Equatable, Sendable {
@@ -131,27 +152,30 @@ struct BarPlacementSamples {
 }
 
 extension Model {
-  // Restore only the visible subset. Never expand a collapsed group or
-  // interrupt an explicit edit just to reconcile an application relaunch.
-  func restoreVisibleOrder() {
-    guard divider.compact, !divider.arranging, !AppEnvironment.sandboxed,
+  // Visibility changes (launch, app lifecycle, reveal/collapse, display wake)
+  // never synthesize drags to rewrite the system menu bar order.
+  func restoreVisibleOrder(trigger: BarPlacementTrigger = .visibilityRestore) {
+    guard trigger.allowsPhysicalReorder(compact: divider.compact),
+      divider.compact, !divider.arranging, !AppEnvironment.sandboxed,
       let rules = catalog.barLibrary.layouts.selected?.rules else { return }
     if divider.automaticExpansion && !rules.normal.isEmpty {
-      arrangeStatusItems(onReveal: true)
+      arrangeStatusItems(trigger: trigger)
     } else if !rules.always.isEmpty && (divider.mode == .collapsed || (rules.hidden.isEmpty && rules.normal.isEmpty)) {
-      arrangeStatusItems(restoring: divider.mode)
+      arrangeStatusItems(trigger: trigger, restoring: divider.mode)
     }
   }
 
-  func arrangeStatusItems(onReveal: Bool = false, restoring: DividerMode? = nil) {
+  func arrangeStatusItems(trigger: BarPlacementTrigger = .explicitEdit, restoring: DividerMode? = nil) {
     guard !AppEnvironment.sandboxed else { return }
+    let compact = divider.compact
+    guard trigger.allowsPhysicalReorder(compact: compact) else { return }
+    let onReveal = trigger == .routineReveal
     divider.cancelArrangement()
     guard !catalog.barStorage.blocksList, let owner = Bundle.main.bundleIdentifier,
       let rules = catalog.barLibrary.layouts.selected?.rules else { return }
     let revision = catalog.barLibrary.revision
     let hidden = BarVisibilityPlan(running: [], hidden: rules.hidden, owner: owner) != nil
     let grouped = hidden || BarVisibilityPlan(running: [], hidden: rules.normal, owner: owner) != nil
-    let compact = divider.compact
     if compact && !onReveal && restoring == nil {
       guard divider.applyCompactGroups(grouped: grouped) else { return }
       if grouped && statusClick == .menu { useBarPopover = false; clickForBar = true }

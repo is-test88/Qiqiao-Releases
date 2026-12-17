@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 @MainActor enum WindowReceipt: Equatable {
@@ -88,5 +89,73 @@ import Foundation
     guard !Task.isCancelled, current() else { return .superseded }
     if !arrived { return .activationTimedOut }
     return frontmost() ? .unconfirmed : .superseded
+  }
+}
+
+// macOS may accept an activation request but leave the previous app in front.
+// Retry once only while the original selection and foreground are still valid.
+@MainActor enum WindowActivation {
+  static func shouldReopen(appOnly: Bool, hidden: Bool, visibleWindows: Bool, regularPolicy: Bool)
+    -> Bool
+  {
+    appOnly && !hidden && !visibleWindows && regularPolicy
+  }
+
+  // Reopen windowless / closed-to-tray / off-Space apps the same way clicking
+  // their Dock icon does, while unhiding hidden apps without spawning extra windows.
+  @discardableResult
+  static func activateApplication(
+    _ app: NSRunningApplication, appOnly: Bool, hasVisibleWindows: Bool? = nil
+  ) -> Bool {
+    guard !app.isTerminated else { return false }
+    let wasHidden = app.isHidden
+    if wasHidden { _ = app.unhide() }
+    let visible = hasVisibleWindows ?? !WindowSurface.visible(owners: [app.processIdentifier]).isEmpty
+    if shouldReopen(
+      appOnly: appOnly, hidden: wasHidden, visibleWindows: visible,
+      regularPolicy: app.activationPolicy == .regular),
+      let url = app.bundleURL
+    {
+      let config = NSWorkspace.OpenConfiguration()
+      config.activates = true
+      config.createsNewApplicationInstance = false
+      config.hides = false
+      config.hidesOthers = false
+      NSWorkspace.shared.openApplication(at: url, configuration: config) { _, error in
+        guard error != nil else { return }
+        DispatchQueue.main.async {
+          if !app.isTerminated { _ = app.activate(options: .activateAllWindows) }
+        }
+      }
+      return true
+    }
+    return appOnly ? app.activate(options: .activateAllWindows) : app.activate()
+  }
+
+  static func resolve(
+    initial: pid_t?, target: pid_t, current: () -> Bool, front: () -> pid_t?,
+    forceRequest: Bool = false,
+    request: () -> Bool, fallback: () -> Bool,
+    wait: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+  ) async -> Bool {
+    guard current() else { return false }
+    if front() == target {
+      if forceRequest { _ = request() }
+      return true
+    }
+    guard front() == initial else { return false }
+    let accepted = request()
+    for tick in 0...15 {
+      guard current() else { return false }
+      let active = front()
+      if active == target { return true }
+      guard active == initial || active == nil else { return false }
+      if tick == (accepted ? 3 : 0), active == initial, initial != nil {
+        _ = fallback()
+      }
+      if tick == 15 { break }
+      do { try await wait(.milliseconds(25)) } catch { return false }
+    }
+    return false
   }
 }

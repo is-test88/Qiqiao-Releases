@@ -157,11 +157,11 @@ struct ClipboardDatabaseImport: Sendable {
     struct Part: Decodable { let types: [String]; let dataByType: Clip.Part }
     guard let items = (try? PropertyListDecoder().decode([Part].self, from: raw))
       ?? (try? JSONDecoder().decode([Part].self, from: raw)),
-      items.allSatisfy({ Clip.safe($0.types) }) else { return nil }
+      items.allSatisfy({ Clip.allowsTags($0.types) }) else { return nil }
     return supported(items.map(\.dataByType))
   }
 
-  static func decode(_ bytes: Data) -> [Clip.Part]? {
+  static func decode(_ bytes: Data, scope: ClipRecordingScope = ClipRecordingScope.active) -> [Clip.Part]? {
     guard let value = try? PropertyListSerialization.propertyList(from: bytes, format: nil) else { return nil }
     let decoded: Any?
     if (value as? [String: Any])?["$archiver"] as? String == "NSKeyedArchiver" {
@@ -169,15 +169,15 @@ struct ClipboardDatabaseImport: Sendable {
         ofClasses: [NSArray.self, NSDictionary.self, NSString.self, NSData.self], from: bytes)
     } else { decoded = value }
     guard let parts = (decoded as? [Clip.Part]) ?? (decoded as? Clip.Part).map({ [$0] }) else { return nil }
-    return supported(parts)
+    return supported(parts, scope: scope)
   }
 
-  private static func supported(_ parts: [Clip.Part]) -> [Clip.Part]? {
+  private static func supported(_ parts: [Clip.Part], scope: ClipRecordingScope = ClipRecordingScope.active) -> [Clip.Part]? {
     guard (1...64).contains(parts.count) else { return nil }
     let allowed = Set(Clip.supported.map(\.rawValue))
     var result = [Clip.Part]()
     for part in parts {
-      guard Clip.safe(Array(part.keys)) else { return nil }
+      guard Clip.allowsTags(Array(part.keys), scope: scope) else { return nil }
       let values = part.filter { allowed.contains($0.key) }
       guard !values.isEmpty else { return nil }
       result.append(values)

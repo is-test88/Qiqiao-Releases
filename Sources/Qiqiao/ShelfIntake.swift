@@ -13,12 +13,12 @@ enum ShelfIntakeError: String, Error {
     url.isFileURL && (url.host == nil || url.host == "" || url.host == "localhost")
       && url.path.hasPrefix("/") && !url.path.utf8.contains(0)
   }
-  static func files(from board: NSPasteboard) throws -> [URL] {
+  static func files(from board: NSPasteboard, scope: ClipRecordingScope = ClipRecordingScope.active) throws -> [URL] {
     let version = board.changeCount
     guard let items = board.pasteboardItems, !items.isEmpty else {
       throw ShelfIntakeError.unavailable
     }
-    guard Clip.safe(items.flatMap { $0.types.map(\.rawValue) }) else {
+    guard Clip.allowsTags(items.flatMap { $0.types.map(\.rawValue) }, scope: scope) else {
       throw ShelfIntakeError.protected
     }
     guard

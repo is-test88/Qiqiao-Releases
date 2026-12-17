@@ -14,13 +14,19 @@ extension Host {
   }
 
   private func submitSelection(_ board: NSPasteboard, service: ShelfService) -> NSString? {
-    guard panel.attachedSheet == nil, NSApp.modalWindow == nil else {
+    guard WorkspaceSheetPolicy.decide(action: .floatingTool, appActive: NSApp.isActive, hasSheet: panel.attachedSheet != nil) == .proceed,
+      NSApp.modalWindow == nil
+    else {
       return ShelfIntakeError.busy.rawValue as NSString
     }
     if let error = model.receiveServiceContent(board, service: service) {
       return error as NSString
     }
-    show()
+    if panel.attachedSheet == nil {
+      show()
+    } else {
+      floats.present(model.deck.selected, host: self)
+    }
     return nil
   }
 }

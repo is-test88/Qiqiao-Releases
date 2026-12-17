@@ -192,11 +192,6 @@ struct BarArrangement: View {
                 divider.cancelArrangement()
                 if action == .restore {
                   model.recoverBar()
-                  // Explicitly showing both groups should obey their saved order
-                  // too. Keep emergency recovery free of synthetic movement.
-                  if divider.mode == .expanded && divider.applicationMode {
-                    model.arrangeStatusItems(restoring: .expanded)
-                  }
                 }
                 else if action == .collapse { divider.collapseIfExpanded() }
                 else if divider.mode == .collapsed { divider.expand() }
@@ -302,10 +297,17 @@ struct BarArrangement: View {
         return
       }
       let divider = model.divider
-      if !popup && divider.mode == .off {
-        if supportsGroups && !divider.applicationMode { divider.applicationMode = true }
-        divider.start()
-        guard divider.mode != .off else { return }
+      if popup {
+        if divider.compact && divider.mode == .expanded && hasTargets {
+          divider.collapseIfExpanded()
+        }
+      } else {
+        model.barStrip.close()
+        if divider.mode == .off {
+          if supportsGroups && !divider.applicationMode { divider.applicationMode = true }
+          divider.start()
+          guard divider.mode != .off else { return }
+        }
       }
       model.useBarPopover = popup
       model.clickForBar = true

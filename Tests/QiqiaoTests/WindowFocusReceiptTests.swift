@@ -153,3 +153,56 @@ import Testing
   }.value
   #expect(!permitted)
 }
+
+@MainActor @Test func windowActivationChecksActualForeground() async {
+  for accepted in [true, false] {
+    var front: pid_t = 10
+    var retries = 0
+    let result = await WindowActivation.resolve(
+      initial: 10, target: 20, current: { true }, front: { front },
+      request: { accepted }, fallback: { retries += 1; front = 20; return true }, wait: { _ in })
+    #expect(result && retries == 1)
+  }
+}
+
+@MainActor @Test func windowActivationNeverOverridesANewerSelection() async {
+  for changedApp in [true, false] {
+    var valid = true
+    var front: pid_t = 10
+    var retries = 0
+    let result = await WindowActivation.resolve(
+      initial: 10, target: 20, current: { valid }, front: { front },
+      request: { true }, fallback: { retries += 1; return true },
+      wait: { _ in if changedApp { front = 30 } else { valid = false } })
+    #expect(!result && retries == 0)
+  }
+}
+
+@MainActor @Test func windowActivationDoesNotAssumeSuccess() async {
+  var retries = 0
+  let result = await WindowActivation.resolve(
+    initial: 10, target: 20, current: { true }, front: { 10 },
+    request: { true }, fallback: { retries += 1; return true }, wait: { _ in })
+  #expect(!result && retries == 1)
+}
+
+@MainActor @Test func windowActivationReopenPolicyAndForcedFrontmostReopen() async {
+  #expect(WindowActivation.shouldReopen(appOnly: true, hidden: false, visibleWindows: false, regularPolicy: true))
+  #expect(!WindowActivation.shouldReopen(appOnly: false, hidden: false, visibleWindows: false, regularPolicy: true))
+  #expect(!WindowActivation.shouldReopen(appOnly: true, hidden: true, visibleWindows: false, regularPolicy: true))
+  #expect(!WindowActivation.shouldReopen(appOnly: true, hidden: false, visibleWindows: true, regularPolicy: true))
+  #expect(!WindowActivation.shouldReopen(appOnly: true, hidden: false, visibleWindows: false, regularPolicy: false))
+
+  var normalRequests = 0
+  let normalResult = await WindowActivation.resolve(
+    initial: 20, target: 20, current: { true }, front: { 20 },
+    request: { normalRequests += 1; return true }, fallback: { false }, wait: { _ in })
+  #expect(normalResult && normalRequests == 0)
+
+  var forcedRequests = 0
+  let forcedResult = await WindowActivation.resolve(
+    initial: 20, target: 20, current: { true }, front: { 20 },
+    forceRequest: true,
+    request: { forcedRequests += 1; return true }, fallback: { false }, wait: { _ in })
+  #expect(forcedResult && forcedRequests == 1)
+}

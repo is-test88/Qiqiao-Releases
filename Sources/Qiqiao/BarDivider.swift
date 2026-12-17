@@ -261,8 +261,12 @@ struct DividerSchedule {
     keepOpen(message)
   }
 
+  var hasExposedHiddenItems: Bool {
+    compact && mode != .off && (mode == .collapsed || hidingPrivate) && visibility.hasExposedExcludedItems
+  }
+
   @discardableResult
-  func refreshVisibility() -> Bool {
+  func refreshVisibility(force: Bool = false) -> Bool {
     guard compact, mode != .off, mode == .collapsed || hidingPrivate else { return true }
     guard applicationMode, !AppEnvironment.sandboxed else {
       restoreVisibility("未接管图标，请启用按应用收展")
@@ -292,7 +296,7 @@ struct DividerSchedule {
       restoreVisibility("请先将应用加入收起组")
       return false
     }
-    guard visibility.apply(plan, failed: { [weak self] in
+    guard visibility.apply(plan, force: force, failed: { [weak self] in
       self?.restoreVisibility("无法保证其他图标可见，已展开。可改用下方浮条。")
     }) else {
       restoreVisibility("无法安全收起这组图标，已展开。可改用下方浮条。")
@@ -1114,7 +1118,6 @@ struct DividerSchedule {
       schedule.expanded(automatic: automatic, from: mode)
       mode = .expanded
       if hidingPrivate && !refreshVisibility() { return }
-      if automatic { alignBoundary?() }
       arm()
       changed?()
       return

@@ -64,6 +64,34 @@ final class Popup: NSPanel {
     return super.performKeyEquivalent(with: event)
   }
 }
+enum WorkspaceSheetAction: Equatable {
+  /// Independent floating tool (clipboard picker, bar strip, search strip, status-menu screenshot, image editor).
+  case floatingTool
+  /// Entry point that navigates or opens the main workspace panel.
+  case workspacePanel
+}
+
+enum WorkspaceSheetDecision: Equatable {
+  /// Proceed normally with the requested action.
+  case proceed
+  /// User is actively interacting with a foreground sheet inside Qiqiao; ignore the trigger.
+  case ignoreForForegroundSheet
+  /// A sheet is already open on the workspace panel; bring it to front instead of silently dropping or mutating tabs.
+  case revealExistingSheet
+}
+
+enum WorkspaceSheetPolicy {
+  static func decide(action: WorkspaceSheetAction, appActive: Bool, hasSheet: Bool) -> WorkspaceSheetDecision {
+    guard hasSheet else { return .proceed }
+    switch action {
+    case .floatingTool:
+      return appActive ? .ignoreForForegroundSheet : .proceed
+    case .workspacePanel:
+      return .revealExistingSheet
+    }
+  }
+}
+
 @MainActor final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate {
   private let banner = WakeBanner()
   let floats = FloatingShelves()
@@ -108,6 +136,18 @@ final class Popup: NSPanel {
 
   private var readyForImages = false
   private var launchImage: URL?
+  private var barDisplayRecovery: Task<Void, Never>?
+
+  private func sheetDecision(for action: WorkspaceSheetAction) -> WorkspaceSheetDecision {
+    WorkspaceSheetPolicy.decide(action: action, appActive: NSApp.isActive, hasSheet: panel.attachedSheet != nil)
+  }
+
+  private func revealActiveSheetIfPresent() -> Bool {
+    guard sheetDecision(for: .workspacePanel) == .revealExistingSheet else { return false }
+    show()
+    panel.attachedSheet?.makeKeyAndOrderFront(nil)
+    return true
+  }
 
   func application(_ application: NSApplication, open urls: [URL]) {
     guard urls.count == 1, let file = urls.first, file.isFileURL else {
@@ -124,7 +164,7 @@ final class Popup: NSPanel {
   }
 
   @discardableResult fileprivate func openImage(_ file: URL) -> Bool {
-    guard !model.busy, model.editing == nil, panel.attachedSheet == nil,
+    guard !model.busy, model.editing == nil, sheetDecision(for: .floatingTool) == .proceed,
       !model.clipMigration.busy, !model.cycleProfile.busy, NSApp.modalWindow == nil
     else {
       toolNotice.notice("请先完成当前操作，再打开图片")
@@ -357,7 +397,7 @@ final class Popup: NSPanel {
       case .findBar: searchStrip()
       case .bar: toggleBarPresentation()
       case .paste:
-        guard panel.attachedSheet == nil else { return }
+        if revealActiveSheetIfPresent() { return }
         if onClipboard {
           // Re-selecting this page would reset its privacy editor and preview.
           if !panel.isVisible || panel.isMiniaturized || backgroundWorkspace {
@@ -1209,7 +1249,10 @@ final class Popup: NSPanel {
     model.shortcut.restore(firstLaunchDefaults: true)
     menuShot.start(ready: { [weak self] statusMenu in
       guard let self else { return false }
-      return (statusMenu || (panel.isVisible && NSApp.isActive)) && panel.attachedSheet == nil
+      let allowedBySheet = statusMenu
+        ? self.sheetDecision(for: .floatingTool) == .proceed
+        : self.panel.attachedSheet == nil
+      return (statusMenu || (panel.isVisible && NSApp.isActive)) && allowedBySheet
         && !model.busy && model.editing == nil && NSApp.modalWindow == nil
         && model.shortcut.bindings[.area] != nil
     }, deliver: { [weak self] still in
@@ -1228,7 +1271,7 @@ final class Popup: NSPanel {
     model.divider.changed = { [weak self] in
       self?.refreshPowerStatus()
     }
-    model.divider.didCollapse = { [weak self] in self?.scheduleVisibleOrderCheck() }
+    model.divider.didCollapse = nil
     model.divider.anchor = item
     model.divider.replaceAnchor = { [weak self] replacement in
       guard let self else { return }
@@ -1271,8 +1314,15 @@ final class Popup: NSPanel {
         guard self.statusReachable else { return }
       }
       model.divider.restoreAtLaunch()
-      if model.divider.mode != .collapsed { scheduleVisibleOrderCheck() }
     }
+    #if !QIQIAO_STORE
+      #if !PREVIEW_FIXTURES
+        LogiButtonCoordinator.shared.bindAppHooks(
+          quickAction: { [weak self] action in self?.model.shortcut.invoke?(action) },
+          notice: { [weak self] text in self?.toolNotice.notice(text) }
+        )
+      #endif
+    #endif
     NSWorkspace.shared.notificationCenter.addObserver(
       self, selector: #selector(changedApp(_:)),
       name: NSWorkspace.didActivateApplicationNotification, object: nil)
@@ -1286,9 +1336,14 @@ final class Popup: NSPanel {
         guard let self else { return }
         // Input utilities often have no Dock icon and no regular launch notification.
         let wheel = model.wheel
-        if wheel.enabled || wheel.buttons.enabled || wheel.waitingForMouseTool {
+        if wheel.enabled || wheel.buttons.enabled || wheel.waitingForMouseTool || wheel.waitingButtonsForMouseTool {
           wheel.reconcileMouseTool()
         }
+        #if !QIQIAO_STORE
+          #if !PREVIEW_FIXTURES
+            LogiButtonCoordinator.shared.reconcile()
+          #endif
+        #endif
         // LSUIElement launches need to update the allowlist even with settings closed.
         guard (panel.isVisible && model.tab == .bar && model.observingCatalog)
           || (model.divider.compact && model.divider.applicationMode && model.divider.mode != .off)
@@ -1305,7 +1360,6 @@ final class Popup: NSPanel {
           refreshCatalog()
         } else {
           model.divider.refreshVisibility()
-          scheduleVisibleOrderCheck()
         }
       }
     }
@@ -1330,6 +1384,7 @@ final class Popup: NSPanel {
       #if !PREVIEW_FIXTURES
         FirstUse.shared.onStart = { [weak self] in self?.openStatusSettings() }
         FirstUse.shared.offer()
+        Task { [weak self] in await self?.model.pins.restoreSavedPins() }
       #endif
       // AppKit may attach the button window one run loop after registration.
       startupCheck = Task { [weak self] in
@@ -1369,7 +1424,7 @@ final class Popup: NSPanel {
       }
       if !model.barStrip.pinned { model.barStrip.close() }
       model.divider.recheck()
-      if model.divider.automaticExpansion { alignBoundary() }
+      model.divider.refreshVisibility()
     } else if model.divider.mode == .collapsed {
       model.divider.expand(automatic: false)
     }
@@ -1412,24 +1467,16 @@ final class Popup: NSPanel {
   @objc private func recheckBarAccess() {
     guard model.tab == .bar, model.catalog.isBar, panel.isVisible else { return }
     model.catalog.refreshBarAccessIfNeeded()
-    scheduleVisibleOrderCheck()
   }
 
   private var visibleOrderCheck: Task<Void, Never>?
   private func scheduleVisibleOrderCheck() {
     visibleOrderCheck?.cancel()
-    guard model.divider.compact, !AppEnvironment.sandboxed else { return }
-    visibleOrderCheck = Task { [weak self] in
-      do { try await Task.sleep(for: .milliseconds(950)) } catch { return }
-      guard let self, !Task.isCancelled, statusReachable,
-        NSWorkspace.shared.frontmostApplication?.bundleIdentifier != "com.apple.loginwindow" else { return }
-      model.restoreVisibleOrder()
-    }
+    visibleOrderCheck = nil
   }
 
   @objc func refreshCatalog() {
     model.divider.refreshVisibility()
-    scheduleVisibleOrderCheck()
     model.barStrip.changed()
     model.divider.recheck()
     clearPreview()
@@ -1539,7 +1586,9 @@ final class Popup: NSPanel {
   }
 
   func openClipboard(_ action: QuickAction) {
-    guard panel.attachedSheet == nil, !model.clipMigration.busy else { return }
+    // Allow global clipboard shortcuts from other apps even when a background settings sheet
+    // is open on the workspace panel; only defer during active migration or a foreground sheet.
+    guard !model.clipMigration.busy, sheetDecision(for: .floatingTool) == .proceed else { return }
     let advance = action == .advanceStack
     if advance && (model.historyStorage.restoring || !PasteTarget.sessionActive) { return }
     let queue = action != .pasteList
@@ -1551,15 +1600,18 @@ final class Popup: NSPanel {
     let target = copyOnly ? nil : capturePasteTarget(.picker)
     if !clipPicker.switchMode(queue: queue, target: target, focus: !advance) {
       clipPicker.present(model, target: target, queue: queue) { [weak self] in
-        self?.model.configure(.paste)
-        self?.show()
+        guard let self else { return }
+        if self.revealActiveSheetIfPresent() { return }
+        self.model.configure(.paste)
+        self.show()
       }
     }
     if advance { clipPicker.advance() }
   }
 
   func showControls(_ module: Module) {
-    guard !model.busy, model.editing == nil, NSApp.modalWindow == nil, panel.attachedSheet == nil else { return }
+    guard !model.busy, model.editing == nil, NSApp.modalWindow == nil else { return }
+    if revealActiveSheetIfPresent() { return }
     if model.tab != module || !model.configuring || !model.query.isEmpty { model.configure(module) }
     show()
   }
@@ -1567,6 +1619,54 @@ final class Popup: NSPanel {
   private func togglePower() {
     if !model.togglePower() { showControls(.awake) }
   }
+  private func scheduleCompactDisplayRecovery() {
+    barDisplayRecovery?.cancel()
+    // If our status item is already reachable right away, reapply immediately to minimize flash.
+    if model.divider.compact && statusReachable
+      && model.divider.mode != .off && !model.divider.showingAllTemporarily
+      && (model.divider.mode == .collapsed || model.divider.hidingPrivate)
+    {
+      model.divider.recheck()
+      model.divider.refreshVisibility(force: true)
+    }
+    barDisplayRecovery = Task { [weak self] in
+      // Wait briefly for display geometry / ControlCenter to settle; only force-reapply again
+      // if statusReachable wasn't ready initially or if excluded icons are actually exposed on screen.
+      do { try await Task.sleep(for: .milliseconds(90)) } catch { return }
+      guard let self, !Task.isCancelled else { return }
+      let waitedForReachable = !self.statusReachable
+      for _ in 0..<12 where !self.statusReachable {
+        guard !Task.isCancelled else { return }
+        self.repairStatus()
+        do { try await Task.sleep(for: .milliseconds(90)) } catch { return }
+      }
+      guard !Task.isCancelled, self.model.divider.compact else { return }
+      if self.statusReachable {
+        self.model.divider.recheck()
+        let shouldHide = self.model.divider.mode != .off && !self.model.divider.showingAllTemporarily
+          && (self.model.divider.mode == .collapsed || self.model.divider.hidingPrivate)
+        if shouldHide && (waitedForReachable || self.model.divider.hasExposedHiddenItems) {
+          self.model.divider.refreshVisibility(force: true)
+        }
+        // Secondary settle check: only intervene if ControlCenter re-exposed any hidden icons,
+        // avoiding any unnecessary second flash when hiding already held.
+        for delay in [250, 600] {
+          do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+          guard !Task.isCancelled, self.model.divider.compact, self.statusReachable,
+            self.model.divider.mode != .off, !self.model.divider.showingAllTemporarily,
+            self.model.divider.mode == .collapsed || self.model.divider.hidingPrivate
+          else { return }
+          if self.model.divider.hasExposedHiddenItems {
+            self.model.divider.refreshVisibility(force: true)
+          }
+        }
+      } else if !self.model.divider.showingAllTemporarily {
+        // Only fall back to expanding if Qiqiao's own status icon remains unreachable after settling.
+        self.model.divider.expand(automatic: false)
+      }
+    }
+  }
+
   @objc func restoreBar() {
     model.wheel.displaysChanged()
     if panel.isVisible { recoverWorkspaceFrame() }
@@ -1578,12 +1678,14 @@ final class Popup: NSPanel {
     model.expireHistory()
     model.power.reconcile()
     repairStatus()
-    // A screen configuration notification can also arrive during launch.
-    // Only the legacy spacer depends on the previous screen geometry.
-    if model.divider.compact && statusReachable {
-      model.divider.recheck()
-      model.divider.refreshVisibility()
-      if model.divider.automaticExpansion { alignBoundary() }
+    // A screen configuration notification can arrive while display geometry is still settling.
+    // On macOS 27 compact mode, wait for the status item to settle and force-reapply visibility
+    // rather than immediately expanding all managed icons.
+    if model.divider.compact {
+      if statusReachable {
+        model.divider.recheck()
+      }
+      scheduleCompactDisplayRecovery()
     } else if model.divider.showingAllTemporarily {
       model.divider.recheck()
     } else {
@@ -1591,17 +1693,27 @@ final class Popup: NSPanel {
     }
   }
   @objc private func boundaryChanged(_ notification: Notification) {
-    if model.wheel.waitingForMouseTool {
+    if model.wheel.waitingForMouseTool || model.wheel.waitingButtonsForMouseTool {
       model.wheel.reconcileMouseTool()
     }
-    scheduleVisibleOrderCheck()
+    #if !QIQIAO_STORE
+      #if !PREVIEW_FIXTURES
+        LogiButtonCoordinator.shared.reconcile()
+      #endif
+    #endif
+    if model.divider.compact && model.divider.applicationMode && model.divider.mode != .off {
+      if notification.name == NSWorkspace.screensDidWakeNotification
+        || notification.name == NSWorkspace.sessionDidBecomeActiveNotification
+      {
+        scheduleCompactDisplayRecovery()
+      } else {
+        model.divider.refreshVisibility()
+      }
+    }
   }
 
   private func alignBoundary() {
-    guard model.divider.compact, model.divider.applicationMode, model.divider.mode == .expanded,
-      let rules = model.divider.visibilityRules?(), !rules.normal.isEmpty || !rules.hidden.isEmpty
-    else { return }
-    model.arrangeStatusItems(onReveal: true)
+    model.arrangeStatusItems(trigger: .routineReveal)
   }
   @objc func appStarted(_ n: Notification) {
     if InputConflict.menuBar.matches((n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier), model.divider.mode != .off
@@ -1663,6 +1775,7 @@ final class Popup: NSPanel {
   private var workspaceDetached = false
   private func showUpdateSettings() {
     guard !model.busy, model.editing == nil else { return }
+    if revealActiveSheetIfPresent() { return }
     model.openUpdate()
     show()
   }
@@ -1883,6 +1996,11 @@ final class Popup: NSPanel {
     EditorPreview.shared.close()
     dragMonitor.stop()
     floats.retain([])
+    #if !QIQIAO_STORE
+      #if !PREVIEW_FIXTURES
+        LogiButtonCoordinator.shared.stop()
+      #endif
+    #endif
     model.stop()
     ShelfScratch.cleanSession()
     ShelfPromiseDirectory.cleanSession()
@@ -1890,6 +2008,7 @@ final class Popup: NSPanel {
   }
   private func openBarSection(_ destination: BarSection?) {
     guard !model.busy, model.editing == nil, NSApp.modalWindow == nil else { return }
+    if revealActiveSheetIfPresent() { return }
     let c = model.catalog
     if model.tab != .bar || !model.browsingCatalog { model.select(.bar) }
     show()
@@ -1899,7 +2018,8 @@ final class Popup: NSPanel {
   }
 
   private func showBarArrangement() {
-    guard !model.busy, model.editing == nil, NSApp.modalWindow == nil, panel.attachedSheet == nil else { return }
+    guard !model.busy, model.editing == nil, NSApp.modalWindow == nil else { return }
+    if revealActiveSheetIfPresent() { return }
     model.configure(.bar)
     show()
   }
@@ -1914,14 +2034,15 @@ final class Popup: NSPanel {
     let strip = model.barStrip
     if strip.visible { strip.close(); return }
     guard !model.busy, model.editing == nil, NSApp.modalWindow == nil,
-      panel.attachedSheet == nil else { return }
+      sheetDecision(for: .floatingTool) == .proceed else { return }
     guard strip.allowed else { showBarArrangement(); return }
     strip.present(reduced: model.reduced, collapsedOnly: collapsedOnly,
       anchor: collapsedOnly ? status?.button?.window?.frame : nil)
   }
 
   private func searchStrip() {
-    guard !model.busy, model.editing == nil, NSApp.modalWindow == nil, panel.attachedSheet == nil else { return }
+    guard !model.busy, model.editing == nil, NSApp.modalWindow == nil,
+      sheetDecision(for: .floatingTool) == .proceed else { return }
     guard model.barStrip.allowed else { findBar(); return }
     if model.barStrip.collapsedOnly { model.barStrip.close() }
     model.barStrip.beginSearch(reduced: model.reduced)
@@ -1929,6 +2050,7 @@ final class Popup: NSPanel {
 
   private func findBar() {
     guard !model.busy, model.editing == nil, NSApp.modalWindow == nil else { return }
+    if revealActiveSheetIfPresent() { return }
     model.select(.bar)
     show()
     model.catalog.barSearchFocus = UUID()
@@ -1994,6 +2116,27 @@ final class Popup: NSPanel {
     }
     menu.addItem(screen)
     addCommand(.duration, to: menu, icon: "clock", shortcut: .awake)
+    if model.pins.count > 0 || model.pins.restoreOnLaunch {
+      menu.addItem(.separator())
+      if model.pins.clickThroughCount > 0 {
+        let recover = menu.addItem(
+          withTitle: "找回穿透贴图（\(model.pins.clickThroughCount) 张）",
+          action: #selector(recoverClickThroughPins), keyEquivalent: "")
+        recover.target = self
+      }
+      if model.pins.count > 0 {
+        let toggle = menu.addItem(
+          withTitle: model.pins.hiddenAll ? "恢复全部贴图（\(model.pins.count) 张）" : "隐藏全部贴图（\(model.pins.count) 张）",
+          action: #selector(toggleAllPins), keyEquivalent: "")
+        toggle.target = self
+        let closeAll = menu.addItem(withTitle: "关闭全部贴图", action: #selector(closeAllPins), keyEquivalent: "")
+        closeAll.target = self
+      }
+      let persist = menu.addItem(
+        withTitle: "重启后恢复贴图", action: #selector(togglePinPersistence), keyEquivalent: "")
+      persist.target = self
+      persist.state = model.pins.restoreOnLaunch ? .on : .off
+    }
     menu.addItem(.separator())
     if model.updater.hasAvailableUpdate, let candidate = model.updater.actionableCandidate {
       let item = addCommand(.update, to: menu, icon: "arrow.down.circle")
@@ -2032,7 +2175,22 @@ final class Popup: NSPanel {
     }
   }
 
+  @objc private func recoverClickThroughPins() {
+    model.pins.restoreClickThroughAll()
+    model.say("已恢复全部穿透贴图")
+  }
+  @objc private func toggleAllPins() {
+    model.pins.toggleHideAll()
+  }
+  @objc private func closeAllPins() {
+    model.pins.closeAll()
+  }
+  @objc private func togglePinPersistence() {
+    model.pins.restoreOnLaunch.toggle()
+    model.say(model.pins.restoreOnLaunch ? "已开启重启恢复贴图" : "已关闭重启恢复，并清理恢复数据")
+  }
   @objc func toggle() {
+    barDisplayRecovery?.cancel()
     switcher.cancel()
     let event = NSApp.currentEvent
     // MenuBarAgent can deliver an accessibility press without a mouse-up event.
@@ -2104,8 +2262,8 @@ final class Popup: NSPanel {
   }
 
   func openStatusSettings() {
-    guard !isTerminating, !model.busy, model.editing == nil, NSApp.modalWindow == nil,
-      panel.attachedSheet == nil else { return }
+    guard !isTerminating, !model.busy, model.editing == nil, NSApp.modalWindow == nil else { return }
+    if revealActiveSheetIfPresent() { return }
     let previous = NSWorkspace.shared.frontmostApplication?.processIdentifier
     let started = ProcessInfo.processInfo.systemUptime
     showBarArrangement()

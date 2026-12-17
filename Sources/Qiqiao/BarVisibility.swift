@@ -167,14 +167,37 @@ struct BarVisibilityPlan: Equatable {
       current = nil
     }
 
+    /// Returns true if any status item belonging to an excluded app in the active plan
+    /// is currently visible on screen (e.g. exposed after display hot-plug or wake).
+    var hasExposedExcludedItems: Bool {
+      guard let activePlan = plan, !activePlan.excluded.isEmpty else { return false }
+      let levels = [CGWindowLevelForKey(.statusWindow), CGWindowLevelForKey(.mainMenuWindow)]
+      for row in WindowSurface.onScreenRows() {
+        guard let layer = row[kCGWindowLayer as String] as? Int32, levels.contains(layer),
+          let pid = row[kCGWindowOwnerPID as String] as? pid_t, pid != getpid(),
+          let raw = row[kCGWindowBounds as String] as? NSDictionary,
+          let frame = CGRect(dictionaryRepresentation: raw), (8...240).contains(frame.width),
+          (12...60).contains(frame.height),
+          let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
+          let id = app.bundleIdentifier?.lowercased()
+        else { continue }
+        if activePlan.excluded.contains(id) { return true }
+      }
+      return false
+    }
+
+    static func shouldReapply(next: BarVisibilityPlan, current: BarVisibilityPlan?, force: Bool) -> Bool {
+      force || next != current
+    }
+
     // This non-public interface is isolated to the opt-in local macOS 27 build.
     // Check the complete ABI before calling. A change or a missing reply fails open.
-    func apply(_ next: BarVisibilityPlan, failed: @escaping @MainActor () -> Void) -> Bool {
+    func apply(_ next: BarVisibilityPlan, force: Bool = false, failed: @escaping @MainActor () -> Void) -> Bool {
       if !next.hasTargets {
         clear()
         return true
       }
-      if next == plan {
+      if !Self.shouldReapply(next: next, current: plan, force: force) {
         // Even with an unchanged allowlist a pinned process can exit or relaunch.
         if deadline == nil { reconcile(next) }
         return true
@@ -206,6 +229,17 @@ struct BarVisibilityPlan: Equatable {
           next.allowed.sorted() as NSArray)?.takeRetainedValue()
       else { return false }
       guard let before = protectedCounts(next) else { return false }
+      let screenCount = NSScreen.screens.count
+      if force {
+        // Display hot-plug/unplug or wake can cause ControlCenter to drop the visual effect
+        // of an active assertion without invalidating it. Tear down the stale assertion first
+        // so MenuBarClientCore performs a genuine inactive->active transition.
+        release(previous)
+        previous = nil
+        release(current)
+        current = nil
+        plan = nil
+      }
       let token = assertion.init()
       audit?.cancel()
       let id = UUID()
@@ -237,6 +271,9 @@ struct BarVisibilityPlan: Equatable {
               for delay in [150, 350, 600] {
                 do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
                 guard let self, !Task.isCancelled, self.plan == next else { return }
+                // Display hot-plug/unplug changes per-app status window counts across screens;
+                // do not falsely treat a removed screen's duplicate status window as a hidden app.
+                guard NSScreen.screens.count == screenCount else { return }
                 guard let after = self.protectedCounts(next) else {
                   self.clear()
                   failed()
@@ -260,8 +297,9 @@ struct BarVisibilityPlan: Equatable {
       return true
     }
   #else
+    var hasExposedExcludedItems: Bool { false }
     func clear() {}
-    func apply(_ next: BarVisibilityPlan, failed: @escaping @MainActor () -> Void) -> Bool { false }
+    func apply(_ next: BarVisibilityPlan, force: Bool = false, failed: @escaping @MainActor () -> Void) -> Bool { false }
   #endif
 }
 

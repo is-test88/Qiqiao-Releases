@@ -28,6 +28,7 @@ struct ClipCard: View {
   let pin: () -> Void
   var shortcutNumber: Int? = nil
   var picker: PickerSession?
+  var searchQuery: String = ""
 
   enum Kind {
     case image
@@ -119,6 +120,11 @@ struct ClipCard: View {
             .font(.caption).foregroundStyle(Color.clayCaption).lineLimit(1)
           Spacer()
           action("eye", "预览", preview)
+          if case .image = kind, model.imageText(for: item) != nil {
+            action("text.viewfinder", "复制图中文字") {
+              model.copyImageText(item)
+            }
+          }
           action("doc.on.doc", "复制到剪贴板") {
             model.copy(item)
           }
@@ -227,13 +233,38 @@ struct ClipCard: View {
       .help(title).accessibilityLabel(title + "，" + String(item.title.prefix(24)))
   }
 
+  @ViewBuilder private var imageSummary: some View {
+    let activeQuery = searchQuery.isEmpty ? (picker?.query ?? "") : searchQuery
+    let matchedExcerpt = model.imageTextSnippet(for: item, query: activeQuery)
+    let minH: CGFloat = picker != nil ? 36 : (matchedExcerpt == nil ? 102 : 76)
+    let maxH: CGFloat = matchedExcerpt == nil ? 184 : 144
+    VStack(alignment: .leading, spacing: 5) {
+      ClipThumbnail(item: item, pixels: picker == nil ? 400 : 320)
+        .frame(width: 170)
+        .frame(minHeight: minH, maxHeight: maxH)
+        .clipShape(RoundedRectangle(cornerRadius: 7))
+      if let matchedExcerpt {
+        HStack(spacing: 4) {
+          Image(systemName: "text.viewfinder")
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(Color.studioAccent)
+          Text(verbatim: matchedExcerpt)
+            .font(.system(size: 11))
+            .foregroundStyle(Color.studioInk)
+            .lineLimit(2)
+            .truncationMode(.tail)
+        }
+        .padding(.horizontal, 6).padding(.vertical, 3)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.studioAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 6))
+      }
+    }
+  }
+
   @ViewBuilder private func summary(_ kind: Kind) -> some View {
     switch kind {
     case .image:
-      ClipThumbnail(item: item, pixels: picker == nil ? 400 : 320)
-        .frame(width: 170)
-        .frame(minHeight: picker != nil ? 36 : 102, maxHeight: 184)
-        .clipShape(RoundedRectangle(cornerRadius: 7))
+      imageSummary
     case .color(let value, let native):
       if picker == nil {
         VStack(alignment: .leading, spacing: 6) {

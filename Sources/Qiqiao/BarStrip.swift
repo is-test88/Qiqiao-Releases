@@ -25,7 +25,10 @@ import SwiftUI
         DesktopAccess.resolve(sandboxed: AppEnvironment.sandboxed, authorized: AXIsProcessTrusted())
       }, scan: { await desktop.scan($0, bar: true) },
       valid: { BarStrip.instance($0) != nil },
-      iconSource: desktop, activate: { BarStrip.instance($0)?.activate() == true },
+      iconSource: desktop, activate: {
+        guard let app = BarStrip.instance($0) else { return false }
+        return WindowActivation.activateApplication(app, appOnly: true)
+      },
       press: { await desktop.perform($0, bar: true, input: nil) })
     }
   }

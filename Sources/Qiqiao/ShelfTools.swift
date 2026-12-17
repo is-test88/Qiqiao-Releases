@@ -21,7 +21,42 @@ extension Shelf {
     return selection.isEmpty ? available : available.filter { selection.contains($0) }
   }
 }
+enum ShelfItemDisposition: Equatable, Sendable {
+  case original
+  case ephemeral
+  case savedCopy
+
+  var badge: String {
+    switch self {
+    case .original: "原件"
+    case .ephemeral: "仅本次"
+    case .savedCopy: "已保存副本"
+    }
+  }
+
+  static func resolve(url: URL, access: ShelfAccess?, persistsContent: Bool) -> Self {
+    if access?.isPromised == true || ShelfLink.referencesPromise(url) {
+      return .ephemeral
+    }
+    if access?.content != nil {
+      return persistsContent ? .savedCopy : .ephemeral
+    }
+    if ShelfScratch.isTemporary(url) {
+      return .ephemeral
+    }
+    return .original
+  }
+}
+
 @MainActor enum ShelfCopy {
+  static func requiresSaveBeforePath(_ urls: [URL], accesses: [URL: ShelfAccess]) -> Bool {
+    urls.contains { url in
+      let access = accesses[url] ?? accesses[url.standardizedFileURL]
+      return access?.isPromised == true || access?.content != nil
+        || ShelfScratch.isTemporary(url) || ShelfLink.referencesPromise(url)
+    }
+  }
+
   static func write(_ urls: [URL], paths: Bool, to board: NSPasteboard) throws -> Int {
     guard !urls.isEmpty,
       urls.allSatisfy({ $0.isFileURL && FileManager.default.fileExists(atPath: $0.path) })
@@ -698,12 +733,20 @@ struct ShelfBrowser: View {
       }
     } else {
       let active = selected.contains(url)
+      let persistsContent = model.shelfStorage.enabled && model.shelfStorage.includesContent
+      let disposition = ShelfItemDisposition.resolve(
+        url: url, access: model.shelf.accesses[url], persistsContent: persistsContent)
       let hint: String =
-        promised
-        ? title + " · 仅本次可用，请拖到访达或用「复制到…」导出"
-        : content == nil ? url.path : title + " · 拖出原内容。临时文件在移出或退出后可能失效"
-      let label: String = promised ? title + "，仅本次可用，需导出" : title
-      let tile = tileLabel(url, content: content, title: title, promised: promised, active: active)
+        switch disposition {
+        case .ephemeral:
+          title + " · 仅本次可用，请拖到访达或用「复制到…」保存持久副本"
+        case .savedCopy:
+          title + " · 已随架保存副本，重启仍可读；需要长期文件路径请先「复制到…」"
+        case .original:
+          url.path + " · 磁盘原件引用"
+        }
+      let label: String = "\(title)，\(disposition.badge)"
+      let tile = tileLabel(url, content: content, title: title, disposition: disposition, active: active)
       Group {
         if content == nil && !promised {
           let targets = active ? files : [url]
@@ -743,7 +786,7 @@ struct ShelfBrowser: View {
   }
 
   private func tileLabel(
-    _ url: URL, content: ShelfContent?, title: String, promised: Bool, active: Bool
+    _ url: URL, content: ShelfContent?, title: String, disposition: ShelfItemDisposition, active: Bool
   ) -> some View {
     let layout = list ? AnyLayout(HStackLayout()) : AnyLayout(VStackLayout())
     return layout {
@@ -754,13 +797,15 @@ struct ShelfBrowser: View {
           width: list ? 20 : 52, height: list ? 20 : 52)
       }
       Text(title).lineLimit(1).truncationMode(.middle)
-      if promised {
-        Text("仅本次 · 需导出")
-          .font(.caption.bold()).lineLimit(1).fixedSize().padding(.horizontal, 6).padding(
-            .vertical, 2
-          )
-          .background(Color.honey.opacity(0.22), in: Capsule())
-      }
+      Text(disposition.badge)
+        .font(.caption.bold()).lineLimit(1).fixedSize().padding(.horizontal, 6).padding(.vertical, 2)
+        .foregroundStyle(disposition == .ephemeral ? Color.studioAccent : Color.studioDetail)
+        .background(
+          (disposition == .ephemeral ? Color.honey.opacity(0.22)
+            : disposition == .savedCopy ? Color.studioAccent.opacity(0.12)
+            : Color.studioDetail.opacity(0.10)),
+          in: Capsule()
+        )
       if list {
         Spacer()
         if active { Image(systemName: "checkmark.circle.fill") }

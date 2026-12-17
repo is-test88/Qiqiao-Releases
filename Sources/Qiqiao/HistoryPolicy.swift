@@ -32,6 +32,52 @@ struct HistoryLifetime: RawRepresentable, Equatable, Sendable {
   }
 }
 
+enum ClipRecordingScope: String, CaseIterable, Equatable, Sendable {
+  case skipMarked
+  case allReadable
+
+  static let key = "history.recordingScope.v1"
+  static let confirmedKey = "history.recordingScopeConfirmed.v1"
+  private static let current = OSAllocatedUnfairLock(initialState: Self.skipMarked)
+  static var active: Self { current.withLock { $0 } }
+
+  var title: String {
+    switch self {
+    case .skipMarked: "跳过应用标记为私密或临时的内容"
+    case .allReadable: "记录所有可读取内容"
+    }
+  }
+
+  var summary: String {
+    switch self {
+    case .skipMarked: "由来源应用标记为私密、密码或临时的内容不会进入历史、缩略图或索引。"
+    case .allReadable: "记录系统允许读取的全部剪贴板内容，密码、验证码等也可能留在历史中。手动忽略的应用与暂停仍生效。"
+    }
+  }
+
+  static func load(_ defaults: UserDefaults) -> Self {
+    guard let raw = defaults.string(forKey: key), let value = Self(rawValue: raw) else {
+      return .skipMarked
+    }
+    return value
+  }
+
+  // Upgrading users already have existing clipboard behavior/preferences and
+  // retain `.skipMarked` without blocking; first-time users see a one-time choice.
+  static func isConfirmed(_ defaults: UserDefaults) -> Bool {
+    if defaults.bool(forKey: confirmedKey) || defaults.string(forKey: key) != nil {
+      return true
+    }
+    return defaults.object(forKey: HistoryLifetime.key) != nil
+      || defaults.object(forKey: "clipExcluded.v1") != nil
+      || defaults.object(forKey: "history.paused.v1") != nil
+  }
+
+  @MainActor static func install(_ scope: Self) {
+    current.withLock { $0 = scope }
+  }
+}
+
 struct ClipboardBehavior: View {
   @Bindable var model: Model
   @AppStorage(HistoryLifetime.copyKey) private var copyOnly = false
@@ -39,6 +85,7 @@ struct ClipboardBehavior: View {
   @State private var saved = HistoryLifetime.active
   @State private var lastDays = HistoryLifetime.month.rawValue
   @State private var confirmation = false
+  @State private var confirmingAllReadable = false
   let privacy: () -> Void
 
   private var blocked: Bool {
@@ -60,6 +107,8 @@ struct ClipboardBehavior: View {
         Button("忽略应用…", action: privacy)
         RecordingControl(model: model)
       }
+      Divider()
+      recordingScopeSection
       if !model.historyStorage.error.isEmpty || !model.historyStorage.enabled {
         if model.historyStorage.restoring {
           Text("正在载入历史…")
@@ -113,6 +162,55 @@ struct ClipboardBehavior: View {
       }
     }
   }
+  private var recordingScopeSection: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      HStack {
+        Text("记录范围").fontWeight(.medium)
+        Spacer()
+        if !model.recordingScopeConfirmed {
+          Text("请先选择").font(.callout).foregroundStyle(Color.studioAccent)
+        }
+      }
+      VStack(alignment: .leading, spacing: 6) {
+        ForEach(ClipRecordingScope.allCases, id: \.self) { option in
+          let selected = model.recordingScope == option && (model.recordingScopeConfirmed || option == .skipMarked)
+          Button {
+            if option == .allReadable && model.recordingScope != .allReadable {
+              confirmingAllReadable = true
+            } else {
+              model.setRecordingScope(option)
+            }
+          } label: {
+            HStack(spacing: 8) {
+              Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                .foregroundStyle(selected ? Color.studioAccent : Color.studioDetail)
+              Text(option.title)
+                .foregroundStyle(Color.studioInk)
+              Spacer()
+            }
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .background(
+              RoundedRectangle(cornerRadius: 8)
+                .fill(selected ? Color.studioAccent.opacity(0.08) : Color.studioPanel)
+            )
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .accessibilityAddTraits(selected ? .isSelected : [])
+        }
+      }
+      Text(model.recordingScope.summary)
+        .font(.callout)
+        .foregroundStyle(Color.studioDetail)
+    }
+    .alert("开启「记录所有可读取内容」？", isPresented: $confirmingAllReadable) {
+      Button("取消", role: .cancel) {}
+      Button("确认开启") { model.setRecordingScope(.allReadable) }
+    } message: {
+      Text("开启后，密码管理器、验证码工具等应用标记为私密或临时的内容也可能留在剪贴板历史中。手动忽略的应用、暂停记录、保留时间和清空仍会按你的设置执行。")
+    }
+  }
+
   private func finishAdjustment() {
     guard !blocked, draft != saved else { draft = saved; return }
     let now = Date.now

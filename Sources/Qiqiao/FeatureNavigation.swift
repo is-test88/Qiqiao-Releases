@@ -18,7 +18,7 @@ extension Feature {
     switch id {
     case "shot.timing": .capture
     case "shot.save": .saving
-    case "clip.keep": .retention
+    case "clip.keep", "clip.scope": .retention
     case "clip.behavior": .behavior
     case "bar.layout", "bar.save": .groups
     case "bar.mode": .mode

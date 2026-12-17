@@ -17,27 +17,40 @@ enum EditorExport {
   }
 
   @concurrent static func encode(
-    _ image: CGImage, marks: [Mark], options: ShelfImages
+    _ image: CGImage, marks: [Mark], style: EditorCanvasStyle = EditorCanvasStyle(),
+    options: ShelfImages
   ) async throws -> Data {
     try Task.checkCancellation()
-    if options.format == .png { return try await Flatten.png(image, marks: marks) }
+    let base: CGImage
+    if marks.isEmpty && !style.enabled {
+      if options.format == .png { return try await Flatten.png(image, marks: marks) }
+      base = image
+    } else {
+      guard let flattened = Flatten.image(image, marks: marks) else {
+        throw CocoaError(.fileWriteUnknown)
+      }
+      guard let styled = style.render(flattened) else {
+        throw CocoaError(.fileWriteUnknown)
+      }
+      if options.format == .png {
+        return try Flatten.encodePNG(styled)
+      }
+      base = styled
+    }
     guard (1...100).contains(options.quality) else { throw ShelfImages.Failure.configuration }
     // Composite and redact before any lossy compression. Never pass the original
     // source, embedded thumbnails or metadata to the destination encoder.
-    // An unmarked image can go directly into the fresh white-backed canvas.
-    // Keep the same pixel limit even when skipping the intermediate RGBA copy.
-    guard image.height > 0, image.width > 0, image.width <= 50_000_000 / image.height,
-      let flat = marks.isEmpty ? image : Flatten.image(image, marks: marks),
+    guard base.height > 0, base.width > 0, base.width <= 50_000_000 / base.height,
       let space = CGColorSpace(name: CGColorSpace.sRGB),
       let opaque = CGContext(
-        data: nil, width: flat.width, height: flat.height, bitsPerComponent: 8,
+        data: nil, width: base.width, height: base.height, bitsPerComponent: 8,
         bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
     else { throw CocoaError(.fileWriteUnknown) }
     try Task.checkCancellation()
-    let bounds = CGRect(x: 0, y: 0, width: flat.width, height: flat.height)
+    let bounds = CGRect(x: 0, y: 0, width: base.width, height: base.height)
     opaque.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
     opaque.fill(bounds)
-    opaque.draw(flat, in: bounds)
+    opaque.draw(base, in: bounds)
     let buffer = NSMutableData()
     guard let output = opaque.makeImage(),
       let destination = CGImageDestinationCreateWithData(

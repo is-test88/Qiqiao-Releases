@@ -4,7 +4,7 @@
 
 **七件工具，一个入口。**
 
-**[下载七巧 1.0.2 DMG](https://qiqiao-azx.pages.dev/updates/335/Qiqiao-1.0.2-universal.dmg)** / [首次安装图解](#install-help) / [ZIP](https://qiqiao-azx.pages.dev/updates/335/Qiqiao-1.0.2-universal.zip) / [下载《别停》高清版 / 1080p / 60 帧](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.0-309/Qiqiao.mp4) / [轻量版 / 720p](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.0-309/Qiqiao-720p.mp4) / [动图速览](assets/overview.gif?v=pulse)
+**[下载七巧 1.0.3 DMG](https://qiqiao-azx.pages.dev/updates/340/Qiqiao-1.0.3-universal.dmg)** / [首次安装图解](#install-help) / [ZIP](https://qiqiao-azx.pages.dev/updates/340/Qiqiao-1.0.3-universal.zip) / [下载《别停》高清版 / 1080p / 60 帧](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.0-309/Qiqiao.mp4) / [轻量版 / 720p](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.0-309/Qiqiao-720p.mp4) / [动图速览](assets/overview.gif?v=pulse)
 
 一张海报，两份附件，五扇窗口。你只是想约朋友去海边。
 
@@ -138,13 +138,13 @@
 
 ## 开始使用
 
-[七巧官网](https://qiqiao-azx.pages.dev/) / [1.0.2 正式版（构建 335）发布说明](https://qiqiao-azx.pages.dev/updates/335/release.txt) / [GitHub 仓库](https://github.com/is-test88/Qiqiao-Releases) / [Gitee 仓库](https://gitee.com/fantasy0114/Qiqiao-Releases)
+[七巧官网](https://qiqiao-azx.pages.dev/) / [1.0.3 正式版（构建 340）发布说明](https://qiqiao-azx.pages.dev/updates/340/release.txt) / [GitHub 仓库](https://github.com/is-test88/Qiqiao-Releases) / [Gitee 仓库](https://gitee.com/fantasy0114/Qiqiao-Releases)
 
 ![把七巧拖到应用程序](assets/installer.png)
 
-**检查更新**　构建 310 及更早版本仍使用旧站。如果没有检测到新版，请从[新官网](https://qiqiao-azx.pages.dev/#download)下载，退出七巧后再替换。从七巧菜单打开「软件更新」，点「检查更新」。构建 310 起，安装包按系统地区优先从 Gitee 或 GitHub 下载，失败时自动切换线路。自动检查只提醒，下载由你决定。若提示无法确认签名一致，请核对来源和 SHA-256。点「保存到下载」后，再退出七巧并手动替换。构建 298 请在退出前先将新版复制到「下载」。旧版若无法连接 GitHub，可先[直接下载 ZIP](https://qiqiao-azx.pages.dev/updates/335/Qiqiao-1.0.2-universal.zip)。
+**检查更新**　构建 310 及更早版本仍使用旧站。如果没有检测到新版，请从[新官网](https://qiqiao-azx.pages.dev/#download)下载，退出七巧后再替换。从七巧菜单打开「软件更新」，点「检查更新」。构建 310 起，安装包按系统地区优先从 Gitee 或 GitHub 下载，失败时自动切换线路。自动检查只提醒，下载由你决定。若提示无法确认签名一致，请核对来源和 SHA-256。点「保存到下载」后，再退出七巧并手动替换。构建 298 请在退出前先将新版复制到「下载」。旧版若无法连接 GitHub，可先[直接下载 ZIP](https://qiqiao-azx.pages.dev/updates/340/Qiqiao-1.0.3-universal.zip)。
 
-**签名与安装**　七巧未经 Apple Developer ID 签名或公证，macOS 可能阻止首次打开。构建 335 采用固定自签名证书。从旧版切换时，可能需要在「隐私与安全性」中重新授权一次。你可以从下方源码自行构建。请保留系统安全设置。
+**签名与安装**　七巧未经 Apple Developer ID 签名或公证，macOS 可能阻止首次打开。构建 340 采用固定自签名证书。从旧版切换时，可能需要在「隐私与安全性」中重新授权一次。你可以从下方源码自行构建。请保留系统安全设置。
 
 **首次运行**　公开版使用独立的应用标识，不会自动读取开发版的数据。已有内部版本的用户请先导出剪贴板备份，退出旧版，再打开新版导入。暂存架请先保存需要的文件和内容。
 
@@ -259,19 +259,21 @@ python3 -B scripts/package-release.py --local dist/七巧.app
 如需生成带纸飞机背景的 DMG，请在独立 Python 环境安装 `dmgbuild==2.0.0`，在仓库根目录执行以下命令。官方打包时省略 `-D local=1`。
 
 ```sh
-dmgbuild -D local=1 -s scripts/dmg-settings.py "七巧 1.0.2" dist/Qiqiao-1.0.2-universal.dmg
+dmgbuild -D local=1 -s scripts/dmg-settings.py "七巧 1.0.3" dist/Qiqiao-1.0.3-universal.dmg
 ```
 
 下载 DMG 或 ZIP 和对应的 `.sha256` 文件，放在同一目录下，可以用以下命令核对文件完整性。
 
 ```sh
-shasum -a 256 -c Qiqiao-1.0.2-universal.dmg.sha256
+shasum -a 256 -c Qiqiao-1.0.3-universal.dmg.sha256
 # 如果下载的是 ZIP，改用下面一行
-shasum -a 256 -c Qiqiao-1.0.2-universal.zip.sha256
+shasum -a 256 -c Qiqiao-1.0.3-universal.zip.sha256
 ```
 
-## 许可与隐私
+## 许可、致谢与隐私
 
 七巧源代码使用 [MIT 许可](Store/Release-LICENSE)。标题字体为经过子集化处理的字体，适用 [SIL Open Font License 1.1](Store/QiqiaoTitle-OFL.txt)。仓库中的演示视频、音乐和宣传图片不在代码许可范围内。
+
+- **开源致谢**：感谢 [OpenLogi](https://github.com/AprilNEA/OpenLogi)（MIT / Apache-2.0 双许可）。七巧「我的鼠标」原生 HID++ 硬件直控流程与可视化按键自定义交互受 OpenLogi 启发，代码与矢量图示均由七巧以原生 Swift 独立实现，未使用 OpenLogi 的品牌标识与视觉素材。
 
 [隐私说明](Store/Privacy.txt) / 文件拖入暂存架后不会自动上传。你确认云分享时，所选服务会接收文件。使用外部工具读取剪贴板前，请先确认授权范围。第三方硬件和服务名称仅用于说明兼容性，七巧与相关厂商没有隶属关系。

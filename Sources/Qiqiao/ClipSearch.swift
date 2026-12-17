@@ -211,8 +211,17 @@ actor ClipSearch {
     let pinned: Int
   }
   private var recent: [Matches] = []
+  private var imageTexts: [UUID: String] = [:]
   private var version: Int?
   private var latest = -1
+
+  func updateImageTexts(_ texts: [UUID: String], generation: Int) {
+    guard generation >= latest else { return }
+    guard imageTexts != texts else { return }
+    imageTexts = texts
+    recent.removeAll()
+    version = nil
+  }
   private static func fold(_ text: String) -> String {
     text.folding(
       options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
@@ -239,9 +248,14 @@ actor ClipSearch {
     }
     return words + suffix
   }
-  private static func document(_ clip: Clip, forms: inout [String: String]) -> Document {
+  private static func document(
+    _ clip: Clip, imageText: String?, forms: inout [String: String]
+  ) -> Document {
     var fields = [clip.title, clip.source]
     if let name = clip.nickname { fields.append(name) }
+    if let imageText, !imageText.isEmpty {
+      fields.append(String(imageText.prefix(4096)))
+    }
     var available = 4096
     var overflow = [LongField]()
     for part in clip.parts {
@@ -291,15 +305,16 @@ actor ClipSearch {
 
   // Concurrent Mandarin transforms slow down histories with unique Chinese
   // phrases. Keep a single background pass with a bounded per-build cache.
-  @concurrent private static func build(_ entries: [Clip]) async
-    -> Snapshot?
-  {
+  @concurrent private static func build(
+    _ entries: [Clip], imageTexts: [UUID: String]
+  ) async -> Snapshot? {
     var rows = [Document]()
     rows.reserveCapacity(entries.count)
     var forms: [String: String] = [:]
     for clip in entries {
       guard !Task.isCancelled else { return nil }
-      rows.append(autoreleasepool { document(clip, forms: &forms) })
+      let ocr = imageTexts[clip.id]
+      rows.append(autoreleasepool { document(clip, imageText: ocr, forms: &forms) })
     }
     guard !Task.isCancelled, rows.count == entries.count else { return nil }
     var result = Snapshot(rows: rows, sources: Set(entries.lazy.map(\.source)).sorted())
@@ -344,7 +359,8 @@ actor ClipSearch {
       recent.removeAll()
       eviction?.cancel()
       eviction = nil
-      building = Task { await Self.build(entries) }
+      let snapshotTexts = imageTexts
+      building = Task { await Self.build(entries, imageTexts: snapshotTexts) }
     }
     guard let result = await building?.value, latest == generation, version != generation else {
       return

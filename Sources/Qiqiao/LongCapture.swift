@@ -268,6 +268,7 @@ extension Model {
     task?.cancel()
     automatic = false
     paused = true
+    model?.wheel.setLongCaptureBypass(false)
     hint = reason
   }
   func undo() {
@@ -303,6 +304,7 @@ extension Model {
     driverTask = nil
     task?.cancel()
     paused = false
+    model?.wheel.setLongCaptureBypass(true)
     hint = stitch.count == 0 ? "正在获取首帧…" : "上下滚动，截好后点复制"
     task = Task {
       do {
@@ -467,6 +469,7 @@ extension Model {
     panel.makeFirstResponder(nil)
     panel.contentView = nil
     panel.close()
+    model?.wheel.setLongCaptureBypass(false)
     model?.scrolling = nil
     model?.busy = false
     if !message.isEmpty { model?.shotNotice(message) }

@@ -197,3 +197,78 @@ private func barFrames(_ ids: [String]) -> [BarPlacement] {
   #expect(CompactGroupEdit.action(mode: .expanded, grouped: false) == .release)
   #expect(CompactGroupEdit.action(mode: .off, grouped: false) == .none)
 }
+
+@Test func barPlacementTriggerMatrixAllowsOnlyExplicitEdits() {
+  for compact in [false, true] {
+    #expect(BarPlacementTrigger.explicitEdit.allowsPhysicalReorder(compact: compact))
+    #expect(!BarPlacementTrigger.routineReveal.allowsPhysicalReorder(compact: compact))
+    #expect(!BarPlacementTrigger.routineCollapse.allowsPhysicalReorder(compact: compact))
+    #expect(!BarPlacementTrigger.visibilityRestore.allowsPhysicalReorder(compact: compact))
+    #expect(!BarPlacementTrigger.showAllRecovery.allowsPhysicalReorder(compact: compact))
+  }
+}
+
+@Test func barPlacementPreservesUnrankedAlwaysOrderWithoutSyntheticMoves() {
+  // When the user only assigned hidden/collapsed apps without explicitly
+  // reordering the always-visible row, keeping the existing visible relative
+  // order avoids rewriting the user's system layout.
+  let rules = BarRules([
+    "arrOfNormalHidden": ["Music >>> music", "Mail >>> mail"],
+    "arrOfForEverHidden": ["Secret >>> secret"],
+  ])
+  let visible = barFrames(["wechat", "owner", "raycast", "clash"])
+  let desired = BarPlacement.ordered(visible, rules: rules, owner: "owner").map(\.bundle)
+  #expect(desired == ["wechat", "owner", "raycast", "clash"])
+  #expect(BarPlacement.step(visible, desired: desired) == nil)
+}
+
+@MainActor @Test func compactRoutineExpandAndCollapseNeverSchedulesPhysicalReorder() {
+  let suite = UserDefaults(suiteName: "qiqiao.test.r4a.\(UUID().uuidString)")!
+  let divider = BarDivider(defaults: suite)
+  var alignCalls = 0
+  divider.alignBoundary = { alignCalls += 1 }
+  divider.applicationMode = true
+  // Even if expand(automatic: true) is called repeatedly on macOS 27 compact mode,
+  // it must not invoke physical boundary alignment or schedule arrangement drags.
+  for _ in 0..<10 {
+    divider.expand(automatic: true)
+    #expect(!divider.arranging)
+  }
+  #expect(alignCalls == 0)
+  suite.removePersistentDomain(forName: suite.volatileDomainNames.first ?? "")
+}
+
+@Test func barStripNeverExposesPrivateItemsDuringOverflowFallback() {
+  let rules = BarRules([
+    "arrOfAlwaysDisplay": ["WeChat >>> wechat"],
+    "arrOfNormalHidden": ["Music >>> music", "Mail >>> mail"],
+    "arrOfForEverHidden": ["Secret >>> secret"],
+  ])
+  let rows = [
+    Target(pid: 10, name: "WeChat", detail: "", appOnly: false, bundle: "wechat"),
+    Target(pid: 11, name: "Music", detail: "", appOnly: false, bundle: "music"),
+    Target(pid: 12, name: "Mail", detail: "", appOnly: false, bundle: "mail"),
+    Target(pid: 13, name: "Secret", detail: "", appOnly: false, bundle: "secret"),
+  ]
+  for collapsedOnly in [false, true] {
+    let page = BarStripPage(rows: rows, rules: rules, section: .ordinary, page: 0, capacity: 8, collapsedOnly: collapsedOnly)
+    #expect(!page.items.contains(where: { $0.bundle == "secret" }))
+    #expect(!page.sections.contains(.privateItems))
+  }
+}
+
+#if !QIQIAO_STORE
+  @MainActor @Test func barVisibilityForceReappliesSamePlanAfterDisplayHotPlug() throws {
+    let plan = try #require(BarVisibilityPlan(
+      running: ["com.tencent.xinWeChat", "com.apple.finder", "io.github.is-test88.Qiqiao", "com.example.hidden"],
+      hidden: ["com.example.hidden"],
+      owner: "io.github.is-test88.Qiqiao",
+      always: ["com.tencent.xinWeChat"]
+    ))
+    // Routine refresh with unchanged allowlist skips redundant activation
+    #expect(!BarVisibility.shouldReapply(next: plan, current: plan, force: false))
+    // Display hot-plug/unplug or wake MUST force-reapply even when running apps are unchanged
+    #expect(BarVisibility.shouldReapply(next: plan, current: plan, force: true))
+    #expect(BarVisibility.shouldReapply(next: plan, current: nil, force: false))
+  }
+#endif

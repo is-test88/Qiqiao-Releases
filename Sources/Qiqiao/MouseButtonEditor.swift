@@ -14,6 +14,9 @@ struct MouseButtonEditor: View {
   @State private var notice = ""
   @State private var picker: NSOpenPanel?
   @State private var confirming = false
+  #if !QIQIAO_STORE
+    @State private var pendingScript: LocalTool?
+  #endif
 
   private struct Owner: NSViewRepresentable {
     let anchor: NSView
@@ -236,6 +239,39 @@ struct MouseButtonEditor: View {
       }
       Text("更改自动保存在本机。编辑时暂停映射，重启七巧、休眠或切换用户后需重新启用。")
         .font(.caption)
+      #if !QIQIAO_STORE
+        Divider()
+        HStack(spacing: 10) {
+          Text("高级动作 · 本机脚本").font(.callout.weight(.medium))
+          Spacer()
+          if let script = buttons.tools.script {
+            Text("\(name(script.button)) → \(script.file.url.lastPathComponent)")
+              .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Button("移除脚本") { buttons.tools.script = nil }
+          }
+          Button("绑定当前按键脚本…") { chooseScript() }
+            .disabled(buttons.tools.busy)
+            .panelHint("仅在本次按键映射生效，执行前校验文件摘要，不传入剪贴板内容")
+        }
+        .alert(
+          "允许\(name(number))运行此脚本？",
+          isPresented: Binding(
+            get: { pendingScript != nil },
+            set: { if !$0 { pendingScript = nil } }
+          )
+        ) {
+          Button("绑定") {
+            if let tool = pendingScript {
+              buttons.tools.script = (number, tool)
+              notice = "已为\(name(number))绑定本机脚本（已有按键规则优先，停止映射后移除）"
+            }
+            pendingScript = nil
+          }
+          Button("取消", role: .cancel) { pendingScript = nil }
+        } message: {
+          Text((pendingScript?.url.path ?? "") + "\n每次触发均以当前用户权限运行，不传入参数。请仅绑定可信脚本。")
+        }
+      #endif
     }.padding(14).frame(maxWidth: .infinity, maxHeight: .infinity).bed(16)
   }
 
@@ -294,6 +330,21 @@ struct MouseButtonEditor: View {
     notice = ""
     buttons.set(value, button: number, app: app)
   }
+
+  #if !QIQIAO_STORE
+    private func chooseScript() {
+      let panel = NSOpenPanel()
+      panel.allowsMultipleSelection = false
+      panel.canChooseDirectories = false
+      panel.canChooseFiles = true
+      guard panel.runModal() == .OK, let url = panel.url else { return }
+      do {
+        pendingScript = try LocalTool(url)
+      } catch {
+        notice = "请选择可读取的本地可执行脚本"
+      }
+    }
+  #endif
 
   private var feedback: some View {
     HStack {

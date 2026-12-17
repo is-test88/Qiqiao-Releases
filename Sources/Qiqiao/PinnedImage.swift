@@ -25,10 +25,68 @@ struct PinImage: Sendable {
 }
 
 @MainActor @Observable final class PinBoard: NSObject, NSWindowDelegate {
-  private var windows: [NSPanel: Int] = [:]
-  var count: Int { windows.count }
-  func show(_ item: PinImage) -> Bool {
-    guard windows.values.reduce(0, +) + item.cost <= 256 * 1024 * 1024, count < 12 else {
+  static let restoreKey = "pins.restoreOnLaunch.v1"
+
+  struct SavedPin: Codable, Sendable {
+    let id: UUID
+    let frame: CGRect
+    let alpha: CGFloat
+    let pinned: Bool
+    let clickThrough: Bool
+  }
+
+  private final class Record {
+    let id: UUID
+    let item: PinImage
+    var alpha: CGFloat = 1
+    var pinned = true
+    var clickThrough = false
+    init(id: UUID = UUID(), item: PinImage) {
+      self.id = id
+      self.item = item
+    }
+  }
+
+  private let defaults: UserDefaults
+  private let storageDirectory: URL
+  private var records: [NSPanel: Record] = [:]
+  private var restoring = false
+  private var shuttingDown = false
+  var count: Int { records.count }
+  private(set) var hiddenAll = false
+  var clickThroughCount: Int { records.values.count(where: { $0.clickThrough }) }
+
+  var restoreOnLaunch: Bool {
+    didSet {
+      guard restoreOnLaunch != oldValue else { return }
+      defaults.set(restoreOnLaunch, forKey: Self.restoreKey)
+      if restoreOnLaunch {
+        persistIfEnabled()
+      } else {
+        clearSavedPins()
+      }
+    }
+  }
+
+  init(defaults: UserDefaults = .standard, storageDirectory: URL? = nil) {
+    self.defaults = defaults
+    if let storageDirectory {
+      self.storageDirectory = storageDirectory
+    } else {
+      let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+        ?? FileManager.default.temporaryDirectory
+      self.storageDirectory = base
+        .appendingPathComponent(Bundle.main.bundleIdentifier ?? "local.qiqiao.preview", isDirectory: true)
+        .appendingPathComponent("PinnedImages", isDirectory: true)
+    }
+    restoreOnLaunch = defaults.bool(forKey: Self.restoreKey)
+    super.init()
+  }
+
+  @discardableResult
+  func show(_ item: PinImage, id: UUID = UUID(), savedFrame: CGRect? = nil,
+            alpha: CGFloat = 1, pinned: Bool = true, clickThrough: Bool = false) -> Bool {
+    guard records.values.reduce(0, { $0 + $1.item.cost }) + item.cost <= 256 * 1024 * 1024, count < 12 else {
       return false
     }
     let screen =
@@ -40,42 +98,188 @@ struct PinImage: Sendable {
       styleMask: [.titled, .closable, .resizable, .utilityWindow, .nonactivatingPanel],
       backing: .buffered, defer: false)
     panel.title = "七巧 · 贴图"
-    panel.level = .floating
-    panel.isFloatingPanel = true
+    panel.level = pinned ? .floating : .normal
+    panel.isFloatingPanel = pinned
+    panel.becomesKeyOnlyIfNeeded = true
     panel.hidesOnDeactivate = false
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
     panel.isMovableByWindowBackground = true
     panel.isReleasedWhenClosed = false
+    panel.alphaValue = alpha
+    panel.ignoresMouseEvents = clickThrough
     panel.delegate = self
+
+    let record = Record(id: id, item: item)
+    record.alpha = alpha
+    record.pinned = pinned
+    record.clickThrough = clickThrough
+
     let view = NSHostingView(
       rootView: PinContent(
-        item: item, opacity: { [weak panel] value in panel?.alphaValue = value },
-        setPinned: { [weak panel] pinned in
-          panel?.isFloatingPanel = pinned
-          panel?.level = pinned ? .floating : .normal
+        item: item,
+        initialAlpha: alpha,
+        initialPinned: pinned,
+        initialClickThrough: clickThrough,
+        opacity: { [weak self, weak panel] value in
+          guard let panel else { return }
+          panel.alphaValue = value
+          self?.records[panel]?.alpha = value
+          self?.persistIfEnabled()
+        },
+        setPinned: { [weak self, weak panel] value in
+          guard let panel else { return }
+          panel.isFloatingPanel = value
+          panel.level = value ? .floating : .normal
+          self?.records[panel]?.pinned = value
+          self?.persistIfEnabled()
+        },
+        setClickThrough: { [weak self, weak panel] value in
+          guard let panel else { return }
+          self?.setClickThrough(value, for: panel)
         },
         close: { [weak panel] in panel?.close() }))
     view.sizingOptions = [.minSize]
     panel.contentView = view
     panel.contentMinSize = CGSize(width: 420, height: 145)
-    panel.setContentSize(size)
-    let offset = CGFloat(count % 5) * 20
-    panel.setFrameOrigin(
-      CGPoint(x: frame.midX - size.width / 2 + offset, y: frame.midY - size.height / 2 - offset))
-    panel.setFrame(panel.constrainFrameRect(panel.frame, to: screen), display: false)
-    windows[panel] = item.cost
-    panel.orderFrontRegardless()
+    if let savedFrame, !savedFrame.isEmpty {
+      panel.setFrame(panel.constrainFrameRect(savedFrame, to: screen), display: false)
+    } else {
+      panel.setContentSize(size)
+      let offset = CGFloat(count % 5) * 20
+      panel.setFrameOrigin(
+        CGPoint(x: frame.midX - size.width / 2 + offset, y: frame.midY - size.height / 2 - offset))
+      panel.setFrame(panel.constrainFrameRect(panel.frame, to: screen), display: false)
+    }
+    records[panel] = record
+    if !hiddenAll {
+      panel.orderFrontRegardless()
+    }
+    persistIfEnabled()
     return true
   }
+
+  func setClickThrough(_ enabled: Bool, for panel: NSPanel) {
+    guard let record = records[panel] else { return }
+    record.clickThrough = enabled
+    panel.ignoresMouseEvents = enabled
+    if enabled && panel.alphaValue > 0.85 {
+      panel.alphaValue = 0.72
+      record.alpha = 0.72
+    }
+    persistIfEnabled()
+  }
+
+  func restoreClickThroughAll() {
+    for (panel, record) in records where record.clickThrough {
+      record.clickThrough = false
+      panel.ignoresMouseEvents = false
+    }
+    persistIfEnabled()
+  }
+
+  func hideAll() {
+    guard !records.isEmpty else { return }
+    hiddenAll = true
+    for panel in records.keys {
+      panel.orderOut(nil)
+    }
+  }
+
+  func showAll() {
+    hiddenAll = false
+    for panel in records.keys {
+      panel.orderFrontRegardless()
+    }
+  }
+
+  func toggleHideAll() {
+    if hiddenAll { showAll() } else { hideAll() }
+  }
+
+  func windowDidMove(_ notification: Notification) { persistIfEnabled() }
+  func windowDidResize(_ notification: Notification) { persistIfEnabled() }
+
   func windowWillClose(_ notification: Notification) {
     guard let panel = notification.object as? NSPanel else { return }
-    windows[panel] = nil
+    records[panel] = nil
     panel.contentView = nil
+    if records.isEmpty { hiddenAll = false }
+    persistIfEnabled()
   }
-  func closeAll() { for window in Array(windows.keys) { window.close() } }
+
+  func shutdown() {
+    // Closing panels during termination must not overwrite the saved session.
+    shuttingDown = true
+    for window in Array(records.keys) { window.close() }
+  }
+
+  func closeAll() {
+    let shouldPersist = restoreOnLaunch
+    for window in Array(records.keys) { window.close() }
+    if !shouldPersist { clearSavedPins() }
+  }
+
+  func persistIfEnabled() {
+    guard restoreOnLaunch, !restoring, !shuttingDown else { return }
+    let fm = FileManager.default
+    do {
+      try fm.createDirectory(at: storageDirectory, withIntermediateDirectories: true,
+                             attributes: [.posixPermissions: 0o700])
+      var manifest: [SavedPin] = []
+      var keepFiles = Set<String>(["manifest.json"])
+      for (panel, record) in records {
+        let pngName = "\(record.id.uuidString).png"
+        keepFiles.insert(pngName)
+        let pngURL = storageDirectory.appendingPathComponent(pngName)
+        if !fm.fileExists(atPath: pngURL.path) {
+          try record.item.png.write(to: pngURL, options: .atomic)
+        }
+        manifest.append(SavedPin(
+          id: record.id, frame: panel.frame, alpha: record.alpha,
+          pinned: record.pinned, clickThrough: record.clickThrough))
+      }
+      let data = try JSONEncoder().encode(manifest)
+      try data.write(to: storageDirectory.appendingPathComponent("manifest.json"), options: .atomic)
+      if let existing = try? fm.contentsOfDirectory(atPath: storageDirectory.path) {
+        for name in existing where !keepFiles.contains(name) {
+          try? fm.removeItem(at: storageDirectory.appendingPathComponent(name))
+        }
+      }
+    } catch {}
+  }
+
+  func clearSavedPins() {
+    try? FileManager.default.removeItem(at: storageDirectory)
+  }
+
+  func restoreSavedPins() async {
+    guard restoreOnLaunch else {
+      clearSavedPins()
+      return
+    }
+    let manifestURL = storageDirectory.appendingPathComponent("manifest.json")
+    guard let data = try? Data(contentsOf: manifestURL),
+      let saved = try? JSONDecoder().decode([SavedPin].self, from: data)
+    else { return }
+    restoring = true
+    defer {
+      restoring = false
+      persistIfEnabled()
+    }
+    for entry in saved.prefix(12) {
+      let pngURL = storageDirectory.appendingPathComponent("\(entry.id.uuidString).png")
+      guard let png = try? Data(contentsOf: pngURL),
+        let image = try? await PinImage.make(png)
+      else { continue }
+      guard restoreOnLaunch, !shuttingDown else { return }
+      _ = show(image, id: entry.id, savedFrame: entry.frame,
+               alpha: entry.alpha, pinned: entry.pinned, clickThrough: entry.clickThrough)
+    }
+  }
 }
 private final class PinPanel: NSPanel {
-  override var canBecomeKey: Bool { true }
+  override var canBecomeKey: Bool { !ignoresMouseEvents }
+  override var canBecomeMain: Bool { false }
   override func cancelOperation(_ sender: Any?) { close() }
 }
 
@@ -99,8 +303,10 @@ struct PinContent: View {
   let item: PinImage
   let opacity: (CGFloat) -> Void
   let setPinned: (Bool) -> Void
+  let setClickThrough: (Bool) -> Void
   let close: () -> Void
-  @State private var pinned = true
+  @State private var pinned: Bool
+  @State private var clickThrough: Bool
   @State private var zoom = PinZoom()
   @GestureState private var magnification: CGFloat = 1
   @Environment(\.accessibilityReduceMotion) private var reduce
@@ -111,9 +317,29 @@ struct PinContent: View {
   }
   private var percent: String { "\(Int((current.scale * 100).rounded()))%" }
 
-  @State private var alpha: CGFloat = 1
+  @State private var alpha: CGFloat
   @State private var message = ""
   @State private var failure = false
+
+  init(
+    item: PinImage,
+    initialAlpha: CGFloat = 1,
+    initialPinned: Bool = true,
+    initialClickThrough: Bool = false,
+    opacity: @escaping (CGFloat) -> Void,
+    setPinned: @escaping (Bool) -> Void,
+    setClickThrough: @escaping (Bool) -> Void = { _ in },
+    close: @escaping () -> Void
+  ) {
+    self.item = item
+    self.opacity = opacity
+    self.setPinned = setPinned
+    self.setClickThrough = setClickThrough
+    self.close = close
+    _alpha = State(initialValue: initialAlpha)
+    _pinned = State(initialValue: initialPinned)
+    _clickThrough = State(initialValue: initialClickThrough)
+  }
   var body: some View { panelContent.panelHintLayer() }
 
   @ViewBuilder private var panelContent: some View {
@@ -158,6 +384,15 @@ struct PinContent: View {
         .buttonStyle(ClayButton(primary: pinned))
         .accessibilityLabel(pinned ? "取消置顶" : "置顶贴图")
         .panelHint(pinned ? "取消置顶" : "置顶贴图")
+        Button {
+          clickThrough.toggle()
+          setClickThrough(clickThrough)
+        } label: {
+          Image(systemName: clickThrough ? "cursorarrow.click.badge.clock" : "cursorarrow")
+        }
+        .buttonStyle(ClayButton(primary: clickThrough))
+        .accessibilityLabel("鼠标穿透")
+        .panelHint("开启穿透后不挡下层点击，可在七巧菜单栏右键找回")
         Spacer(minLength: 0)
         PinOpacity(value: $alpha).frame(minWidth: 48, maxWidth: 156).accessibilityLabel("不透明度")
           .accessibilityValue("\(Int((alpha * 100).rounded()))%").panelHint("调整贴图透明度").onChange(

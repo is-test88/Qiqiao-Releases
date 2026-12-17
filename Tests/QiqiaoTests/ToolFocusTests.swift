@@ -161,3 +161,23 @@ extension ToolFocusTests {
     })
   }
 }
+
+@Test func workspaceSheetPolicyAllowsBackgroundFloatingToolsAndRevealsWorkspaceSheets() {
+  // No sheet open -> every action proceeds normally
+  #expect(WorkspaceSheetPolicy.decide(action: .floatingTool, appActive: false, hasSheet: false) == .proceed)
+  #expect(WorkspaceSheetPolicy.decide(action: .floatingTool, appActive: true, hasSheet: false) == .proceed)
+  #expect(WorkspaceSheetPolicy.decide(action: .workspacePanel, appActive: false, hasSheet: false) == .proceed)
+  #expect(WorkspaceSheetPolicy.decide(action: .workspacePanel, appActive: true, hasSheet: false) == .proceed)
+
+  // Background sheet open while user is in another app:
+  // - Independent floating tools (clipboard, bar strip, search strip, status-menu shot, image editor, shelf services) MUST proceed.
+  // - Workspace-targeting actions (settings, module entries, bar arrangement, workspace paste) MUST reveal the open sheet instead of silently dropping clicks.
+  #expect(WorkspaceSheetPolicy.decide(action: .floatingTool, appActive: false, hasSheet: true) == .proceed)
+  #expect(WorkspaceSheetPolicy.decide(action: .workspacePanel, appActive: false, hasSheet: true) == .revealExistingSheet)
+
+  // Foreground sheet active inside Qiqiao:
+  // - Floating hotkeys defer so they don't collide with active modal sheet editing.
+  // - Workspace entries reveal/focus the existing sheet without switching tabs underneath it.
+  #expect(WorkspaceSheetPolicy.decide(action: .floatingTool, appActive: true, hasSheet: true) == .ignoreForForegroundSheet)
+  #expect(WorkspaceSheetPolicy.decide(action: .workspacePanel, appActive: true, hasSheet: true) == .revealExistingSheet)
+}
