@@ -4,6 +4,7 @@
   @testable import Qiqiao
 
   private final class MockLogiTransport: LogiHIDTransport, @unchecked Sendable {
+    var discoveryCount = 0
     var hasPermission = true
     var devices: [LogiDevice] = []
     var forcedReadbackDPI: Int?
@@ -13,6 +14,7 @@
 
     func discoverDevices() async throws -> [LogiDevice] {
       guard hasPermission else { throw LogiHIDError.permissionDenied }
+      discoveryCount += 1
       return devices
     }
 
@@ -115,6 +117,36 @@
     #expect(profile.nextDPI(after: 1000) == 1500)
     #expect(profile.nextDPI(after: 1500) == 2400)
     #expect(profile.nextDPI(after: 2400) == 1000)
+  }
+
+  @MainActor
+  @Test func mouseEntryReusesOnlyFreshMatchingHardware() async throws {
+    let transport = MockLogiTransport()
+    let controller = MyMouseController(transport: transport, conflictProvider: { nil })
+    var identity = mxMaster3S(id: "A", connection: .bolt, slot: 1, awake: false)
+    identity.hardware = LogiHardwareSnapshot()
+    controller.prepare([identity])
+    #expect(controller.selectedDevice?.connection == .bolt)
+    #expect(controller.readingDetails && controller.baselines.isEmpty)
+    transport.devices = [mxMaster3S(id: "A", connection: .bolt, slot: 1)]
+    await controller.loadDetails()
+    #expect(!controller.readingDetails && controller.baselines["A"]?.dpi == 1000)
+    controller.prepare([identity])
+    await controller.loadDetails()
+    #expect(transport.discoveryCount == 1)
+    #expect(controller.selectedDevice?.hardware.dpi == 1000)
+    await controller.refresh()
+    #expect(transport.discoveryCount == 2)
+    let replacement = mxMaster3S(id: "B", connection: .bolt, slot: 2, awake: false)
+    controller.prepare([replacement])
+    #expect(controller.readingDetails && controller.selectedID == "B")
+    transport.devices = [replacement]
+    await controller.loadDetails()
+    #expect(controller.baselines["B"] == nil)
+    transport.devices = []
+    await controller.loadDetails()
+    #expect(transport.discoveryCount == 4)
+    #expect(controller.selectedDevice == nil && !controller.readingDetails)
   }
 
   @MainActor

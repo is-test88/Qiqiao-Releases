@@ -1004,16 +1004,43 @@
       self.conflictProvider = conflictProvider
     }
 
-    func refresh() async {
+    private(set) var readingDetails = false
+    private var lastRead: ContinuousClock.Instant?
+
+    // Entry discovery knows the transport, but Bolt pairing alone cannot tell
+    // whether the mouse is awake. Never use it as the restore baseline.
+    func prepare(_ identities: [LogiDevice]) {
+      guard !busy else { return }
+      let known = identities.filter(\.recognized)
+      if let lastRead, lastRead.duration(to: .now) < .seconds(5),
+         !devices.isEmpty, devices.allSatisfy(\.awake),
+         devices.map(\.id) == known.map(\.id),
+         devices.map(\.shell) == known.map(\.shell) { return }
+      lastRead = nil
+      devices = known
+      if !known.contains(where: { $0.id == selectedID }) { selectedID = known.first?.id }
+      readingDetails = !known.isEmpty
+      statusMessage = ""
+    }
+
+    func loadDetails() async {
+      if !readingDetails, let lastRead, lastRead.duration(to: .now) < .seconds(5) { return }
+      await refresh()
+    }
+
+    func refresh(checkingWake: Bool = false) async {
       guard !busy else { return }
       busy = true
-      defer { busy = false }
+      readingDetails = !checkingWake
+      lastRead = nil
+      defer { busy = false; readingDetails = false }
       conflictApp = conflictProvider()
       needsPermission = !transport.checkPermission()
       do {
         let found = try await transport.discoverDevices().filter(\.recognized)
         let previousSelected = selectedID
         devices = found
+        if !found.isEmpty && found.allSatisfy(\.awake) { lastRead = .now }
         // Capture initial hardware baseline once per distinct device identity
         for dev in found where dev.supportedHIDPP && dev.awake && baselines[dev.id] == nil {
           baselines[dev.id] = dev.hardware

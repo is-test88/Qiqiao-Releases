@@ -146,6 +146,7 @@ import SwiftUI
       .onChange(of: session.active) { [weak self] _, active in
         if !active && self?.reader === session { self?.close() }
       })
+    panel.orderFrontRegardless()
     panel.makeKeyAndOrderFront(nil)
   }
 }

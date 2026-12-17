@@ -928,11 +928,30 @@ struct Editor: View {
   }
 }
 extension Model {
+  /// A reselect deliberately hides its editor until the picker finishes.
+  @discardableResult
+  func revealEditor() -> Bool {
+    guard let window = editing else { return false }
+    guard !busy else { return true }
+    let target = NSApp.modalWindow ?? window.attachedSheet ?? window
+    if target.isMiniaturized { target.deminiaturize(nil) }
+    if target === window, !window.styleMask.contains(.fullScreen),
+       let frame = WorkspaceWindow.recoveredFrame(window.frame, visibleFrames: NSScreen.screens.map(\.visibleFrame)) {
+      window.setFrame(frame, display: true)
+    }
+    target.orderFrontRegardless()
+    target.makeKeyAndOrderFront(nil)
+    return true
+  }
+
   func edit(_ image: CGImage, area: ShotArea? = nil, options: ShotOptions = ShotOptions(),
             marks: [Mark] = [], tool: Ink? = nil, save: Bool = false, pickColor: Bool = false) {
+    guard !revealEditor() else { return }
     let window = EditorWindow(
       contentRect: NSRect(x: 0, y: 0, width: 900, height: 620),
       styleMask: [.titled, .resizable, .closable, .nonactivatingPanel], backing: .buffered, defer: false)
+    window.level = .floating
+    window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
     window.hidesOnDeactivate = false
     window.becomesKeyOnlyIfNeeded = false
     window.title = "七巧 · 截图标注"
@@ -958,11 +977,15 @@ extension Model {
         } else if !note.isEmpty { self.shotNotice(note) }
         if let result { Task { await self.shotFeedback.completed(result) } }
       })
-    window.setContentSize(
-      NSSize(
-        width: min(900, NSScreen.main?.visibleFrame.width ?? 900),
-        height: min(620, (NSScreen.main?.visibleFrame.height ?? 680) - 60)))
-    window.center()
+    let screen = area.flatMap { selection in
+      NSScreen.screens.first { ShotDisplay.read($0)?.id == selection.display.id }
+    } ?? NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
+    if let bounds = screen?.visibleFrame {
+      let size = window.frameRect(forContentRect: CGRect(x: 0, y: 0, width: 900, height: 620)).size
+      let width = min(size.width, bounds.width), height = min(size.height, bounds.height)
+      window.setFrame(CGRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2,
+                             width: width, height: height), display: false)
+    }
     window.delegate = editorDelegate
     editorDelegate.onClose = { [weak self, weak window] in
       if let window { self?.cancelRecapture(window: window) }
@@ -972,7 +995,17 @@ extension Model {
     editing = window
     // Like the selection overlay, take keyboard focus without requiring the
     // menu bar app to win an activation request against the foreground app.
+    window.orderFrontRegardless()
     window.makeKeyAndOrderFront(nil)
+    // A Space transition can swallow the first presentation. Never revive
+    // a closed draft or pull the editor over a picker or save dialog.
+    Task { @MainActor [weak self, weak window] in
+      try? await Task.sleep(for: .milliseconds(160))
+      guard let self, let window, self.editing === window, !self.busy,
+            !window.isVisible, !window.isMiniaturized, window.attachedSheet == nil,
+            NSApp.modalWindow == nil, !PreviewDisplays.pausedNow else { return }
+      self.revealEditor()
+    }
   }
 }
 @MainActor final class EditorDelegate: NSObject, NSWindowDelegate {

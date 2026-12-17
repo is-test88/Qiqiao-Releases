@@ -164,7 +164,7 @@ enum WorkspaceSheetPolicy {
   }
 
   @discardableResult fileprivate func openImage(_ file: URL) -> Bool {
-    guard !model.busy, model.editing == nil, sheetDecision(for: .floatingTool) == .proceed,
+    guard !model.busy, !model.revealEditor(), sheetDecision(for: .floatingTool) == .proceed,
       !model.clipMigration.busy, !model.cycleProfile.busy, NSApp.modalWindow == nil
     else {
       toolNotice.notice("请先完成当前操作，再打开图片")
@@ -364,13 +364,12 @@ enum WorkspaceSheetPolicy {
     }
     model.shortcut.invoke = { [weak self] action in
       guard let self else { return }
+      switch action {
+      case .area, .shotWindow, .shotWindows, .shotScreen, .shotLong, .shotQR, .ocr, .color, .panel:
+        if model.revealEditor() { return }
+      default: break
+      }
       if action == .area {
-        if let editor = model.editing {
-          if editor.isMiniaturized { editor.deminiaturize(nil) }
-          editor.makeKeyAndOrderFront(nil)
-          toolNotice.notice("请先完成或关闭当前标注")
-          return
-        }
         if model.busy || NSApp.modalWindow != nil {
           toolNotice.notice("请先完成当前操作再截图")
           return
@@ -1823,11 +1822,7 @@ enum WorkspaceSheetPolicy {
     model.expireHistory()
     switcher.cancel()
     guard !model.busy else { return }
-    if let editor = model.editing {
-      NSApp.activate()
-      editor.makeKeyAndOrderFront(nil)
-      return
-    }
+    if model.revealEditor() { return }
     model.pasteTask?.cancel()
     // Changing style or deminiaturizing can make this window key before we sample the caller.
     if !panel.isVisible || panel.isMiniaturized || backgroundWorkspace {
@@ -1890,10 +1885,9 @@ enum WorkspaceSheetPolicy {
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
   {
     if (panel.isVisible || panel.isMiniaturized || model.busy || model.editing != nil) {
-      if !model.busy {
-        let window = model.editing ?? panel
-        if window.isMiniaturized { window.deminiaturize(nil) }
-        window.makeKeyAndOrderFront(nil)
+      if !model.busy, !model.revealEditor() {
+        if panel.isMiniaturized { panel.deminiaturize(nil) }
+        panel.makeKeyAndOrderFront(nil)
       }
       return false
     }
@@ -1920,7 +1914,7 @@ enum WorkspaceSheetPolicy {
   private(set) var isTerminating = false
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     if let editor = model.editing as? EditorWindow, editor.activity.progress != nil {
-      editor.makeKeyAndOrderFront(nil)
+      model.revealEditor()
       return .terminateCancel
     }
     if model.clipMigration.busy {

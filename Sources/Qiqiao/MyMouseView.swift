@@ -52,8 +52,18 @@
       .background(Color.cream)
       .foregroundStyle(Color.ink)
       .buttonStyle(ClayButton())
-      .task { await controller.refresh() }
-      .onChange(of: controller.selectedDevice) { _, dev in
+      .task { await controller.loadDetails() }
+      .task(id: controller.selectedDevice?.id) {
+        // A Bolt receiver can report a paired mouse before its radio wakes.
+        // Retry briefly without asking the user to hunt for Refresh.
+        for seconds in [2, 4, 8] {
+          do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+          guard !Task.isCancelled, controller.selectedDevice?.awake == false,
+                !controller.needsPermission, controller.conflictApp == nil else { return }
+          if !controller.busy, editingSlot == nil { await controller.refresh(checkingWake: true) }
+        }
+      }
+      .onChange(of: controller.selectedDevice, initial: true) { _, dev in
         guard let dev else { return }
         if let dpi = dev.hardware.dpi { draftDPI = Double(dpi) }
         if let mode = dev.hardware.smartShiftMode { draftSmartShift = mode }
@@ -115,8 +125,11 @@
               .background(Color.studioPanel, in: Capsule())
               .overlay(Capsule().strokeBorder(Color.studioLine, lineWidth: 0.5))
 
-            if !dev.awake {
-              Label("已休眠", systemImage: "moon.zzz.fill")
+            if controller.readingDetails {
+              ProgressView().controlSize(.small)
+              Text("读取中…").font(.caption).foregroundStyle(Color.studioDetail)
+            } else if !dev.awake {
+              Label("移动鼠标唤醒", systemImage: "moon.zzz.fill")
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.orange)
                 .padding(.horizontal, 8).padding(.vertical, 3)
@@ -211,13 +224,26 @@
       VStack(alignment: .leading, spacing: 12) {
         statusBanners
 
-        switch tab {
-        case .buttons:
-          ScrollView { buttonsTab.frame(minHeight: (controller.selectedDevice?.visibleSlots.filter(\.onLeft).count ?? 0) > 4 ? 390 : 342) }
-        case .pointer:
-          pointerTab
-        case .hosts:
-          hostsTab
+        if controller.selectedDevice == nil {
+          emptyHardwareNotice(controller.readingDetails ? "正在查找鼠标…" : "未找到支持的罗技鼠标，请连接或唤醒后刷新。")
+        } else if controller.readingDetails && tab != .buttons {
+          VStack(spacing: 14) {
+            ProgressView()
+            Text(tab == .pointer ? "正在读取指针与滚轮设置…" : "正在读取主机与设备信息…")
+              .foregroundStyle(Color.studioDetail)
+          }
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+          switch tab {
+          case .buttons:
+            ScrollView { buttonsTab.frame(minHeight: (controller.selectedDevice?.visibleSlots.filter(\.onLeft).count ?? 0) > 4 ? 390 : 342) }
+              .disabled(controller.readingDetails)
+              .allowsHitTesting(!controller.readingDetails)
+          case .pointer:
+            pointerTab
+          case .hosts:
+            hostsTab
+          }
         }
       }
       .padding(18)
@@ -261,21 +287,21 @@
         VStack(alignment: .leading, spacing: 3) {
           Text("按键自定义")
             .font(.subheadline.weight(.semibold))
-          Text("点图中圆点或卡片设置动作。中键和侧键规则对所有鼠标生效。")
+          Text(controller.readingDetails ? "正在读取可自定义按键，稍后即可设置动作。" : "点图中圆点或卡片设置动作。中键和侧键规则对所有鼠标生效。")
             .font(.caption)
             .foregroundStyle(Color.studioDetail)
         }
 
         let device = controller.selectedDevice
         let shell = device?.shell ?? .generic
-        let controls = device?.visibleSlots ?? [.middle, .forward, .back]
+        let controls = device?.visibleSlots ?? []
         GeometryReader { geo in
           let size = geo.size
           let scale = min((size.height - 12) / 280, size.width / 550)
           let width = min(165, size.width * 0.265)
           let center = CGPoint(x: size.width / 2, y: size.height / 2)
           ZStack {
-            MousePortrait(shell: shell, awake: device?.awake ?? false, highlighted: editingSlot ?? hoveredSlot)
+            MousePortrait(shell: shell, awake: controller.readingDetails || device?.awake == true, highlighted: editingSlot ?? hoveredSlot)
               .frame(width: 200 * scale, height: 280 * scale)
               .position(center)
             ForEach([true, false], id: \.self) { left in
@@ -773,7 +799,7 @@
 
     private var footerBar: some View {
       HStack {
-        Text(controller.statusMessage.isEmpty ? "无需安装 Options+ 或外部工具，直接通过本机 HID++ 通信" : controller.statusMessage)
+        Text(controller.readingDetails ? "正在读取硬件参数，若鼠标已休眠，请移动鼠标唤醒。" : controller.statusMessage.isEmpty ? "无需安装 Options+ 或外部工具，直接通过本机 HID++ 通信" : controller.statusMessage)
           .font(.caption)
           .foregroundStyle(Color.studioDetail)
           .lineLimit(1)

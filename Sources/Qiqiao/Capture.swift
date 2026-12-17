@@ -31,7 +31,7 @@ enum Capture {
 }
 extension Model {
   func sample(keepWorkspace: Bool = false) {
-    guard !busy, editing == nil else { return }
+    guard !busy, !revealEditor() else { return }
     busy = true
     reclaimAfterCapture = true
     shotResult.close()
@@ -68,7 +68,7 @@ extension Model {
   }
 
   func capture(_ mode: Capture.Mode, keepWorkspace: Bool = false, menuStill: MenuStill? = nil) {
-    guard !busy, editing == nil else { return }
+    guard !busy, !revealEditor() else { return }
     guard mode == .window || requestShotAccess() else { return }
     let clipboard = mode == .area || mode == .text ? ShotClipboard(.general) : nil
     let options = mode == .text || mode == .qr ? ShotOptions() : shotOptions

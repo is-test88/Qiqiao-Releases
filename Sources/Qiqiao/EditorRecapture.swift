@@ -58,7 +58,7 @@ extension Model {
         completion(.failure(CancellationError()))
         return
       }
-      window.makeKeyAndOrderFront(nil)
+      revealEditor()
       guard self.editing === window, self.shotTask == nil else { return }
       completion(result)
     }

@@ -105,7 +105,7 @@ enum EditorExport {
       save.nameFieldStringValue = next
     }
     filename.apply()
-    save.level = .floating
+    save.level = .modalPanel
     @Bindable var configuration = self
     let accessory = NSHostingView(
       rootView: EditorExportControls(options: $configuration.options, filename: filename))

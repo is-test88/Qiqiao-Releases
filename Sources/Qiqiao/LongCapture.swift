@@ -3,7 +3,7 @@ import SwiftUI
 
 extension Model {
   func longCapture(keepWorkspace: Bool = false) {
-    guard !busy, editing == nil,
+    guard !busy, !revealEditor(),
       let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
     else { return }
     guard requestShotAccess() else { return }
@@ -112,6 +112,7 @@ extension Model {
     view.selected = { [weak self] rect in self?.start(rect) }
     panel.contentView = view
     panel.setFrame(screen.frame, display: true)
+    panel.orderFrontRegardless()
     panel.makeKeyAndOrderFront(nil)
   }
   func start(_ rect: CGRect) {

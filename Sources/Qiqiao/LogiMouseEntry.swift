@@ -55,6 +55,8 @@
     let wheel: Wheel
     @Environment(\.appearsActive) private var active
     @State private var open = false
+    @State private var hovering = false
+    @State private var identities: [LogiDevice] = []
     @State private var state = LogiEntryState.checking
     @State private var controller = MyMouseController()
 
@@ -63,7 +65,16 @@
       let allowed = state.enabled && !trial
       LogiEntryButton(state: state, trial: trial) {
         guard allowed else { return }
+        controller.prepare(identities)
         open = true
+      }
+      .onHover { hovering = $0 }
+      .task(id: hovering && allowed && !open && active) {
+        guard hovering && allowed && !open && active else { return }
+        do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
+        guard !Task.isCancelled else { return }
+        controller.prepare(identities)
+        await controller.loadDetails()
       }
       .sheet(isPresented: $open) { MyMouseView(controller: controller, wheel: wheel) }
       .task(id: active && !open) {
@@ -80,6 +91,7 @@
           do {
             let devices = try await transport.identifyMice()
             guard !Task.isCancelled else { return }
+            identities = devices
             state = .resolve(devices, permission: transport.checkPermission())
           } catch {
             guard !Task.isCancelled else { return }

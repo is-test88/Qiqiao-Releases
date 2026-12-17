@@ -7,7 +7,7 @@ extension Model {
     func notify(_ message: String) {
       if let menuFailure { menuFailure(message) } else { say(message) }
     }
-    guard !busy, editing == nil else { return }
+    guard !busy, !revealEditor() else { return }
     busy = true
     let request: CaptureImageImport
     do {

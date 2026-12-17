@@ -31,6 +31,40 @@ import Testing
     #expect(session.work != nil)
   }
 
+  @Test func captureToolsRecoverHiddenEditorWithoutReplacingDraft() async throws {
+    _ = NSApplication.shared
+    let model = Model()
+    let context = try #require(CGContext(data: nil, width: 80, height: 80, bitsPerComponent: 8,
+      bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    let image = try #require(context.makeImage())
+    model.edit(image)
+    let editor = try #require(model.editing)
+    defer { editor.close() }
+    let content = try #require(editor.contentView)
+    #expect(editor.level == .floating)
+    #expect(editor.collectionBehavior.contains([.moveToActiveSpace, .fullScreenAuxiliary]))
+    #expect(!editor.hidesOnDeactivate)
+    editor.orderOut(nil)
+    model.busy = true
+    #expect(model.revealEditor())
+    #expect(!editor.isVisible)
+    model.busy = false
+    let actions: [() -> Void] = [
+      { model.capture(.area) }, { model.capture(.text) }, { model.sample() },
+      { model.longCapture() }, { model.importImage(clipboard: true) }, { model.edit(image) }
+    ]
+    for action in actions {
+      editor.orderOut(nil)
+      action()
+      try await Task.sleep(for: .milliseconds(80))
+      #expect(editor.isVisible && editor.isKeyWindow)
+      #expect(model.editing === editor && editor.contentView === content)
+      #expect(!model.busy && model.shotTask == nil)
+    }
+    editor.close()
+    #expect(!model.revealEditor())
+  }
+
   @Test func editorAcceptsKeyboardWithoutClick() async throws {
     _ = NSApplication.shared
     let model = Model()
