@@ -194,7 +194,7 @@ struct BarArrangement: View {
                   model.recoverBar()
                 }
                 else if action == .collapse { divider.collapseIfExpanded() }
-                else if divider.mode == .collapsed { divider.expand() }
+                else if divider.mode == .collapsed { divider.abandonResume(); divider.expand() }
               }
               .panelHint(action == .restore ? "同时显示「始终隐藏」组，本次不自动收起" :
                 action == .reveal && divider.seconds > 0 ? "展开后 \(divider.seconds) 秒自动收起" : action.rawValue)

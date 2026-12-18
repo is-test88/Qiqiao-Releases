@@ -1,7 +1,7 @@
 import AppKit
 import os
 
-private let placementLog = Logger(subsystem: "io.github.is-test88.Qiqiao", category: "BarPlacement")
+let placementLog = Logger(subsystem: "io.github.is-test88.Qiqiao", category: "BarPlacement")
 
 enum BarPlacementTrigger: Equatable, Sendable {
   case explicitEdit
@@ -9,19 +9,28 @@ enum BarPlacementTrigger: Equatable, Sendable {
   case routineCollapse
   case visibilityRestore
   case showAllRecovery
+  /// A routine reveal found the collapsed group out of place. It is put back
+  /// after the next collapse, without a message.
+  case orderRepair
 
-  // Only explicit user edits to grouping, ordering, or saved layouts may
-  // synthesize Command-drags. Routine reveal/collapse, background visibility
-  // refresh, and emergency recovery change visibility without rewriting
-  // the user's persistent system menu bar order.
+  // Only explicit user edits to grouping, ordering, or saved layouts, and a
+  // repair of that order, may synthesize Command-drags. Routine
+  // reveal/collapse, background visibility refresh, and emergency recovery
+  // change visibility without rewriting the user's persistent system menu bar
+  // order.
   func allowsPhysicalReorder(compact: Bool) -> Bool {
     switch self {
-    case .explicitEdit:
+    case .explicitEdit, .orderRepair:
       return true
     case .routineReveal, .routineCollapse, .visibilityRestore, .showAllRecovery:
       return false
     }
   }
+
+  // A collapsed icon can only be moved while it is on screen. These show the
+  // ordinary group first and hide it again when the arrangement ends.
+  var returnsToGroups: Bool { self == .explicitEdit || self == .orderRepair }
+  var informsUser: Bool { self == .explicitEdit }
 }
 
 // Frames are read again after every move. Neither the saved order nor a sent
@@ -63,6 +72,23 @@ struct BarPlacement: Equatable, Sendable {
       let firstPinned = ranked.firstIndex(where: { key($0).0 == 4 }), firstPinned < anchor
     else { return ranked }
     return Array(ranked[firstPinned..<anchor] + ranked[..<firstPinned] + ranked[anchor...])
+  }
+
+  // The window of a hosted icon is a slot a little taller than the menu bar
+  // and can start one point above the display. It is still part of the bar.
+  static func hosted(_ frame: CGRect, on display: ShotDisplay) -> Bool {
+    BarSystemItem.validFrame(frame) && frame.minX >= display.quartz.minX - 1
+      && frame.maxX <= display.quartz.maxX + 1 && frame.minY >= display.quartz.minY - 4
+      && frame.minY - display.quartz.minY < 12
+  }
+
+  // A routine reveal only reads. `nil` when Qiqiao is not on this display:
+  // such a row cannot show where the group belongs.
+  static func matchesSavedOrder(_ items: [Self], rules: BarRules, owner: String) -> Bool? {
+    guard items.contains(where: { $0.bundle.lowercased() == owner.lowercased() }) else { return nil }
+    // The hidden group is shown by "show all" and is never moved into place.
+    let movable = items.filter { rules.section($0.bundle) != .privateItems }
+    return movable.map(\.bundle) == ordered(movable, rules: rules, owner: owner).map(\.bundle)
   }
 
   // On spacer-based systems every window to the left will disappear, even
@@ -152,6 +178,35 @@ struct BarPlacementSamples {
 }
 
 extension Model {
+  // Icons on Qiqiao's display that an edit or a repair may move: third-party
+  // items that take part in the current state, our own entry and substitutes.
+  // Reading never moves anything. The caller stops when Qiqiao itself is
+  // missing from the result.
+  func revealedPlacements(rules: BarRules, screen: NSScreen, display: ShotDisplay) async -> [BarPlacement] {
+    let visible = Catalog.running(true).filter {
+      !$0.bundle.isEmpty && !$0.bundle.lowercased().hasPrefix("com.apple.")
+        && BarPlacement.participates(
+          $0.bundle, rules: rules, mode: .expanded, hidingPrivate: divider.hidingPrivate)
+    }
+    var items = await Desktop().placementRows(visible).filter {
+      display.quartz.contains($0.frame) && $0.frame.minY - display.quartz.minY < 12
+    }
+    let owner = divider.ownerIdentifier() ?? Bundle.main.bundleIdentifier ?? ""
+    for (key, entry) in divider.placementItems {
+      guard let entry else { continue }
+      if divider.compact && key != owner && items.contains(where: { $0.bundle == key }) { continue }
+      guard let window = entry.button?.window, window.screen === screen else { continue }
+      let frame = CGRect(
+        x: display.quartz.minX + window.frame.minX - screen.frame.minX,
+        y: display.quartz.minY + screen.frame.maxY - window.frame.maxY,
+        width: window.frame.width, height: window.frame.height)
+      guard BarPlacement.hosted(frame, on: display) else { continue }
+      items.append(.init(bundle: key, pid: getpid(), frame: frame))
+    }
+    items.sort { $0.frame.minX < $1.frame.minX }
+    return items
+  }
+
   // Visibility changes (launch, app lifecycle, reveal/collapse, display wake)
   // never synthesize drags to rewrite the system menu bar order.
   func restoreVisibleOrder(trigger: BarPlacementTrigger = .visibilityRestore) {
@@ -170,22 +225,39 @@ extension Model {
     let compact = divider.compact
     guard trigger.allowsPhysicalReorder(compact: compact) else { return }
     let onReveal = trigger == .routineReveal
+    // An edit or a repair owns the bar: it shows the collapsed group while the
+    // icons move and hides the group again when it ends.
+    let owns = trigger.returnsToGroups
+    if trigger == .orderRepair {
+      guard !busy, editing == nil, scrolling == nil,
+        !divider.menuTracking, !divider.movingStatusItem,
+        BarBoundary.idle, AXIsProcessTrusted(), CGPreflightPostEventAccess()
+      else { return }
+    }
     divider.cancelArrangement()
     guard !catalog.barStorage.blocksList, let owner = Bundle.main.bundleIdentifier,
       let rules = catalog.barLibrary.layouts.selected?.rules else { return }
+    if trigger == .explicitEdit { divider.orderRepair.edited() }
     let revision = catalog.barLibrary.revision
     let hidden = BarVisibilityPlan(running: [], hidden: rules.hidden, owner: owner) != nil
-    let grouped = hidden || BarVisibilityPlan(running: [], hidden: rules.normal, owner: owner) != nil
+    let movable = BarVisibilityPlan(running: [], hidden: rules.normal, owner: owner) != nil
+    let grouped = hidden || movable
+    // Collapsed icons can only be moved while they are on screen. Without the
+    // permissions to move them the edit only applies the groups, as before.
+    let staging = compact && owns && restoring == nil && movable
+      && AXIsProcessTrusted() && CGPreflightPostEventAccess()
     if compact && !onReveal && restoring == nil {
-      guard divider.applyCompactGroups(grouped: grouped) else { return }
+      guard divider.applyCompactGroups(grouped: grouped, reveal: staging) else { return }
       if grouped && statusClick == .menu { useBarPopover = false; clickForBar = true }
     }
     let initialMode = divider.mode
     guard AXIsProcessTrusted(), CGPreflightPostEventAccess() else {
-      if restoring == nil && !onReveal { say("排列图标需要开启辅助功能权限") }
+      if restoring == nil && !onReveal && trigger != .orderRepair {
+        say("排列图标需要开启辅助功能权限")
+      }
       return
     }
-    let revealing = onReveal || restoring == .expanded
+    let revealing = onReveal || restoring == .expanded || staging
     divider.scheduleArrangement(delay: .milliseconds(revealing ? 60 : 400)) { [weak self] in
       guard let self, catalog.barLibrary.revision == revision else { return }
       for _ in 0..<40 where !BarBoundary.idle || divider.movingStatusItem {
@@ -193,7 +265,7 @@ extension Model {
       }
       guard !Task.isCancelled, catalog.barLibrary.revision == revision else { return }
       guard BarBoundary.idle, !divider.movingStatusItem else {
-        if restoring == nil && !onReveal { say("图标尚未排好，请松开按键后再试") }
+        if trigger.informsUser { say("图标尚未排好，请松开按键后再试") }
         return
       }
       let orderOnly = !grouped && divider.mode == .off
@@ -222,18 +294,24 @@ extension Model {
       }
       @MainActor func stop(line: Int = #line) {
         placementLog.notice("Order unconfirmed at checkpoint \(line), moves=\(moves)")
+        // Leave no group on screen that the user had collapsed.
+        if owns { divider.collapseAfterArrangement() }
         guard !Task.isCancelled, !onReveal || divider.automaticExpansion else { return }
         guard restoring == nil && !onReveal else { return }
         if !compact && divider.privateMode == .collapsed { divider.showPrivateItems() }
-        say("图标没排好，可按住 ⌘ 拖动调整")
+        if trigger.informsUser { say("图标没排好，可按住 ⌘ 拖动调整") }
       }
       var attaching = 0
+      var revealWait = 0
       scan: while !Task.isCancelled {
         let delay = compact ? (samples.previous == nil ? 130 : 75) : (samples.previous == nil ? 450 : 120)
         do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
         guard valid(), let screen = divider.anchor?.button?.window?.screen,
           let display = ShotDisplay.read(screen), display.current else { stop(); return }
-        if !BarBoundary.idle { samples.reset(); continue }
+        if !BarBoundary.idle || (compact && divider.visibilityTransitioning) {
+          samples.reset()
+          continue
+        }
         let apps = Catalog.running(true)
         var items: [BarPlacement] = []
         var expected = Set<pid_t>()
@@ -277,7 +355,7 @@ extension Model {
           guard let w = entry.button?.window, w.screen === screen else { stop(); return }
           let f = CGRect(x: display.quartz.minX + w.frame.minX - screen.frame.minX,
             y: display.quartz.minY + screen.frame.maxY - w.frame.maxY, width: w.frame.width, height: w.frame.height)
-          guard display.quartz.contains(f), BarSystemItem.validFrame(f) else { stop(); return }
+          guard BarPlacement.hosted(f, on: display) else { stop(); return }
           items.append(.init(bundle: key, pid: getpid(), frame: f))
         }
         items.sort { $0.frame.minX < $1.frame.minX }
@@ -294,7 +372,11 @@ extension Model {
           }
           let index = order.firstIndex(of: owner) ?? -1
           placementLog.notice("Order matched: count=\(order.count), ownerIndex=\(index), moves=\(moves)")
-          if compact { return }
+          if compact {
+            if trigger == .explicitEdit { divider.orderRepair.revealed(ordered: true) }
+            if owns { divider.collapseAfterArrangement() }
+            return
+          }
           if grouped {
             guard items.contains(where: { $0.pid != getpid() && rules.section($0.bundle) != .always }) else {
               say("暂未找到要收起的图标，已保持展开")
@@ -334,6 +416,14 @@ extension Model {
         }
         guard moves < items.count,
           let step = BarPlacement.step(items, desired: target) else { stop(); return }
+        if compact, revealing, moves == 0, revealWait < 6, BarBoundary.idle,
+          BarBoundary.owner(step.move.start) != step.source
+            || BarBoundary.owner(step.move.end) != step.move.neighbor
+        {
+          revealWait += 1
+          samples.reset()
+          continue
+        }
         divider.movingStatusItem = true
         let moved = await step.move.perform(source: step.source)
         divider.movingStatusItem = false

@@ -1271,6 +1271,18 @@ enum WorkspaceSheetPolicy {
       self?.refreshPowerStatus()
     }
     model.divider.didCollapse = nil
+    // A routine reveal only reads the order; a repair follows the next collapse.
+    model.divider.revealedPlacements = { [weak self] screen, display, rules in
+      await self?.model.revealedPlacements(rules: rules, screen: screen, display: display) ?? []
+    }
+    model.divider.repairOrder = { [weak self] in
+      self?.model.arrangeStatusItems(trigger: .orderRepair)
+    }
+    model.divider.canRepairOrder = { [weak self] in
+      guard let self else { return false }
+      return !self.model.busy && self.model.editing == nil && self.model.scrolling == nil
+        && BarBoundary.idle && AXIsProcessTrusted() && CGPreflightPostEventAccess()
+    }
     model.divider.anchor = item
     model.divider.replaceAnchor = { [weak self] replacement in
       guard let self else { return }
@@ -1287,6 +1299,7 @@ enum WorkspaceSheetPolicy {
       guard let self, let button = status?.button else { return false }
       return button.target === self && button.action == #selector(toggle) && button.isEnabled
     }
+    model.divider.anchorReachable = { [weak self] in self?.statusReachable ?? false }
     model.divider.nextSection = { [weak self] in self?.openBarSection(nil) }
     model.divider.notice = { [weak self] message in self?.model.say(message) }
     NotificationCenter.default.addObserver(
@@ -1313,6 +1326,9 @@ enum WorkspaceSheetPolicy {
         guard self.statusReachable else { return }
       }
       model.divider.restoreAtLaunch()
+      #if PREVIEW_FIXTURES
+        BarLiveCheck.start(model: model)
+      #endif
     }
     #if !QIQIAO_STORE
       #if !PREVIEW_FIXTURES
@@ -1424,8 +1440,8 @@ enum WorkspaceSheetPolicy {
       if !model.barStrip.pinned { model.barStrip.close() }
       model.divider.recheck()
       model.divider.refreshVisibility()
-    } else if model.divider.mode == .collapsed {
-      model.divider.expand(automatic: false)
+    } else {
+      model.divider.desktopSuspended(notification)
     }
     if notification.name != NSWorkspace.activeSpaceDidChangeNotification {
       model.restoreAfterShot = nil
@@ -1634,7 +1650,10 @@ enum WorkspaceSheetPolicy {
       do { try await Task.sleep(for: .milliseconds(90)) } catch { return }
       guard let self, !Task.isCancelled else { return }
       let waitedForReachable = !self.statusReachable
-      for _ in 0..<12 where !self.statusReachable {
+      // About three seconds. A display that is being restored, for example when
+      // a remote desktop session ends, can take longer than one second to attach
+      // our icon again, and nothing can be collapsed until it is back.
+      for _ in 0..<34 where !self.statusReachable {
         guard !Task.isCancelled else { return }
         self.repairStatus()
         do { try await Task.sleep(for: .milliseconds(90)) } catch { return }
@@ -1660,8 +1679,9 @@ enum WorkspaceSheetPolicy {
           }
         }
       } else if !self.model.divider.showingAllTemporarily {
-        // Only fall back to expanding if Qiqiao's own status icon remains unreachable after settling.
-        self.model.divider.expand(automatic: false)
+        // Qiqiao's own status icon stayed unreachable after settling. Show the
+        // icons for now; the divider returns to the groups once the icon is back.
+        self.model.divider.suspend(nil)
       }
     }
   }
@@ -1901,6 +1921,8 @@ enum WorkspaceSheetPolicy {
   }
   private func recoverMenuBar() {
     model.divider.cancelArrangement()
+    // Reopening Qiqiao is how the user asks for every icon to stay on screen.
+    model.divider.abandonResume()
     repairStatus()
     model.divider.keepOpen(model.divider.compact ? "已显示全部图标" : "分隔符保持展开，按住 ⌘ 可调整图标位置")
   }

@@ -1,5 +1,8 @@
 import AppKit
 import Observation
+import os
+
+private let orderLog = Logger(subsystem: "io.github.is-test88.Qiqiao", category: "BarOrder")
 
 private final class DividerGlyph: NSImageView {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -140,13 +143,25 @@ struct DividerSchedule {
   var movingStatusItem = false
   var didCollapse: (() -> Void)?
   var arranging: Bool { arrangementTask != nil }
-  func cancelArrangement() { arrangementTask?.cancel() }
+  func cancelArrangement() {
+    arrangementTask?.cancel()
+    repairTask?.cancel()
+    repairTask = nil
+  }
   func scheduleArrangement(delay: Duration = .milliseconds(400), action: @escaping @MainActor () async -> Void) {
     cancelArrangement()
     let token = UUID()
     placementID = token
     arrangementTask = Task { [weak self] in
-      defer { if self?.placementID == token { self?.arrangementTask = nil } }
+      defer {
+        // An edit or a repair shows the collapsed group before it moves icons.
+        // However its arrangement ends, including being cancelled before it
+        // starts, the group goes back unless a newer arrangement took over.
+        if let self, placementID == token {
+          collapseAfterArrangement()
+          arrangementTask = nil
+        }
+      }
       do { try await Task.sleep(for: delay) } catch { return }
       guard !Task.isCancelled, self?.placementID == token else { return }
       await action()
@@ -154,7 +169,7 @@ struct DividerSchedule {
   }
   var placementItems: [(String, NSStatusItem?)] {
     [(BarPlacement.lock, lockItem.item), (BarPlacement.arrow, item),
-      (Bundle.main.bundleIdentifier ?? "", anchor)] + visibility.substitutes.map { ($0.key, $0.value) }
+      (ownerIdentifier() ?? "", anchor)] + visibility.substitutes.map { ($0.key, $0.value) }
   }
   func placementReady(in expected: DividerMode) -> Bool {
     mode == expected && !schedule.trackingMenu && anchorBound?() == true
@@ -163,6 +178,8 @@ struct DividerSchedule {
   private var check: Task<Void, Never>?
   private var timeout: Task<Void, Never>?
   private var schedule = DividerSchedule()
+  /// A menu is open somewhere in this app. Pauses automatic recovery.
+  var menuTracking: Bool { schedule.trackingMenu }
   var automaticExpansion: Bool { mode == .expanded && schedule.automatic }
   var willAutoCollapse: Bool { mode == .expanded && schedule.automatic && seconds > 0 }
   private var tracking: [(NSView, NSTrackingArea)] = []
@@ -237,6 +254,34 @@ struct DividerSchedule {
 
   private var width: CGFloat = 0
   private let visibility = BarVisibility()
+  var visibilityTransitioning: Bool { visibility.isTransitioning }
+  @ObservationIgnored var applyVisibility: (
+    @MainActor (BarVisibilityPlan, Bool, @escaping @MainActor () -> Void, @escaping @MainActor () -> Void) -> Bool
+  )?
+  // See BarDividerResume.swift. Sleep, lock and display events are handled in
+  // BarDivider itself; the clock is replaced in tests.
+  var resume = BarResume()
+  @ObservationIgnored var resumeTask: Task<Void, Never>?
+  @ObservationIgnored var uptime: () -> Duration = { .seconds(ProcessInfo.processInfo.systemUptime) }
+  /// This build's bundle identifier, which never belongs to a hidden group.
+  @ObservationIgnored var ownerIdentifier: () -> String? = { Bundle.main.bundleIdentifier }
+  /// A mouse button is held, for example in a Command-drag of an icon.
+  @ObservationIgnored var pointerHeld: () -> Bool = { NSEvent.pressedMouseButtons != 0 }
+  /// Whether our own icon is on screen and clickable. The app owns the geometry.
+  var anchorReachable: (() -> Bool)?
+  // See revealForArrangement(). An edit or a repair shows the collapsed group
+  // while it moves the icons, and returns to the groups when it ends.
+  private(set) var revealedForArrangement = false
+  var orderRepair = BarOrderRepair()
+  @ObservationIgnored private var arrangementWatchdog: Task<Void, Never>?
+  @ObservationIgnored private var revealCheck: Task<Void, Never>?
+  @ObservationIgnored private var repairTask: Task<Void, Never>?
+  /// Reads the icons of a display that an edit may move. The app owns the scan.
+  var revealedPlacements: (@MainActor (_ screen: NSScreen, _ display: ShotDisplay, _ rules: BarRules) async -> [BarPlacement])?
+  /// Starts moving icons into the saved order.
+  var repairOrder: (() -> Void)?
+  /// Whether the app is currently idle enough for a background order repair.
+  @ObservationIgnored var canRepairOrder: (() -> Bool)?
   var alignBoundary: (() -> Void)?
   var visibilityRules: (() -> BarRules?)?
   var canChooseInline: Bool {
@@ -250,12 +295,12 @@ struct DividerSchedule {
   var applicationMode: Bool {
     didSet {
       defaults.set(applicationMode, forKey: "bar.applicationMode.v1")
-      if !applicationMode { keepOpen("已恢复全部图标") }
+      if !applicationMode { abandonResume(); keepOpen("已恢复全部图标") }
     }
   }
   private(set) var hidingPrivate = false
 
-  private func restoreVisibility(_ message: String) {
+  func restoreVisibility(_ message: String) {
     hidingPrivate = false
     visibility.clear()
     keepOpen(message)
@@ -272,7 +317,7 @@ struct DividerSchedule {
       restoreVisibility("未接管图标，请启用按应用收展")
       return false
     }
-    guard let rules = visibilityRules?(), let owner = Bundle.main.bundleIdentifier else {
+    guard let rules = visibilityRules?(), let owner = ownerIdentifier() else {
       restoreVisibility("未接管图标，请先选择分组方案")
       return false
     }
@@ -280,6 +325,7 @@ struct DividerSchedule {
     if mode == .collapsed && !hidden.contains(where: {
       !$0.isEmpty && !$0.lowercased().hasPrefix("com.apple.") && $0.lowercased() != owner.lowercased()
     }) {
+      abandonResume()
       expand(automatic: false)
       return true
     }
@@ -296,10 +342,13 @@ struct DividerSchedule {
       restoreVisibility("请先将应用加入收起组")
       return false
     }
-    guard visibility.apply(plan, force: force, failed: { [weak self] in
-      self?.restoreVisibility("无法保证其他图标可见，已展开。可改用下方浮条。")
+    let apply = applyVisibility ?? { [visibility] plan, force, applied, failed in
+      visibility.apply(plan, force: force, applied: applied, failed: failed)
+    }
+    guard apply(plan, force, { [weak self] in self?.activationHeld() }, {
+      [weak self] in self?.activationFailed("无法保证其他图标可见，已展开。可改用下方浮条。")
     }) else {
-      restoreVisibility("无法安全收起这组图标，已展开。可改用下方浮条。")
+      visibilityRefused("无法安全收起这组图标，已展开。可改用下方浮条。")
       return false
     }
     hidingPrivate = !rules.hidden.isEmpty
@@ -307,6 +356,15 @@ struct DividerSchedule {
   }
 
   func foregroundChanged() { recheck() }
+
+  func desktopSuspended(_ notification: Notification) {
+    guard notification.name != NSWorkspace.activeSpaceDidChangeNotification else { return }
+    if compact {
+      collapseAfterArrangement()
+      return
+    }
+    if mode == .collapsed { expand(automatic: false) }
+  }
   private(set) var mode = DividerMode.off
   var changed: (() -> Void)?
   var notice: ((String) -> Void)?
@@ -355,7 +413,7 @@ struct DividerSchedule {
     } else if showingAllTemporarily {
       finishReveal(collapseOuter: false, resume: false)
     } else {
-      expand(automatic: false)
+      hold()
     }
   }
 
@@ -561,6 +619,7 @@ struct DividerSchedule {
   }
 
   func keepOpen(_ message: String) {
+    endArrangement()
     releaseLock(remove: false)
     guard mode != .off else { return }
     expand(automatic: false)
@@ -574,7 +633,9 @@ struct DividerSchedule {
     if compact {
       if mode != .off && (anchor?.isVisible != true || anchorBound?() != true) {
         repairAnchor?()
-        keepOpen("已显示全部图标")
+        suspend("已显示全部图标")
+      } else {
+        tryResume()
       }
       return
     }
@@ -780,7 +841,12 @@ struct DividerSchedule {
     }
   }
 
-  @objc private func hold() { expand(automatic: false) }
+  // The user chose to keep every icon on screen. A pause the system caused
+  // is forgotten, so nothing collapses the bar again on its own.
+  @objc func hold() {
+    abandonResume()
+    expand(automatic: false)
+  }
 
   private var layout: BarLayout? {
     guard let bar = anchor?.button?.window, let window = item?.button?.window,
@@ -891,6 +957,7 @@ struct DividerSchedule {
   @objc func toggle() {
     if showingAllTemporarily { restoreTemporary(); return }
     if mode == .collapsed {
+      abandonResume()
       expand()
       return
     }
@@ -924,25 +991,133 @@ struct DividerSchedule {
 
   // Applying membership does not require a successful synthetic drag. Never
   // expose the private group while waiting for a stable row or an idle mouse.
+  // `reveal`: the edit will move icons, so the collapsed group stays on
+  // screen for the arrangement instead of being hidden at once.
   @discardableResult
-  func applyCompactGroups(grouped: Bool) -> Bool {
+  func applyCompactGroups(grouped: Bool, reveal: Bool = false) -> Bool {
     guard compact else { return false }
     let action = CompactGroupEdit.action(mode: mode, grouped: grouped)
     if grouped && !applicationMode { applicationMode = true }
     switch action {
     case .none: return true
     case .release:
+      // Nothing is left to collapse, so no arrangement may hide the bar later.
+      abandonResume()
+      endArrangement()
       expand(automatic: false)
       return true
     case .startAndCollapse:
       start()
-      fallthrough
-    case .collapse: collapseIfExpanded()
+      if reveal { return revealForArrangement() }
+      collapseIfExpanded()
+    case .collapse:
+      if reveal { return revealForArrangement() }
+      collapseIfExpanded()
     case .refresh:
+      if reveal { return revealForArrangement() }
       guard refreshVisibility() else { return false }
       changed?()
     }
     return mode == .collapsed
+  }
+
+  // A collapsed icon can only be moved while it is on screen. An edit or a
+  // repair therefore shows the ordinary group for the arrangement. The hidden
+  // group is not part of an edit and stays hidden throughout.
+  // `collapseAfterArrangement()` returns to the saved groups.
+  func revealForArrangement() -> Bool {
+    guard compact, mode != .off else { return false }
+    revealedForArrangement = true
+    arrangementWatchdog?.cancel()
+    arrangementWatchdog = Task { [weak self] in
+      // An edit can be superseded without another arrangement taking over.
+      do { try await Task.sleep(for: .seconds(45)) } catch { return }
+      self?.collapseAfterArrangement()
+    }
+    let privateItems = !(visibilityRules?()?.hidden.isEmpty ?? true)
+    if privateItems, hidingPrivate {
+      // The request in place keeps the hidden group hidden until the system
+      // accepts the one for that group alone, so it is never shown in between.
+      expand(automatic: true)
+      // A request refused at once has ended the arrangement and shown everything.
+      guard hidingPrivate, revealedForArrangement else { return false }
+    } else {
+      expand(automatic: false)
+      if privateItems {
+        hidingPrivate = true
+        if !refreshVisibility() {
+          endArrangement()
+          return false
+        }
+      }
+    }
+    // The arrangement owns the bar: no auto-collapse timer runs meanwhile.
+    timeout?.cancel()
+    timeout = nil
+    schedule.expanded(automatic: false, from: mode)
+    recovery = nil
+    changed?()
+    return true
+  }
+
+  // Ends an edit or a repair by returning to the saved groups.
+  func collapseAfterArrangement() {
+    guard revealedForArrangement else { return }
+    endArrangement()
+    collapseIfExpanded()
+  }
+
+  private func endArrangement() {
+    revealedForArrangement = false
+    arrangementWatchdog?.cancel()
+    arrangementWatchdog = nil
+  }
+
+  // A routine reveal never moves icons. Once they have settled, look once so
+  // a group that came back out of place is repaired after the next collapse.
+  private func inspectRevealedOrder() {
+    guard compact, mode == .expanded, !revealedForArrangement, revealedPlacements != nil,
+      let owner = ownerIdentifier(), let rules = visibilityRules?(),
+      BarVisibilityPlan(running: [], hidden: rules.normal, owner: owner) != nil else { return }
+    revealCheck?.cancel()
+    revealCheck = Task { [weak self] in
+      do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
+      guard let self, !Task.isCancelled, self.mode == .expanded, !self.revealedForArrangement,
+        !self.arranging, self.visibilityRules?() == rules,
+        let screen = self.anchor?.button?.window?.screen, let display = ShotDisplay.read(screen),
+        display.current, let read = self.revealedPlacements else { return }
+      let items = await read(screen, display, rules)
+      guard !Task.isCancelled, self.mode == .expanded, !self.revealedForArrangement,
+        !self.arranging, self.visibilityRules?() == rules,
+        let ordered = BarPlacement.matchesSavedOrder(items, rules: rules, owner: owner) else { return }
+      orderLog.notice(
+        "Revealed order \(ordered ? "matches" : "differs from", privacy: .public) the saved groups. count=\(items.count)")
+      self.orderRepair.revealed(ordered: ordered)
+    }
+  }
+
+  // The icons are hidden again, so moving them no longer competes with the
+  // pointer that just collapsed the group.
+  private func scheduleOrderRepair() {
+    repairTask?.cancel()
+    repairTask = nil
+    guard repairOrder != nil, orderRepair.canSchedule else { return }
+    repairTask = Task { [weak self] in
+      do { try await Task.sleep(for: .milliseconds(1200)) } catch { return }
+      for _ in 0..<20 {
+        guard let self, !Task.isCancelled, self.mode == .collapsed, !self.arranging,
+          self.orderRepair.canSchedule else { return }
+        if !self.pointerHeld(), !self.movingStatusItem, !self.menuTracking,
+          !InputConflict.menuBar.isRunning, self.canRepairOrder?() != false
+        {
+          guard self.orderRepair.take() else { return }
+          self.repairTask = nil
+          self.repairOrder?()
+          return
+        }
+        do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+      }
+    }
   }
 
   func collapseIfExpanded() {
@@ -951,18 +1126,32 @@ struct DividerSchedule {
     restoreOuterAfterLock = false
     guard mode == .expanded else { return }
     if compact {
+      revealCheck?.cancel()
+      revealCheck = nil
       guard anchor?.isVisible == true, anchorBound?() == true else {
         repairAnchor?()
+        resume.suspend(at: uptime())
         keepOpen("暂时无法收起，已显示全部图标")
+        scheduleResume()
         return
       }
       timeout?.cancel()
       schedule.expanded(automatic: false)
       recovery = nil
+      endArrangement()
+      resume.beginAttempt()
       mode = .collapsed
       if refreshVisibility() {
         changed?()
-        if mode == .collapsed { didCollapse?() }
+        if mode == .collapsed {
+          didCollapse?()
+          scheduleOrderRepair()
+        }
+      } else if resume.inFlight {
+        // A request rejected before reaching visibility.apply() has not been
+        // recorded by visibilityRefused yet.
+        resume.record(at: uptime(), succeeded: false)
+        scheduleResume()
       }
       return
     }
@@ -1110,6 +1299,10 @@ struct DividerSchedule {
     dwell.cancel()
     if compact {
       guard mode != .off else { return }
+      repairTask?.cancel()
+      repairTask = nil
+      if automatic, resume.inFlight { abandonResume() }
+      let wasCollapsed = mode == .collapsed && !revealedForArrangement && automatic
       if !automatic || !hidingPrivate {
         hidingPrivate = false
         visibility.clear()
@@ -1120,6 +1313,7 @@ struct DividerSchedule {
       if hidingPrivate && !refreshVisibility() { return }
       arm()
       changed?()
+      if wasCollapsed { inspectRevealedOrder() }
       return
     }
     guard let item else { return }
@@ -1154,6 +1348,13 @@ struct DividerSchedule {
   }
 
   func shutdown() {
+    abandonResume()
+    endArrangement()
+    revealCheck?.cancel()
+    revealCheck = nil
+    repairTask?.cancel()
+    repairTask = nil
+    orderRepair = BarOrderRepair()
     cancelArrangement()
     pendingLaunch = false
     speed = .system

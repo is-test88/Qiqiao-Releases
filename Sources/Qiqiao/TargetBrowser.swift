@@ -136,7 +136,7 @@ struct TargetBrowser: View {
   @ViewBuilder private var refresh: some View {
     if bar && c.groupUnavailable {
       Button("重新连接") {
-        if !model.divider.showingAllTemporarily { model.divider.expand(automatic: false) }
+        if !model.divider.showingAllTemporarily { model.divider.hold() }
         c.refresh(bar: true)
       }.panelHint("重新查找图标，保留最左区的收起状态和临时计时")
     } else {
@@ -165,7 +165,7 @@ struct TargetBrowser: View {
               if d.mode != .off { model.useDefaultBarClick() }
             }
           } else {
-            Button("显示全部并保持") { d.expand(automatic: false) }
+            Button("显示全部并保持") { d.hold() }
             Menu("自动收起") {
               ForEach(DividerPreferences.delays, id: \.self) { n in
                 Button((d.seconds == n ? "✓ " : "") + (n == 0 ? "不自动收起" : "展开 \(n) 秒后收起")) {
@@ -199,7 +199,7 @@ struct TargetBrowser: View {
           Button("立即恢复原布局") { d.restoreTemporary() }
           Button("显示全部并保持") { d.showPrivateItems() }
         } else {
-          Button("保持展开") { d.expand(automatic: false) }
+          Button("保持展开") { d.hold() }
         }
         Text(d.optionHint + " · 右键可恢复")
         Divider()

@@ -186,20 +186,32 @@ struct BarVisibilityPlan: Equatable {
       return false
     }
 
+    var isTransitioning: Bool { deadline != nil }
+
     static func shouldReapply(next: BarVisibilityPlan, current: BarVisibilityPlan?, force: Bool) -> Bool {
       force || next != current
     }
 
     // This non-public interface is isolated to the opt-in local macOS 27 build.
     // Check the complete ABI before calling. A change or a missing reply fails open.
-    func apply(_ next: BarVisibilityPlan, force: Bool = false, failed: @escaping @MainActor () -> Void) -> Bool {
+    // `applied` runs once the groups are known to be hidden and audited: at once
+    // when no active transition is needed, otherwise after the system accepts and
+    // keeps the protected items intact.
+    func apply(
+      _ next: BarVisibilityPlan, force: Bool = false, applied: @escaping @MainActor () -> Void,
+      failed: @escaping @MainActor () -> Void
+    ) -> Bool {
       if !next.hasTargets {
         clear()
+        applied()
         return true
       }
       if !Self.shouldReapply(next: next, current: plan, force: force) {
         // Even with an unchanged allowlist a pinned process can exit or relaunch.
-        if deadline == nil { reconcile(next) }
+        if deadline == nil && audit == nil {
+          reconcile(next)
+          applied()
+        }
         return true
       }
       let create = NSSelectorFromString("initWithAllowedSystemItems:allowedBundleIdentifiers:")
@@ -242,6 +254,7 @@ struct BarVisibilityPlan: Equatable {
       }
       let token = assertion.init()
       audit?.cancel()
+      audit = nil
       let id = UUID()
       request = id
       plan = next
@@ -266,14 +279,21 @@ struct BarVisibilityPlan: Equatable {
             self.release(self.previous)
             self.previous = nil
             self.reconcile(next)
-            guard !before.isEmpty else { return }
+            guard !before.isEmpty else {
+              applied()
+              return
+            }
             self.audit = Task { [weak self] in
               for delay in [150, 350, 600] {
                 do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
                 guard let self, !Task.isCancelled, self.plan == next else { return }
                 // Display hot-plug/unplug changes per-app status window counts across screens;
                 // do not falsely treat a removed screen's duplicate status window as a hidden app.
-                guard NSScreen.screens.count == screenCount else { return }
+                guard NSScreen.screens.count == screenCount else {
+                  self.audit = nil
+                  applied()
+                  return
+                }
                 guard let after = self.protectedCounts(next) else {
                   self.clear()
                   failed()
@@ -286,6 +306,9 @@ struct BarVisibilityPlan: Equatable {
                 failed()
                 return
               }
+              guard let self, !Task.isCancelled, self.plan == next else { return }
+              self.audit = nil
+              applied()
             }
           } else {
             self.clear()
@@ -297,9 +320,13 @@ struct BarVisibilityPlan: Equatable {
       return true
     }
   #else
+    var isTransitioning: Bool { false }
     var hasExposedExcludedItems: Bool { false }
     func clear() {}
-    func apply(_ next: BarVisibilityPlan, force: Bool = false, failed: @escaping @MainActor () -> Void) -> Bool { false }
+    func apply(
+      _ next: BarVisibilityPlan, force: Bool = false, applied: @escaping @MainActor () -> Void,
+      failed: @escaping @MainActor () -> Void
+    ) -> Bool { false }
   #endif
 }
 
@@ -326,8 +353,13 @@ struct BarVisibilityPlan: Equatable {
   }
 
   func perform(source: pid_t = getpid()) async -> Bool {
-    guard Self.idle, Self.owner(end) == neighbor, Self.owner(start) == source,
-      Self.idle, !Task.isCancelled, let original = CGEvent(source: nil)?.location,
+    guard Self.idle, Self.owner(end) == neighbor, Self.owner(start) == source else {
+      // A refused drag is otherwise indistinguishable from a user stopping it.
+      placementLog.notice(
+        "Drag refused: idle=\(Self.idle) startOwner=\(Self.owner(start) ?? -1) source=\(source) endOwner=\(Self.owner(end) ?? -1) neighbor=\(neighbor) start=\(start.x),\(start.y) end=\(end.x),\(end.y)")
+      return false
+    }
+    guard Self.idle, !Task.isCancelled, let original = CGEvent(source: nil)?.location,
       let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown,
                          mouseCursorPosition: start, mouseButton: .left),
       let up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp,
@@ -354,7 +386,11 @@ struct BarVisibilityPlan: Equatable {
     down.post(tap: .cghidEventTap)
     for step in 1...steps {
       try? await Task.sleep(for: .milliseconds(step == 1 ? 110 : 14))
-      guard !Task.isCancelled, !userTookOver() else { interrupted = true; return false }
+      guard !Task.isCancelled, !userTookOver() else {
+        placementLog.notice("Drag stopped: cancelled=\(Task.isCancelled) pointerTakenOver=\(userTookOver()) step=\(step)")
+        interrupted = true
+        return false
+      }
       point.x = start.x + (end.x - start.x) * CGFloat(step) / CGFloat(steps)
       guard let drag = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDragged,
         mouseCursorPosition: point, mouseButton: .left) else { interrupted = true; return false }
@@ -363,6 +399,7 @@ struct BarVisibilityPlan: Equatable {
     }
     try? await Task.sleep(for: .milliseconds(60))
     if Task.isCancelled || userTookOver() {
+      placementLog.notice("Drag stopped before release: cancelled=\(Task.isCancelled) pointerTakenOver=\(userTookOver())")
       interrupted = true
     }
     return !interrupted

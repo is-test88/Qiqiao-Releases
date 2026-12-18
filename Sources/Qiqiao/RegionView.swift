@@ -654,6 +654,15 @@ final class RegionView: NSView {
   var freezeFailed: ((Error) -> Void)?
   var stillTask: Task<SelectionStill, Error>?
   private var still: SelectionStill?
+  // The screen as it was at the hotkey. It is read before this panel takes
+  // the pointer or key focus, so a tooltip or hover card that was showing is
+  // part of it, and every later region of this session is cropped from it.
+  private var opening: SelectionStill?
+  private var openingTask: Task<SelectionStill, Error>?
+  /// True while the opening frame is being read and the panel must stay inert.
+  private(set) var awaitsOpeningFrame = false
+  /// The panel may take the pointer and key focus from now on.
+  var openingFrameRead: (() -> Void)?
   var delayedPreview: ((Int?) async throws -> SelectionStill)?
   private struct MosaicKey: Equatable {
     let rect: CGRect
@@ -698,16 +707,68 @@ final class RegionView: NSView {
     }
   }
 
-  func discardStill() {
+  func discardStill(keepOpening: Bool = true) {
     clearMosaic()
     stillTask?.cancel()
     stillTask = nil
     pickingColor = false
     colorFeedback = nil
     still = nil
+    if !keepOpening {
+      openingTask?.cancel()
+      openingTask = nil
+      opening = nil
+      awaitsOpeningFrame = false
+      openingFrameRead = nil
+    }
   }
+  // Reads the opening frame at once, before there is any selection.
+  func freezeOpeningFrame() {
+    guard let freeze, openingTask == nil else { return }
+    awaitsOpeningFrame = true
+    let index = snappedIndex
+    let task = Task { [weak self] in
+      do {
+        try Task.checkCancellation()
+        let frame = try await freeze(index)
+        try Task.checkCancellation()
+        self?.opening = frame
+        self?.still = frame
+        self?.refreshMosaic()
+        self?.openingFrameArrived()
+        self?.needsDisplay = true
+        return frame
+      } catch {
+        if !Task.isCancelled { self?.freezeFailed?(error) }
+        throw error
+      }
+    }
+    openingTask = task
+    if stillTask == nil { stillTask = task }
+  }
+
+  private func openingFrameArrived() {
+    guard awaitsOpeningFrame else { return }
+    awaitsOpeningFrame = false
+    openingFrameRead?()
+  }
+
+  // The opening frame did not arrive in time. A panel must never stay inert.
+  func openingFrameTimedOut() { openingFrameArrived() }
+
   func freezeSelection() {
-    guard let freeze, valid, stillTask == nil else { return }
+    guard let freeze, valid else { return }
+    // A region of this session keeps the opening frame. Reading again would
+    // capture the live screen, where the tooltip has meanwhile been closed.
+    if let opening, snappedIndex == nil {
+      guard still == nil || still?.image !== opening.image else { return }
+      still = opening
+      stillTask = openingTask
+      refreshMosaic()
+      needsDisplay = true
+      return
+    }
+    guard stillTask == nil else { return }
     let index = snappedIndex
     stillTask = Task { [weak self] in
       do {
@@ -1112,11 +1173,16 @@ final class RegionView: NSView {
       drawWindows()
       return
     }
-    if let still, let display = stillDisplay, !rect.isEmpty, let context = NSGraphicsContext.current?.cgContext {
+    // The opening frame stays as the backdrop outside the selection as well:
+    // a tooltip or hover card that was showing remains visible while selecting.
+    if let display = stillDisplay, let context = NSGraphicsContext.current?.cgContext {
       context.saveGState()
-      context.clip(to: rect)
       context.interpolationQuality = .none
-      context.draw(still.image, in: still.frame(on: display))
+      if let opening { context.draw(opening.image, in: opening.frame(on: display)) }
+      if let still, still.image !== opening?.image, !rect.isEmpty {
+        context.clip(to: rect)
+        context.draw(still.image, in: still.frame(on: display))
+      }
       context.restoreGState()
     }
     // Draw only outside the selection. Clearing the interior erases any content

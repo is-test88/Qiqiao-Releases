@@ -66,7 +66,7 @@ enum ShotTarget: Sendable {
     NotificationCenter.default.removeObserver(self)
     NSWorkspace.shared.notificationCenter.removeObserver(self)
     for panel in panels {
-      (panel.contentView as? RegionView)?.discardStill()
+      (panel.contentView as? RegionView)?.discardStill(keepOpening: false)
       panel.orderOut(nil)
       panel.makeFirstResponder(nil)
       panel.contentView = nil
@@ -126,6 +126,35 @@ enum ShotTarget: Sendable {
           return
         }
         var restoredPanel: Popup?
+        // The opening frame is read before any panel takes the pointer or key
+        // focus: the application under an interactive panel closes its tooltip
+        // or hover card before the pixels are read.
+        let opensFrozen = mode != .windows && options.delay == 0
+        var focusedPanel: Popup?
+        @MainActor func thaw(_ panel: Popup, _ view: RegionView?, selection: ShotSelection) {
+          // A frozen start waits here until the view has read its opening frame.
+          guard let view, !view.awaitsOpeningFrame else { return }
+          panel.ignoresMouseEvents = false
+          view.updateHover(at: view.convert(panel.mouseLocationOutsideOfEventStream, from: nil),
+                           flags: NSEvent.modifierFlags)
+          guard panel === focusedPanel else { return }
+          focusedPanel = nil
+          guard !selection.panels.contains(where: {
+            $0 !== panel && $0.isVisible && $0.isOnActiveSpace && $0.isKeyWindow
+          }) else { return }
+          panel.makeKeyAndOrderFront(nil)
+          // Space transitions can swallow the first order-front. Retry the same
+          // panel once, never reopen after Escape or steal another selection.
+          Task { @MainActor [weak selection, weak panel] in
+            try? await Task.sleep(for: .milliseconds(160))
+            guard let selection, let panel, selection.areaCompletion != nil,
+              selection.panels.contains(where: { $0 === panel }),
+              !selection.panels.contains(where: { $0.isVisible && $0.isOnActiveSpace && $0.isKeyWindow }),
+              !PreviewDisplays.pausedNow else { return }
+            panel.orderFrontRegardless()
+            panel.makeKeyAndOrderFront(nil)
+          }
+        }
         for screen in NSScreen.screens {
           guard let display = ShotDisplay.read(screen) else { continue }
           let panel = Popup(
@@ -226,11 +255,18 @@ enum ShotTarget: Sendable {
           panel.contentView = view
           panel.makeFirstResponder(view)
           panel.setFrame(screen.frame, display: true)
+          if opensFrozen { panel.ignoresMouseEvents = true }
           panel.orderFrontRegardless()
           if mode != .windows {
             let id = CGWindowID(panel.windowNumber)
             view.stillDisplay = display
             view.freezeFailed = { [weak self] in self?.fail($0) }
+            view.openingFrameRead = { [weak self, weak panel, weak view] in
+              // A selection that ended before the frame arrived stays closed.
+              guard let self, let panel, self.areaCompletion != nil,
+                self.panels.contains(where: { $0 === panel }) else { return }
+              thaw(panel, view, selection: self)
+            }
             let captureFrame: (Int?) async throws -> SelectionStill = { index in
               let target = mode == .area && !reselect && !menuVisible ? index.map { candidates[$0].0 } : nil
               return try await SelectionStill.capture(on: display, target: target, displays: displays,
@@ -238,7 +274,12 @@ enum ShotTarget: Sendable {
             }
             if options.delay == 0 {
               view.freeze = captureFrame
-              view.freezeSelection()
+              view.freezeOpeningFrame()
+              // A slow read must never leave a panel that ignores the pointer.
+              Task { @MainActor [weak view] in
+                do { try await Task.sleep(for: .milliseconds(700)) } catch { return }
+                view?.openingFrameTimedOut()
+              }
             } else if mode == .area && !reselect {
               // A preview must never replace the frame taken after the countdown.
               view.delayedPreview = captureFrame
@@ -251,24 +292,8 @@ enum ShotTarget: Sendable {
         }
         // Return and arrow keys must act on the restored area even when the
         // editor that initiated reselection is on another display.
-        let focused =
-          restoredPanel ?? panels.first { $0.frame.contains(NSEvent.mouseLocation) } ?? first
-        focused.makeKeyAndOrderFront(nil)
-        // Space transitions can swallow the first order-front. Retry the same
-        // panel once, never reopen after Escape or steal another selection.
-        Task { @MainActor [weak self, weak focused] in
-          try? await Task.sleep(for: .milliseconds(160))
-          guard let self, let focused, self.areaCompletion != nil,
-            self.panels.contains(where: { $0 === focused }),
-            !self.panels.contains(where: { $0.isVisible && $0.isOnActiveSpace && $0.isKeyWindow }),
-            !PreviewDisplays.pausedNow else { return }
-          focused.orderFrontRegardless()
-          focused.makeKeyAndOrderFront(nil)
-        }
-        if let view = focused.contentView as? RegionView {
-          view.updateHover(at: view.convert(focused.mouseLocationOutsideOfEventStream, from: nil),
-                           flags: NSEvent.modifierFlags)
-        }
+        focusedPanel = restoredPanel ?? panels.first { $0.frame.contains(NSEvent.mouseLocation) } ?? first
+        thaw(focusedPanel ?? first, focusedPanel?.contentView as? RegionView, selection: self)
       }
     } onCancel: {
       Task { @MainActor in self.cancel() }
