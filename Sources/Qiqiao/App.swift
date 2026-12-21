@@ -1273,7 +1273,7 @@ enum WorkspaceSheetPolicy {
     model.divider.didCollapse = nil
     // A routine reveal only reads the order; a repair follows the next collapse.
     model.divider.revealedPlacements = { [weak self] screen, display, rules in
-      await self?.model.revealedPlacements(rules: rules, screen: screen, display: display) ?? []
+      await self?.model.revealedPlacements(rules: rules, screen: screen, display: display)
     }
     model.divider.repairOrder = { [weak self] in
       self?.model.arrangeStatusItems(trigger: .orderRepair)

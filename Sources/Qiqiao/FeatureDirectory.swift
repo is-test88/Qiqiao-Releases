@@ -104,7 +104,7 @@ struct Feature: Identifiable {
     Feature("clip.image", .paste, "编辑图片副本", "选择图片，打开更多操作中的编辑图片副本", .manage(.paste), "移除背景 还原背景 图片旋转 抠图 去背景 翻转"),
     Feature("clip.file", .paste, "查看剪贴板文件", "选择文件记录，从更多操作或右键菜单定位", .manage(.paste), "访达显示 多文件 文件引用 拖出 拖入 图片文件"),
     Feature("clip.color", .paste, "编辑颜色", "选中颜色记录，编辑副本并转换色值格式", .manage(.paste), "颜色转换 颜色编辑 色卡 RGB"),
-    Feature("shot.mark", .capture, "截图标注工具", "框选后选择形状、画笔、文字、编号或遮挡", .quick(.area), "矩形 椭圆 铅笔 线条 箭头 高亮 步骤编号 实色遮挡 模糊 马赛克 画笔 文字标注"),
+    Feature("shot.mark", .capture, "截图标注工具", "框选后选择形状、画笔、文字、编号或遮挡", .quick(.area), "矩形 椭圆 铅笔 线条 箭头 高亮 步骤编号 实色遮挡 模糊 马赛克 安全马赛克 不可逆打码 画笔 文字标注"),
     Feature("shot.redactFinder", .capture, "查找可遮挡区域", "在截图编辑器主动查找手机号、邮箱或密钥并逐个确认遮挡", .manage(.capture), "遮挡建议 脱敏 隐藏敏感信息 打码 查找可遮挡区域 干净副本"),
     Feature("shot.beautifyRuler", .capture, "截图背景美化与像素标尺", "在截图编辑器设置留白、渐变、圆角、阴影、比例预设和原图像素测距", .manage(.capture), "背景美化 渐变 圆角 阴影 留白 比例 16:9 像素标尺 测距 量尺寸"),
     Feature("shot.pin", .capture, "截图贴在桌面", "框选后按 T 贴图，支持穿透找回、批量隐藏与可选重启恢复", .quick(.area), "悬浮截图 贴图 置顶 缩放贴图 鼠标穿透 找回贴图 批量隐藏 恢复贴图 重启恢复"),

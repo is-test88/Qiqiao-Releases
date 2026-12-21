@@ -59,8 +59,6 @@ struct Editor: View {
     stopPicking()
     typing = false
     reading.clear()
-    mosaic = nil
-    previewMasks = []
     image = value.image
     history = value.history
     currentArea = value.area
@@ -144,7 +142,7 @@ struct Editor: View {
       if history.captionCovered(live ?? mark, size: original) {
         Text("文字与遮挡重叠，已隐藏内容")
       } else if mark.ink == .mosaic {
-        Text("马赛克不适合隐藏敏感信息")
+        Text("导出图像只保留打码结果；在编辑器里移动或删除马赛克会露出原图")
       } else {
         MarkStyleControls(
           ink: mark.ink,
@@ -197,13 +195,6 @@ struct Editor: View {
   @State private var preparingPreview = false
   @State private var submittingPreview = false
 
-  @State private var mosaic: CGImage?
-  @State private var previewMasks: [Mark] = []
-  private var masks: [Mark] { marks.filter { $0.ink == .redact } }
-  private struct MosaicKey: Equatable { let image: ObjectIdentifier; let masks: [Mark]? }
-  private var previewKey: [Mark]? {
-    tool == .mosaic || marks.contains { $0.ink == .mosaic } ? masks : nil
-  }
   @Environment(\.accessibilityReduceMotion) private var reduce
   @State private var error = ""
   @State private var pointer = EditorPointer()
@@ -211,13 +202,14 @@ struct Editor: View {
   @State private var format = EditorColor.Format.hex
   @State private var copiedColor: EditorColor?
 
+  private var masks: [Mark] { marks.filter { $0.ink.isCover } }
   private func copyColor(_ point: CGPoint, in size: CGSize) {
     guard !reading.active, !saving, live == nil, !typing else { return }
     picking = false
     copiedColor = nil
     guard
       let color = EditorColor.sample(
-        image, at: point, in: size, marks: marks, mosaic: mosaic, previewMasks: previewMasks)
+        image, at: point, in: size, marks: marks)
     else {
       error = "取色未完成，请在预览更新后重试"
       return
@@ -334,7 +326,7 @@ struct Editor: View {
         if selecting {
           inspector
         } else if tool == .mosaic {
-          Label("拖动添加马赛克。保护敏感信息请用实色遮挡", systemImage: "square.grid.3x3.fill")
+          Label("拖动添加不可逆安全马赛克，完全覆盖原图像素", systemImage: "square.grid.3x3.fill")
         } else {
           MarkStyleControls(ink: tool, style: defaultStyle, commands: commands, editing: false)
           if tool == .label {
@@ -355,20 +347,11 @@ struct Editor: View {
       }
       Color.clear.aspectRatio(original.width / original.height, contentMode: .fit)
         .background { EditorBackdrop(image: image).allowsHitTesting(false) }
-        .task(id: MosaicKey(image: ObjectIdentifier(image), masks: previewKey)) {
-        guard let key = previewKey else {
-          mosaic = nil
-          return
-        }
-        let next = await Flatten.preview(image, masks: key)
-        guard !Task.isCancelled else { return }
-        previewMasks = key
-        mosaic = next
-      }.overlay {
+        .overlay {
         GeometryReader { geo in
           Color.clear.overlay {
             EditorPointerSurface(pointer: pointer, original: original, marks: marks,
-              live: live, selected: selected, mosaic: mosaic, previewMasks: previewMasks)
+              live: live, selected: selected)
               .allowsHitTesting(false)
             if let ruler {
               rulerOverlay(ruler, in: geo.size)

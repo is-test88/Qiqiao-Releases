@@ -14,6 +14,8 @@ enum Ink: String, CaseIterable, Sendable {
   case highlight = "高亮"
   case number = "编号"
   case label = "文字"
+
+  var isCover: Bool { self == .mosaic || self == .redact }
 }
 enum Pigment: String, CaseIterable, Sendable, Codable {
   case red = "红"
@@ -53,6 +55,11 @@ struct Mark: Sendable, Equatable {
   static func nextNumber(_ marks: [Mark]) -> String {
     String(marks.lazy.filter { $0.ink == .number }.count + 1)
   }
+  static func drawAnnotations(_ marks: [Mark], in c: CGContext, size: CGSize) {
+    for mark in marks where !mark.ink.isCover { mark.draw(c, size: size) }
+    // Both kinds of cover hide annotations even when the annotation was added later.
+    for mark in marks where mark.ink == .mosaic { mark.draw(c, size: size) }
+  }
   static func arrowPath(from first: CGPoint, to last: CGPoint, line: CGFloat) -> CGPath {
     let path = CGMutablePath()
     let dx = last.x - first.x
@@ -79,7 +86,7 @@ struct Mark: Sendable, Equatable {
     path.closeSubpath()
     return path
   }
-  func draw(_ c: CGContext, size: CGSize, mosaic: CGImage? = nil) {
+  func draw(_ c: CGContext, size: CGSize) {
     let pts = points.map { CGPoint(x: $0.x * size.width, y: $0.y * size.height) }
     guard let first = pts.first, let last = pts.last else { return }
     let rect = CGRect(
@@ -101,15 +108,16 @@ struct Mark: Sendable, Equatable {
     c.setLineWidth(line)
     switch ink {
     case .mosaic:
-      c.clip(to: rect)
-      if let mosaic {
-        c.interpolationQuality = .high
-        c.translateBy(x: 0, y: size.height)
-        c.scaleBy(x: 1, y: -1)
-        c.draw(mosaic, in: CGRect(origin: .zero, size: size))
+      let covered = rect.integral.insetBy(dx: -1, dy: -1)
+      c.setShouldAntialias(false)
+      c.setAlpha(1)
+      c.clip(to: covered)
+      if let grid = ImageTools.safeMosaicGrid(covering: covered, canvas: size) {
+        c.interpolationQuality = .none
+        c.draw(grid.image, in: grid.rect)
       } else {
-        c.setFillColor(gray: 0.4, alpha: 1)
-        c.fill(rect)
+        c.setFillColor(gray: 0.55, alpha: 1)
+        c.fill(covered)
       }
     case .redact:
       c.setShouldAntialias(false)
@@ -175,26 +183,11 @@ enum Flatten {
     for mark in masks { mark.draw(c, size: size) }
     return c
   }
-  @concurrent static func preview(_ source: CGImage, masks: [Mark]) async -> CGImage? {
-    if masks.isEmpty { return ImageTools.frostedGlass(source) }
-    guard let masked = maskedCanvas(source, masks: masks)?.makeImage() else { return nil }
-    return ImageTools.frostedGlass(masked)
-  }
   static func image(_ source: CGImage, marks: [Mark]) -> CGImage? {
     let masks = marks.filter { $0.ink == .redact }
     let size = CGSize(width: source.width, height: source.height)
     guard let c = maskedCanvas(source, masks: masks) else { return nil }
-    // Mask before downsampling as well as after compositing. Otherwise a mosaic
-    // cell that straddles a redaction can carry color from inside it.
-    var preview: CGImage?
-    if marks.contains(where: { $0.ink == .mosaic }) {
-      if masks.isEmpty {
-        preview = ImageTools.frostedGlass(source)
-      } else if let masked = c.makeImage() {
-        preview = ImageTools.frostedGlass(masked)
-      }
-    }
-    for mark in marks where mark.ink != .redact { mark.draw(c, size: size, mosaic: preview) }
+    Mark.drawAnnotations(marks, in: c, size: size)
     for mark in marks where mark.ink == .redact { mark.draw(c, size: size) }
     return c.makeImage()
   }

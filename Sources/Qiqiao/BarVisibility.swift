@@ -337,6 +337,8 @@ struct BarVisibilityPlan: Equatable {
       && flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift]).isEmpty
       && CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .scrollWheel) > 0.20
       && CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .mouseMoved) > 0.20
+      && CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDragged) > 0.20
+      && CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseUp) > 0.20
       && CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown) > 0.20
   }
 

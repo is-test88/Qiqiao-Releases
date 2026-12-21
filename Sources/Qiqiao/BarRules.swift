@@ -448,12 +448,15 @@ extension BarRules {
     let existing = Dictionary(grouping: updated[Self.orderKey, default: []] + additions) {
       Self.parse($0)?.bundle.lowercased() ?? ""
     }
+    let originalBundle = Dictionary(
+      next.ordered.map { ($0.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
     let all = next.ordered.map { $0.lowercased() } + ids.filter { !next.contains($0) }
     let members = Set(ids)
     var order = ids.makeIterator()
     updated[Self.orderKey] = all.flatMap { old -> [String] in
       let id = members.contains(old) ? order.next() ?? old : old
-      return existing[id] ?? [(next.labels[id] ?? id) + " >>> " + id]
+      let bundle = originalBundle[id] ?? id
+      return existing[id] ?? [(next.labels[id] ?? bundle) + " >>> " + bundle]
     }
     return try Self.checked(updated)
   }

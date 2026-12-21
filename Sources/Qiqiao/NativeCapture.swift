@@ -280,9 +280,6 @@ enum ShotTarget: Sendable {
                 do { try await Task.sleep(for: .milliseconds(700)) } catch { return }
                 view?.openingFrameTimedOut()
               }
-            } else if mode == .area && !reselect {
-              // A preview must never replace the frame taken after the countdown.
-              view.delayedPreview = captureFrame
             }
           }
         }
@@ -525,12 +522,6 @@ struct SelectionStill: Sendable {
     guard CGRect(x: 0, y: 0, width: image.width, height: image.height).contains(box),
       let crop = image.cropping(to: box) else { throw ShotError.changed }
     return box.size == CGSize(width: image.width, height: image.height) ? image : crop
-  }
-
-  @concurrent func frosted(_ area: ShotArea, masks: [Mark]) async throws -> CGImage? {
-    try Task.checkCancellation()
-    // Downsample the slice directly. Only the small pixel grid survives this task.
-    return await Flatten.preview(try crop(area), masks: masks)
   }
 
   @concurrent func output(_ area: ShotArea, marked: Bool) async throws -> CGImage {

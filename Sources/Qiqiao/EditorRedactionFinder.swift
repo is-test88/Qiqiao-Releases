@@ -69,9 +69,6 @@ enum EditorRedactionFinder {
     try VNImageRequestHandler(cgImage: image).perform([request])
     try Task.checkCancellation()
 
-    let padX = min(0.015, 6.0 / Double(max(1, image.width)))
-    let padY = min(0.02, 5.0 / Double(max(1, image.height)))
-
     var suggestions: [RedactionSuggestion] = []
     for observation in request.results ?? [] {
       try Task.checkCancellation()
@@ -88,6 +85,12 @@ enum EditorRedactionFinder {
           } else {
             visionBox = observation.boundingBox
           }
+          // Scale padding with line height so ascenders, descenders and AA halos stay fully covered on Retina.
+          let boxPxH = visionBox.height * Double(image.height)
+          let padPxX = min(20.0, max(6.0, boxPxH * 0.22))
+          let padPxY = min(14.0, max(5.0, boxPxH * 0.16))
+          let padX = padPxX / Double(max(1, image.width))
+          let padY = padPxY / Double(max(1, image.height))
           // Convert Vision normalized coordinates (bottom-left origin) to Mark coordinates (top-left origin).
           let topLeft = CGRect(
             x: max(0, visionBox.minX - padX),

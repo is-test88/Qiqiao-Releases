@@ -22,8 +22,7 @@ struct EditorColor: Equatable {
   }
 
   static func sample(
-    _ image: CGImage, at point: CGPoint, in viewport: CGSize, marks: [Mark],
-    mosaic: CGImage? = nil, previewMasks: [Mark] = []
+    _ image: CGImage, at point: CGPoint, in viewport: CGSize, marks: [Mark]
   ) -> Self? {
     guard viewport.width > 0, viewport.height > 0, viewport.width.isFinite,
       viewport.height.isFinite,
@@ -36,12 +35,9 @@ struct EditorColor: Equatable {
           | CGBitmapInfo.byteOrder32Big.rawValue)
     else { return nil }
     let masks = marks.filter { $0.ink == .redact }
-    if marks.contains(where: { $0.ink == .mosaic }), mosaic == nil || masks != previewMasks {
-      return nil
-    }
 
     // Clip the export drawing to one native pixel. Keep the original size for line
-    // widths, text and mosaic cells, regardless of the window's display scale.
+    // widths, text and mosaic tiles, regardless of the window's display scale.
     let size = CGSize(width: image.width, height: image.height)
     let x = min(size.width - 1, floor(point.x / viewport.width * size.width))
     let y = min(size.height - 1, floor(point.y / viewport.height * size.height))
@@ -49,7 +45,7 @@ struct EditorColor: Equatable {
     c.draw(image, in: CGRect(origin: .zero, size: size))
     c.translateBy(x: 0, y: size.height)
     c.scaleBy(x: 1, y: -1)
-    for mark in marks where mark.ink != .redact { mark.draw(c, size: size, mosaic: mosaic) }
+    Mark.drawAnnotations(marks, in: c, size: size)
     for mask in masks { mask.draw(c, size: size) }
 
     guard let bytes = c.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
@@ -101,8 +97,6 @@ struct EditorPointerSurface: NSViewRepresentable {
   let marks: [Mark]
   let live: Mark?
   let selected: Int?
-  let mosaic: CGImage?
-  let previewMasks: [Mark]
 
   func makeNSView(context: Context) -> Surface { Surface() }
   func updateNSView(_ view: Surface, context: Context) {
@@ -132,10 +126,7 @@ struct EditorPointerSurface: NSViewRepresentable {
     if let live {
       if let selected { shown[selected] = live } else { shown.append(live) }
     }
-    let currentMosaic = shown.filter { $0.ink == .redact } == previewMasks ? mosaic : nil
-    for mark in shown where mark.ink != .redact {
-      mark.draw(c, size: original, mosaic: currentMosaic)
-    }
+    Mark.drawAnnotations(shown, in: c, size: original)
     for mark in shown where mark.ink == .redact { mark.draw(c, size: original) }
     if let selected {
       let unit = original.width / size.width

@@ -96,6 +96,7 @@ private let groups = BarRules([
   divider.anchorBound = { true }
   divider.ownerIdentifier = { "local.qiqiao.test" }
   divider.pointerHeld = { false }
+  divider.displayReady = { _ in true }
   divider.visibilityRules = {
     BarRules(["arrOfNormalHidden": ["离线 >>> offline.demo"], "arrOfForEverHidden": ["保密 >>> secret.demo"]])
   }
@@ -155,7 +156,7 @@ private let groups = BarRules([
 }
 
 @MainActor private func collapsedBarWithReader(
-  _ icons: @escaping @MainActor () -> [BarPlacement]
+  _ icons: @escaping @MainActor () -> [BarPlacement]?
 ) throws -> (BarDivider, NSStatusItem, UserDefaults, reads: () -> Int, repairs: () -> Int) {
   let bar = try compactBarForEditing()
   bar.0.visibilityRules = { groups }
@@ -169,7 +170,7 @@ private let groups = BarRules([
   func own(_ ids: [String]) -> [BarPlacement] { row(ids.map { $0 == "owner" ? "local.qiqiao.test" : $0 }) }
   bar.0.revealedPlacements = { _, _, _ in
     reads += 1
-    return own(icons().map(\.bundle))
+    return icons().map { own($0.map(\.bundle)) }
   }
   bar.0.repairOrder = { repairs += 1 }
   return (bar.0, bar.1, bar.2, { reads }, { repairs })
@@ -313,4 +314,89 @@ private let groups = BarRules([
   bar.0.hold()
   try await Task.sleep(for: .milliseconds(700))
   #expect(bar.reads() == 0 && !bar.0.orderRepair.needed)
+}
+
+@Test func barPlacementEvaluateConvergesImmediatelyWhenHeadlessAppsHaveNoPendingIcons() {
+  var samples = BarPlacementSamples()
+  let partial = [
+    BarPlacement(bundle: "owner", pid: 1, frame: CGRect(x: 0, y: 3, width: 28, height: 24)),
+    BarPlacement(bundle: "pin", pid: 2, frame: CGRect(x: 32, y: 3, width: 28, height: 24)),
+    BarPlacement(bundle: "cloud", pid: 3, frame: CGRect(x: 64, y: 3, width: 28, height: 24)),
+  ]
+  // Running app 99 has no AXExtrasMenuBar children in transit, so do not burn retry cycles waiting for it.
+  #expect(samples.evaluate(partial, pending: []) == .waiting)
+  #expect(samples.evaluate(partial, pending: []) == .stable)
+}
+
+@Test func barPlacementEvaluateFollowsRealInTransitProgressAndConverges() {
+  let base = [
+    BarPlacement(bundle: "owner", pid: 1, frame: CGRect(x: 0, y: 3, width: 28, height: 24)),
+    BarPlacement(bundle: "pin", pid: 2, frame: CGRect(x: 32, y: 3, width: 28, height: 24)),
+  ]
+  let with3 = base + [BarPlacement(bundle: "cloud", pid: 3, frame: CGRect(x: 64, y: 3, width: 28, height: 24))]
+  let with34 = with3 + [BarPlacement(bundle: "mail", pid: 4, frame: CGRect(x: 96, y: 3, width: 28, height: 24))]
+  let with345 = with34 + [BarPlacement(bundle: "music", pid: 5, frame: CGRect(x: 128, y: 3, width: 28, height: 24))]
+
+  var shrinking = BarPlacementSamples()
+  #expect(shrinking.evaluate(base, pending: [3, 4, 5]) == .waiting)
+  #expect(shrinking.evaluate(with3, pending: [4, 5]) == .waiting)
+  #expect(shrinking.evaluate(with34, pending: [5]) == .waiting)
+  #expect(shrinking.evaluate(with345, pending: []) == .waiting)
+  #expect(shrinking.evaluate(with345, pending: []) == .stable)
+
+  // Oscillating pending counts must not reset the stall budget because lowestPendingCount only decreases.
+  var oscillating = BarPlacementSamples()
+  #expect(oscillating.evaluate(with3, pending: [4, 5]) == .waiting)
+  #expect(oscillating.evaluate(with34, pending: [5]) == .waiting)
+  #expect(oscillating.evaluate(with3, pending: [4, 5]) == .waiting)
+  #expect(oscillating.evaluate(with34, pending: [5]) == .waiting)
+  #expect(oscillating.evaluate(with3, pending: [4, 5]) == .waiting)
+  #expect(oscillating.evaluate(with3, pending: [4, 5]) == .unresolved)
+}
+
+@Test func barPlacementNeverConfirmsAVisibleSubsetWhileAnIconIsStillPending() {
+  let pinnedOnly = [
+    BarPlacement(bundle: "owner", pid: 1, frame: CGRect(x: 0, y: 3, width: 28, height: 24)),
+    BarPlacement(bundle: "pin", pid: 2, frame: CGRect(x: 32, y: 3, width: 28, height: 24)),
+  ]
+  let partial = pinnedOnly + [
+    BarPlacement(bundle: "cloud", pid: 3, frame: CGRect(x: 64, y: 3, width: 28, height: 24)),
+  ]
+  for visible in [pinnedOnly, partial] {
+    var stuck = BarPlacementSamples()
+    // A second extra may be pending even when its process already has a visible icon.
+    let outcomes = (0..<5).map { _ in stuck.evaluate(visible, pending: [3]) }
+    #expect(outcomes == [.waiting, .waiting, .waiting, .waiting, .unresolved])
+  }
+}
+
+@MainActor @Test(arguments: [false, true])
+func barSavedOrderSkipsAnUnobservableReveal(pending: Bool) async throws {
+  let pinnedOnly = row(["pin", "owner"])
+  #expect(BarPlacement.matchesSavedOrder(pinnedOnly, rules: groups, owner: "owner") == true)
+  #expect(BarPlacement.matchesSavedOrder(pinnedOnly, rules: groups, owner: "owner", requireNormal: true) == nil)
+
+  let bar = try collapsedBarWithReader { pending ? nil : pinnedOnly }
+  defer { release((bar.0, bar.1, bar.2)) }
+  let divider = bar.0
+  divider.orderRepair.revealed(ordered: false)
+  #expect(divider.orderRepair.needed)
+  divider.expand()
+  try await Task.sleep(for: .milliseconds(700))
+  #expect(bar.reads() == 1 && divider.orderRepair.needed)
+}
+
+@Test func barRulesPlacingPreservesMixedCaseBundleIDs() throws {
+  let rules = BarRules([
+    "arrOfNormalHidden": ["微信 >>> com.tencent.xinWeChat", "邮件 >>> com.example.MailApp"],
+  ])
+  let visible = [
+    Target(pid: 1, name: "微信", detail: "", appOnly: false, bundle: "com.tencent.xinWeChat"),
+    Target(pid: 2, name: "邮件", detail: "", appOnly: false, bundle: "com.example.MailApp"),
+  ]
+  let updated = try rules.placing(visible[1], in: .ordinary, before: "com.tencent.xinWeChat", visible: visible)
+  let plist = try PropertyListSerialization.propertyList(from: updated.encoded(), format: nil) as? [String: [String]]
+  let order = try #require(plist?["arrOfAlwaysDisplay"])
+  #expect(order.contains { $0.hasSuffix(">>> com.tencent.xinWeChat") })
+  #expect(order.contains { $0.hasSuffix(">>> com.example.MailApp") })
 }

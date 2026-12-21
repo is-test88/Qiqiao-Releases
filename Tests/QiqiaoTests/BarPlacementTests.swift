@@ -159,23 +159,17 @@ private func barFrames(_ ids: [String]) -> [BarPlacement] {
 
 @Test func barPlacementWaitsForLateIconsAndRechecksChangedFrames() {
   var samples = BarPlacementSamples()
-  func stable(_ icons: [BarPlacement], expecting: Set<pid_t>) -> Bool {
-    samples.stable(icons, expecting: expecting)
-  }
   let pinned = barFrames(["owner", "a"])
   let visible = barFrames(["owner", "a", "music", "music"])
-  #expect(!stable(pinned, expecting: [3]))
-  #expect(!stable(pinned, expecting: [3]))
-  #expect(!stable(visible, expecting: [3]))
-  #expect(stable(visible, expecting: [3]))
+  #expect(samples.evaluate(pinned, pending: [3]) == .waiting)
+  #expect(samples.evaluate(pinned, pending: [3]) == .waiting)
+  #expect(samples.evaluate(visible, pending: []) == .waiting)
+  #expect(samples.evaluate(visible, pending: []) == .stable)
   samples.reset()
-  #expect(!stable(visible, expecting: [3]))
+  #expect(samples.evaluate(visible, pending: []) == .waiting)
   let reordered = barFrames(["music", "music", "owner", "a"])
-  #expect(!stable(reordered, expecting: [1]))
-  #expect(stable(reordered, expecting: [1]))
-  var headless = BarPlacementSamples()
-  #expect((0..<6).map { _ in headless.stable(pinned, expecting: [3]) } ==
-    [false, false, false, false, false, true])
+  #expect(samples.evaluate(reordered, pending: []) == .waiting)
+  #expect(samples.evaluate(reordered, pending: []) == .stable)
 }
 
 @Test func barPlacementMovesOneBlockingItemAndRejectsDifferentRows() throws {

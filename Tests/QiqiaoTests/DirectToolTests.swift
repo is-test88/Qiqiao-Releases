@@ -441,17 +441,24 @@ import Testing
   }
 }
 
-@MainActor @Test func regionMosaicShowsFrostedGlassDuringDragAndAfterRelease() async throws {
+@MainActor @Test func regionMosaicShowsIrreversiblePatternDuringDragAndAfterRelease() async throws {
   _ = NSApplication.shared
   let bounds = CGRect(x: 0, y: 0, width: 840, height: 560)
   let display = ShotDisplay(id: 12, frame: bounds, quartz: bounds, scale: 1)
-  let c = try #require(CGContext(data: nil, width: 840, height: 560, bitsPerComponent: 8,
-    bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-  for x in 0..<840 {
-    c.setFillColor(gray: x < 420 ? (x.isMultiple(of: 2) ? 0.4 : 0) : 1, alpha: 1)
-    c.fill(CGRect(x: x, y: 0, width: 1, height: 560))
+  func makeCanvas(leftDark: Bool) throws -> CGContext {
+    let context = try #require(CGContext(data: nil, width: 840, height: 560, bitsPerComponent: 8,
+      bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    for x in 0..<840 {
+      let gray: CGFloat = leftDark && x < 420 ? (x.isMultiple(of: 2) ? 0.4 : 0) : 1
+      context.setFillColor(gray: gray, alpha: 1)
+      context.fill(CGRect(x: x, y: 0, width: 1, height: 560))
+    }
+    return context
   }
+  let c = try makeCanvas(leftDark: true)
+  let whiteCanvas = try makeCanvas(leftDark: false)
   let still = SelectionStill(image: try #require(c.makeImage()), canvas: bounds, scale: 1, window: false)
+  let whiteStill = SelectionStill(image: try #require(whiteCanvas.makeImage()), canvas: bounds, scale: 1, window: false)
   let window = Popup(contentRect: bounds, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
   defer { window.contentView = nil; window.orderOut(nil) }
   let view = RegionView(frame: bounds)
@@ -465,7 +472,6 @@ import Testing
   _ = try await view.stillTask?.value
   view.keyDown(with: try toolKey(22, "6"))
   #expect(view.tool == .mosaic)
-  await view.mosaicTask?.value
   func draw(_ type: NSEvent.EventType, _ x: Int, _ y: Int) throws {
     let e = try #require(NSEvent.mouseEvent(with: type, location: CGPoint(x: x, y: y), modifierFlags: [],
       timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
@@ -476,29 +482,56 @@ import Testing
     }
   }
   func check(_ bitmap: NSBitmapImageRep, offset: Int) throws {
-    let a = try #require(bitmap.colorAt(x: 240 - offset, y: 280 - offset)?.redComponent)
-    let b = try #require(bitmap.colorAt(x: 241 - offset, y: 280 - offset)?.redComponent)
-    let light = try #require(bitmap.colorAt(x: 580 - offset, y: 280 - offset)?.redComponent)
-    let ramp = try (390...450).map { x in
-      try #require(bitmap.colorAt(x: x - offset, y: 280 - offset)?.redComponent)
+    let tile = ImageTools.safeMosaicTileSize(for: view.rect.size)
+    // Match drawMarks's top-left origin coordinate space: local y = rect.maxY - viewY.
+    // Note: NSBitmapImageRep.colorAt uses top-left origin on both view and export bitmaps.
+    let topLeftOriginY = offset == 0 ? 560 - 420 : 0
+    let originX = offset == 0 ? 140 : 0
+    var seen = Set<Int>()
+    for localRow in stride(from: 64, to: 180, by: tile) {
+      let tileTop = (localRow / tile) * tile
+      for localCol in stride(from: 60, to: 480, by: tile) {
+        let tileLeft = (localCol / tile) * tile
+        let x1 = originX + tileLeft + 1
+        let y1 = topLeftOriginY + tileTop + 1
+        let x2 = originX + tileLeft + tile - 2
+        let y2 = topLeftOriginY + tileTop + tile - 2
+        let sampleA = try #require(bitmap.colorAt(x: x1, y: y1))
+        let sampleB = try #require(bitmap.colorAt(x: x2, y: y2))
+        #expect(sampleA.alphaComponent == 1 && sampleB.alphaComponent == 1)
+        #expect(abs(sampleA.redComponent - sampleB.redComponent) < 0.01)
+        seen.insert(Int((sampleA.redComponent * 255).rounded()))
+      }
     }
-    #expect(Set(ramp).count > 20)
-    #expect(zip(ramp, ramp.dropFirst()).allSatisfy { abs($0 - $1) < 0.05 })
-    #expect(abs(a - b) < 0.02 && light - a > 0.45)
+    #expect(seen.count >= 4)
   }
   try draw(.leftMouseDown, 170, 360)
   for type in [NSEvent.EventType.leftMouseDragged, .leftMouseUp] {
     try draw(type, 650, 180)
+    let surface = try makeCanvas(leftDark: true)
     NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: false)
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: surface, flipped: false)
     view.draw(bounds)
     NSGraphicsContext.restoreGraphicsState()
-    try check(NSBitmapImageRep(cgImage: #require(c.makeImage())), offset: 0)
+    try check(NSBitmapImageRep(cgImage: #require(surface.makeImage())), offset: 0)
   }
   let crop = try await still.output(ShotArea(view.rect, on: display), marked: true)
-  try check(NSBitmapImageRep(cgImage: #require(Flatten.image(crop, marks: view.marks))), offset: 140)
+  let whiteCrop = try await whiteStill.output(ShotArea(view.rect, on: display), marked: true)
+  let darkExport = try #require(Flatten.image(crop, marks: view.marks))
+  let whiteExport = try #require(Flatten.image(whiteCrop, marks: view.marks))
+  try check(NSBitmapImageRep(cgImage: darkExport), offset: 140)
+  let darkRep = NSBitmapImageRep(cgImage: darkExport)
+  let whiteRep = NSBitmapImageRep(cgImage: whiteExport)
+  for y in 200..<340 {
+    for x in 170..<650 {
+      let a = try #require(darkRep.colorAt(x: x - 140, y: y - 140))
+      let b = try #require(whiteRep.colorAt(x: x - 140, y: y - 140))
+      #expect(abs(a.redComponent - b.redComponent) < 0.001)
+      #expect(abs(a.greenComponent - b.greenComponent) < 0.001)
+      #expect(abs(a.blueComponent - b.blueComponent) < 0.001)
+    }
+  }
   view.discardStill()
-  #expect(view.mosaicTask == nil)
 }
 
 @MainActor @Test func regionEyedropperCopiesFrozenPixelWithoutClosingSelection() async throws {

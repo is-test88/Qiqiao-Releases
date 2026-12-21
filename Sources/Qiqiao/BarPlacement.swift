@@ -82,12 +82,17 @@ struct BarPlacement: Equatable, Sendable {
       && frame.minY - display.quartz.minY < 12
   }
 
-  // A routine reveal only reads. `nil` when Qiqiao is not on this display:
-  // such a row cannot show where the group belongs.
-  static func matchesSavedOrder(_ items: [Self], rules: BarRules, owner: String) -> Bool? {
+  // A routine reveal only reads. `nil` when Qiqiao is not on this display,
+  // or when `requireNormal` is set and no ordinary-group icon has appeared yet.
+  static func matchesSavedOrder(
+    _ items: [Self], rules: BarRules, owner: String, requireNormal: Bool = false
+  ) -> Bool? {
     guard items.contains(where: { $0.bundle.lowercased() == owner.lowercased() }) else { return nil }
     // The hidden group is shown by "show all" and is never moved into place.
     let movable = items.filter { rules.section($0.bundle) != .privateItems }
+    if requireNormal, !movable.contains(where: { rules.section($0.bundle) == .ordinary }) {
+      return nil
+    }
     return movable.map(\.bundle) == ordered(movable, rules: rules, owner: owner).map(\.bundle)
   }
 
@@ -145,8 +150,11 @@ struct BarPlacement: Equatable, Sendable {
 struct BarPlacementSamples {
   private(set) var previous: [BarPlacement]?
   private var retries = 4
+  private var lowestPendingCount: Int?
   private var pendingOrder: [String]?
   private var settling = 0
+
+  enum Stability: Equatable { case waiting, stable, unresolved }
 
   mutating func reset() { previous = nil }
 
@@ -166,14 +174,21 @@ struct BarPlacementSamples {
     return .wait
   }
 
-  mutating func stable(_ items: [BarPlacement], expecting: Set<pid_t>) -> Bool {
-    if retries > 0, !expecting.isSubset(of: items.map(\.pid)) {
-      retries -= 1
+  mutating func evaluate(_ items: [BarPlacement], pending: Set<pid_t>) -> Stability {
+    if !pending.isEmpty {
       reset()
-      return false
+      if lowestPendingCount.map({ pending.count < $0 }) ?? true {
+        lowestPendingCount = pending.count
+        retries = 4
+      }
+      guard retries > 0 else { return .unresolved }
+      retries -= 1
+      return .waiting
     }
     defer { previous = items }
-    return previous == items
+    guard previous == items else { return .waiting }
+    lowestPendingCount = nil
+    return .stable
   }
 }
 
@@ -182,15 +197,17 @@ extension Model {
   // items that take part in the current state, our own entry and substitutes.
   // Reading never moves anything. The caller stops when Qiqiao itself is
   // missing from the result.
-  func revealedPlacements(rules: BarRules, screen: NSScreen, display: ShotDisplay) async -> [BarPlacement] {
+  func revealedPlacements(rules: BarRules, screen: NSScreen, display: ShotDisplay) async -> [BarPlacement]? {
     let visible = Catalog.running(true).filter {
       !$0.bundle.isEmpty && !$0.bundle.lowercased().hasPrefix("com.apple.")
         && BarPlacement.participates(
           $0.bundle, rules: rules, mode: .expanded, hidingPrivate: divider.hidingPrivate)
     }
-    var items = await Desktop().placementRows(visible).filter {
-      display.quartz.contains($0.frame) && $0.frame.minY - display.quartz.minY < 12
-    }
+    let scan = await Desktop().placementScan(visible, on: display)
+    guard !divider.visibilityTransitioning, display.current,
+      !visible.contains(where: { scan.pending.contains($0.pid) && rules.section($0.bundle) == .ordinary })
+    else { return nil }
+    var items = scan.visible
     let owner = divider.ownerIdentifier() ?? Bundle.main.bundleIdentifier ?? ""
     for (key, entry) in divider.placementItems {
       guard let entry else { continue }
@@ -247,10 +264,12 @@ extension Model {
     let staging = compact && owns && restoring == nil && movable
       && AXIsProcessTrusted() && CGPreflightPostEventAccess()
     if compact && !onReveal && restoring == nil {
-      guard divider.applyCompactGroups(grouped: grouped, reveal: staging) else { return }
+      if !grouped || !staging || divider.mode != .expanded || (hidden && !divider.hidingPrivate) {
+        guard divider.applyCompactGroups(grouped: grouped, reveal: false) else { return }
+      }
       if grouped && statusClick == .menu { useBarPopover = false; clickForBar = true }
     }
-    let initialMode = divider.mode
+    let preRevealMode = divider.mode
     guard AXIsProcessTrusted(), CGPreflightPostEventAccess() else {
       if restoring == nil && !onReveal && trigger != .orderRepair {
         say("排列图标需要开启辅助功能权限")
@@ -270,7 +289,10 @@ extension Model {
       }
       let orderOnly = !grouped && divider.mode == .off
       if compact {
-        guard divider.mode == (restoring ?? initialMode) else { return }
+        guard divider.mode == (restoring ?? preRevealMode) else { return }
+        if staging {
+          guard divider.revealForArrangement() else { return }
+        }
       } else if !orderOnly {
         if divider.mode == .off { divider.start() }
         guard divider.mode != .off else { return }
@@ -282,7 +304,7 @@ extension Model {
           else { divider.showPrivateItems() }
         } else if divider.privateMode != .off { divider.removePrivateDivider() }
       }
-      let expectedMode = compact ? initialMode : (orderOnly ? DividerMode.off : .expanded)
+      let expectedMode = compact ? divider.mode : (orderOnly ? DividerMode.off : .expanded)
       let scanner = Desktop()
       var samples = BarPlacementSamples()
       var moves = 0
@@ -294,8 +316,8 @@ extension Model {
       }
       @MainActor func stop(line: Int = #line) {
         placementLog.notice("Order unconfirmed at checkpoint \(line), moves=\(moves)")
-        // Leave no group on screen that the user had collapsed.
-        if owns { divider.collapseAfterArrangement() }
+        // The owning task returns the bar to its groups in scheduleArrangement's
+        // token-checked cleanup. A cancelled scan must not collapse a newer edit.
         guard !Task.isCancelled, !onReveal || divider.automaticExpansion else { return }
         guard restoring == nil && !onReveal else { return }
         if !compact && divider.privateMode == .collapsed { divider.showPrivateItems() }
@@ -314,18 +336,19 @@ extension Model {
         }
         let apps = Catalog.running(true)
         var items: [BarPlacement] = []
-        var expected = Set<pid_t>()
+        var pending = Set<pid_t>()
         var systemLeft = CGFloat.infinity
         if compact {
           let visible = apps.filter {
             !$0.bundle.isEmpty && !$0.bundle.lowercased().hasPrefix("com.apple.") &&
               BarPlacement.participates($0.bundle, rules: rules, mode: expectedMode, hidingPrivate: divider.hidingPrivate)
           }
-          items = await scanner.placementRows(visible).filter {
-            display.quartz.contains($0.frame) && $0.frame.minY - display.quartz.minY < 12
-          }
+          let scan = await scanner.placementScan(visible, on: display)
+          items = scan.visible
           if revealing {
-            expected = Set(visible.filter { rules.section($0.bundle) != .always }.map(\.pid))
+            pending = Set(visible.filter {
+              scan.pending.contains($0.pid) && rules.section($0.bundle) == .ordinary
+            }.map(\.pid))
           }
         } else {
           let rows = await scanner.scan(apps, bar: true)
@@ -362,19 +385,32 @@ extension Model {
         guard items.contains(where: { $0.bundle == owner }),
           orderOnly || divider.compact || (items.contains(where: { $0.bundle == BarPlacement.arrow })
             && (!hidden || items.contains(where: { $0.bundle == BarPlacement.lock }))) else { stop(); return }
-        guard BarBoundary.idle else { samples.reset(); continue }
-        guard samples.stable(items, expecting: expected) else { continue }
+        guard BarBoundary.idle, !compact || !divider.visibilityTransitioning else {
+          samples.reset()
+          continue
+        }
+        switch samples.evaluate(items, pending: pending) {
+        case .waiting: continue
+        case .unresolved:
+          placementLog.notice("Revealed items stayed pending: pending=\(pending.count), visible=\(items.count)")
+          stop()
+          return
+        case .stable: break
+        }
         let order = items.map(\.bundle)
         let target = BarPlacement.ordered(items, rules: rules, owner: owner).map(\.bundle)
         if order == target {
-          if !expected.isSubset(of: items.map(\.pid)) {
-            placementLog.notice("Some expected menu items were unavailable during placement")
-          }
           let index = order.firstIndex(of: owner) ?? -1
-          placementLog.notice("Order matched: count=\(order.count), ownerIndex=\(index), moves=\(moves)")
+          let ordinaryVisible = items.contains { rules.section($0.bundle) == .ordinary }
+          if compact && movable && !ordinaryVisible {
+            placementLog.notice("Visible order matched; no ordinary-group icon on this display")
+          } else {
+            placementLog.notice("Order matched: count=\(order.count), ownerIndex=\(index), moves=\(moves)")
+          }
           if compact {
-            if trigger == .explicitEdit { divider.orderRepair.revealed(ordered: true) }
-            if owns { divider.collapseAfterArrangement() }
+            if trigger == .explicitEdit && (!movable || ordinaryVisible) {
+              divider.orderRepair.revealed(ordered: true)
+            }
             return
           }
           if grouped {

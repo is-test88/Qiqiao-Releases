@@ -44,7 +44,7 @@ private func checkedSelectionPixels(_ frame: EditorFrame, history: MarkHistory) 
   return data
 }
 
-@Test func expandedSelectionMasksBeforeMosaicAndAfterUndoRedo() async throws {
+@Test func expandedSelectionKeepsCoversAboveAnnotationsAfterUndoRedo() async throws {
   let screen = CGRect(x: 0, y: 0, width: 512, height: 256)
   let display = ShotDisplay(id: 9, frame: screen, quartz: screen, scale: 2)
   let old = try ShotArea(CGRect(x: 32, y: 168, width: 128, height: 64), on: display)
@@ -53,7 +53,8 @@ private func checkedSelectionPixels(_ frame: EditorFrame, history: MarkHistory) 
   var original = MarkHistory()
   original.change { $0.append(Mark(ink: .redact, points: [point(32, 24), point(96, 72)])) }
   original.change { $0.append(Mark(ink: .mosaic, points: [point(8, 8), point(200, 96)])) }
-  original.change { $0.append(Mark(ink: .line, points: [point(16, 48), point(180, 48)])) }
+  // The line crosses both covers but extends beyond the mosaic on the right.
+  original.change { $0.append(Mark(ink: .line, points: [point(16, 48), point(230, 48)])) }
   original.undo()  // Move a past, present and future frame together.
 
   func samples(_ secret: CGFloat) async throws -> [Data] {
@@ -74,6 +75,8 @@ private func checkedSelectionPixels(_ frame: EditorFrame, history: MarkHistory) 
     #expect(history.marks.last?.strokeReference == 2)
     let crossing = try await checkedSelectionPixels(after, history: history)
     #expect(!crossing.elementsEqual(overlap))
+    let coveredLine = (96 * 4096 + 80 * 4)..<(96 * 4096 + 240 * 4)
+    #expect(crossing[coveredLine].elementsEqual(overlap[coveredLine]))
     history.undo()
     let returned = try await checkedSelectionPixels(after, history: history)
     #expect(returned.elementsEqual(overlap))

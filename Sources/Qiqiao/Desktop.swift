@@ -290,6 +290,10 @@ actor Desktop {
   nonisolated private func visibleControl(_ element: AXUIElement, pid: pid_t) -> Bool {
     guard let frame = bounds(element), BarSystemItem.validFrame(frame),
       attribute(element, "AXHidden") as? Bool != true else { return false }
+    return visibleControl(element, pid: pid, frame: frame)
+  }
+
+  nonisolated private func visibleControl(_ element: AXUIElement, pid: pid_t, frame: CGRect) -> Bool {
     var hit: AXUIElement?
     var owner: pid_t = 0
     guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(),
@@ -1579,5 +1583,71 @@ extension Desktop {
       else { return nil }
       return BarPlacement(bundle: app.bundle, pid: app.pid, frame: frame)
     }
+  }
+
+  struct BarPlacementScan: Equatable, Sendable {
+    let visible: [BarPlacement]
+    let pending: Set<pid_t>
+  }
+
+  // Distinguish headless apps (no AXExtrasMenuBar children) from apps whose
+  // existing menu extra is still in transit (bounds/visibility/hit-test not yet ready).
+  func placementScan(_ apps: [Target], on display: ShotDisplay) async -> BarPlacementScan {
+    guard !Task.isCancelled, AXIsProcessTrusted(), !apps.isEmpty else {
+      return .init(visible: [], pending: [])
+    }
+    let workers = min(6, apps.count)
+    return await withTaskGroup(of: BarPlacementScan.self) { group in
+      for first in 0..<workers {
+        group.addTask { [self] in
+          var visible: [BarPlacement] = []
+          var pending: Set<pid_t> = []
+          for index in stride(from: first, to: apps.count, by: workers) {
+            if Task.isCancelled { return .init(visible: [], pending: []) }
+            let state = placementState(for: apps[index], on: display)
+            visible += state.visible
+            pending.formUnion(state.pending)
+          }
+          return .init(visible: visible, pending: pending)
+        }
+      }
+      var visible: [BarPlacement] = []
+      var pending: Set<pid_t> = []
+      for await state in group {
+        visible += state.visible
+        pending.formUnion(state.pending)
+      }
+      return .init(visible: visible, pending: pending)
+    }
+  }
+
+  nonisolated private func placementState(for app: Target, on display: ShotDisplay) -> BarPlacementScan {
+    let root = AXUIElementCreateApplication(app.pid)
+    guard let launched = app.launched, AXUIElementSetMessagingTimeout(root, 0.06) == .success,
+      let extras = attribute(root, "AXExtrasMenuBar"), CFGetTypeID(extras) == AXUIElementGetTypeID(),
+      let children = attribute(extras as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement],
+      !children.isEmpty, NSRunningApplication(processIdentifier: app.pid)?.processStartDate == launched
+    else { return .init(visible: [], pending: []) }
+    var visible: [BarPlacement] = []
+    var hasInTransit = false
+    for child in children {
+      if Task.isCancelled { return .init(visible: [], pending: []) }
+      guard let frame = bounds(child) else {
+        hasInTransit = true
+        continue
+      }
+      guard BarSystemItem.validFrame(frame), attribute(child, "AXHidden") as? Bool != true else {
+        hasInTransit = true
+        continue
+      }
+      guard visibleControl(child, pid: app.pid, frame: frame) else {
+        hasInTransit = true
+        continue
+      }
+      // An off-screen AX frame alone does not prove the item is on another display.
+      guard BarPlacement.hosted(frame, on: display) else { continue }
+      visible.append(BarPlacement(bundle: app.bundle, pid: app.pid, frame: frame))
+    }
+    return .init(visible: visible, pending: hasInTransit ? [app.pid] : [])
   }
 }

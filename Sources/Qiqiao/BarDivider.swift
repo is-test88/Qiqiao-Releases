@@ -267,6 +267,8 @@ struct DividerSchedule {
   @ObservationIgnored var ownerIdentifier: () -> String? = { Bundle.main.bundleIdentifier }
   /// A mouse button is held, for example in a Command-drag of an icon.
   @ObservationIgnored var pointerHeld: () -> Bool = { NSEvent.pressedMouseButtons != 0 }
+  /// Whether the target display is currently awake and ready for menu bar inspection.
+  @ObservationIgnored var displayReady: @MainActor (ShotDisplay) -> Bool = { $0.current }
   /// Whether our own icon is on screen and clickable. The app owns the geometry.
   var anchorReachable: (() -> Bool)?
   // See revealForArrangement(). An edit or a repair shows the collapsed group
@@ -277,7 +279,7 @@ struct DividerSchedule {
   @ObservationIgnored private var revealCheck: Task<Void, Never>?
   @ObservationIgnored private var repairTask: Task<Void, Never>?
   /// Reads the icons of a display that an edit may move. The app owns the scan.
-  var revealedPlacements: (@MainActor (_ screen: NSScreen, _ display: ShotDisplay, _ rules: BarRules) async -> [BarPlacement])?
+  var revealedPlacements: (@MainActor (_ screen: NSScreen, _ display: ShotDisplay, _ rules: BarRules) async -> [BarPlacement]?)?
   /// Starts moving icons into the saved order.
   var repairOrder: (() -> Void)?
   /// Whether the app is currently idle enough for a background order repair.
@@ -1085,11 +1087,13 @@ struct DividerSchedule {
       guard let self, !Task.isCancelled, self.mode == .expanded, !self.revealedForArrangement,
         !self.arranging, self.visibilityRules?() == rules,
         let screen = self.anchor?.button?.window?.screen, let display = ShotDisplay.read(screen),
-        display.current, let read = self.revealedPlacements else { return }
-      let items = await read(screen, display, rules)
-      guard !Task.isCancelled, self.mode == .expanded, !self.revealedForArrangement,
+        self.displayReady(display), let read = self.revealedPlacements else { return }
+      guard let items = await read(screen, display, rules),
+        !Task.isCancelled, self.mode == .expanded, !self.revealedForArrangement,
+        self.displayReady(display), self.anchor?.button?.window?.screen === screen,
         !self.arranging, self.visibilityRules?() == rules,
-        let ordered = BarPlacement.matchesSavedOrder(items, rules: rules, owner: owner) else { return }
+        let ordered = BarPlacement.matchesSavedOrder(
+          items, rules: rules, owner: owner, requireNormal: true) else { return }
       orderLog.notice(
         "Revealed order \(ordered ? "matches" : "differs from", privacy: .public) the saved groups. count=\(items.count)")
       self.orderRepair.revealed(ordered: ordered)

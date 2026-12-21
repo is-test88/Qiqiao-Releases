@@ -33,24 +33,19 @@ private func colorSwatch(_ space: CFString = CGColorSpace.sRGB) throws -> CGImag
   #expect(translucent.text(.rgb) == "rgba(17, 0, 255, 0.502)")
 }
 
-@Test func editorColorMatchesMaskedExport() async throws {
+@Test func editorColorMatchesMaskedExport() throws {
   let image = try colorSwatch(CGColorSpace.displayP3)
   let size = CGSize(width: image.width, height: image.height)
   let mask = Mark(ink: .redact, points: [.zero, CGPoint(x: 0.25, y: 0.5)])
   let blur = Mark(ink: .mosaic, points: [.zero, CGPoint(x: 0.5, y: 1)])
   let highlight = Mark(ink: .highlight, points: [.zero, CGPoint(x: 0.75, y: 1)])
   let marks = [mask, blur, highlight]
-  let maskedPreview = await Flatten.preview(image, masks: [mask])
-  let preview = try #require(maskedPreview)
   let export = try #require(Flatten.image(image, marks: marks))
-  #expect(EditorColor.sample(image, at: .zero, in: size, marks: marks, mosaic: preview) == nil)
   for y in 0..<image.height {
     for x in 0..<image.width {
       let point = CGPoint(x: x, y: y)
       let pixel = try #require(
-        EditorColor.sample(
-          image, at: point, in: size, marks: marks,
-          mosaic: preview, previewMasks: [mask]))
+        EditorColor.sample(image, at: point, in: size, marks: marks))
       if x == 0 && y == 0 { #expect(pixel.text(.hex) == "#000000") }
       let expected = try #require(EditorColor.sample(export, at: point, in: size, marks: []))
       #expect(abs(pixel.red - expected.red) <= 1)
@@ -64,8 +59,7 @@ private func colorSwatch(_ space: CFString = CGColorSpace.sRGB) throws -> CGImag
   let view = EditorPointerSurface.Surface(frame: CGRect(x: 0, y: 0, width: 32, height: 24))
   let mask = Mark(ink: .redact, points: [.zero, CGPoint(x: 0.35, y: 0.35)])
   view.overlay = EditorPointerSurface(pointer: EditorPointer(),
-    original: CGSize(width: 64, height: 48), marks: [mask], live: nil, selected: nil,
-    mosaic: nil, previewMasks: [])
+    original: CGSize(width: 64, height: 48), marks: [mask], live: nil, selected: nil)
   let context = try #require(CGContext(data: nil, width: 32, height: 24, bitsPerComponent: 8,
     bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))

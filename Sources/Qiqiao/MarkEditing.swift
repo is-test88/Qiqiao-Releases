@@ -21,14 +21,16 @@ struct MarkHistory {
     marks = next
     future = []
   }
-  private func redactions(_ size: CGSize) -> [(index: Int, rect: CGRect)] {
-    marks.indices.reversed().compactMap { index -> (index: Int, rect: CGRect)? in
-      guard marks[index].ink == .redact else { return nil }
-      return (index, marks[index].bounds(size).integral.insetBy(dx: -1, dy: -1))
+  private func covers(_ size: CGSize) -> [(index: Int, rect: CGRect)] {
+    let topFirst = marks.indices.reversed()
+    let indices = topFirst.filter { marks[$0].ink == .redact }
+      + topFirst.filter { marks[$0].ink == .mosaic }
+    return indices.map { index in
+      (index, marks[index].bounds(size).integral.insetBy(dx: -1, dy: -1))
     }
   }
   func captionCovered(_ mark: Mark, size: CGSize) -> Bool {
-    mark.ink == .label && captionCovered(mark, size: size, covers: redactions(size))
+    mark.ink == .label && captionCovered(mark, size: size, covers: covers(size))
   }
   private func captionCovered(_ mark: Mark, size: CGSize, covers: [(index: Int, rect: CGRect)])
     -> Bool
@@ -39,13 +41,13 @@ struct MarkHistory {
   }
   func selection(at point: CGPoint, size: CGSize, tolerance: CGFloat) -> Int? {
     // Match the actual, expanded rectangles painted by Mark.draw. Only a point
-    // inside a black rectangle takes priority over nearby visible annotations.
-    let covers = redactions(size)
+    // inside the cover takes priority over nearby visible annotations.
+    let covers = covers(size)
     if let cover = covers.first(where: { $0.rect.contains(point) }) { return cover.index }
 
     let visible = marks.indices.last { index in
       let mark = marks[index]
-      guard mark.ink != .redact, mark.hit(point, size: size, tolerance: tolerance) else {
+      guard !mark.ink.isCover, mark.hit(point, size: size, tolerance: tolerance) else {
         return false
       }
       // The inspector reveals the entire caption, even when only part is masked.

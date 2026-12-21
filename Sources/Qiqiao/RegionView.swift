@@ -121,7 +121,7 @@ enum RegionAction: Int, CaseIterable {
     case .line: ("line.diagonal", "直线", .line)
     case .arrow: ("arrow.up.left", "箭头", .arrow)
     case .pen: ("pencil", "画笔", .pen)
-    case .mosaic: ("square.grid.3x3.fill", "马赛克 · 磨砂玻璃模糊", .mosaic)
+    case .mosaic: ("square.grid.3x3.fill", "安全马赛克 · 不可逆打码", .mosaic)
     case .redact: ("rectangle.fill", "实色遮挡", .redact)
     case .highlight: ("highlighter", "高亮", .highlight)
     case .label: ("character.cursor.ibeam", "文字标注", .label)
@@ -346,7 +346,6 @@ final class RegionView: NSView {
   }
 
   private func positionToolbar() {
-    refreshMosaic()
     clearForScroll.removeFromSuperview()
     scrollNotice = nil
     guard action != nil, valid, drag == nil, !choosingWindows else {
@@ -506,12 +505,11 @@ final class RegionView: NSView {
     c.translateBy(x: rect.minX, y: rect.maxY)
     c.scaleBy(x: 1 / grid.scale, y: -1 / grid.scale)
     let size = CGSize(width: rect.width * grid.scale, height: rect.height * grid.scale)
-    for mask in [false, true] {
-      for (i, mark) in marks.enumerated() where i != adjustment?.index && (mark.ink == .redact) == mask {
-        mark.draw(c, size: size, mosaic: mosaic)
-      }
-      if let stroke, (stroke.ink == .redact) == mask { stroke.draw(c, size: size, mosaic: mosaic) }
-    }
+    var shown = marks
+    if let adjustment { shown.remove(at: adjustment.index) }
+    if let stroke { shown.append(stroke) }
+    Mark.drawAnnotations(shown, in: c, size: size)
+    for mark in shown where mark.ink == .redact { mark.draw(c, size: size) }
     if let i = focusedMark { (stroke ?? marks[i]).drawHandles(c, size: size, unit: pixelScale) }
   }
 
@@ -663,52 +661,8 @@ final class RegionView: NSView {
   private(set) var awaitsOpeningFrame = false
   /// The panel may take the pointer and key focus from now on.
   var openingFrameRead: (() -> Void)?
-  var delayedPreview: ((Int?) async throws -> SelectionStill)?
-  private struct MosaicKey: Equatable {
-    let rect: CGRect
-    let masks: [Mark]
-  }
-  private var mosaicKey: MosaicKey?
-  private(set) var mosaicTask: Task<Void, Never>?
-  private var mosaic: CGImage?
-
-  private func clearMosaic() {
-    mosaicTask?.cancel()
-    mosaicTask = nil
-    mosaicKey = nil
-    mosaic = nil
-  }
-
-  private func refreshMosaic() {
-    guard drag == nil, valid, tool == .mosaic || marks.contains(where: { $0.ink == .mosaic }),
-      let display = stillDisplay, let area = try? ShotArea(rect, on: display),
-      still != nil || delayedPreview != nil
-    else {
-      clearMosaic()
-      return
-    }
-    let key = MosaicKey(rect: rect, masks: marks.filter { $0.ink == .redact })
-    guard key != mosaicKey else { return }
-    clearMosaic()
-    mosaicKey = key
-    mosaicTask = Task { [weak self, still, delayedPreview, snappedIndex] in
-      do {
-        let frame: SelectionStill
-        if let still { frame = still }
-        else if let delayedPreview { frame = try await delayedPreview(snappedIndex) }
-        else { return }
-        let grid = try await frame.frosted(area, masks: key.masks)
-        try Task.checkCancellation()
-        self?.mosaic = grid
-        self?.needsDisplay = true
-      } catch {
-        if !Task.isCancelled { self?.mosaicKey = nil }
-      }
-    }
-  }
 
   func discardStill(keepOpening: Bool = true) {
-    clearMosaic()
     stillTask?.cancel()
     stillTask = nil
     pickingColor = false
@@ -734,7 +688,6 @@ final class RegionView: NSView {
         try Task.checkCancellation()
         self?.opening = frame
         self?.still = frame
-        self?.refreshMosaic()
         self?.openingFrameArrived()
         self?.needsDisplay = true
         return frame
@@ -764,7 +717,6 @@ final class RegionView: NSView {
       guard still == nil || still?.image !== opening.image else { return }
       still = opening
       stillTask = openingTask
-      refreshMosaic()
       needsDisplay = true
       return
     }
@@ -776,7 +728,6 @@ final class RegionView: NSView {
         let frame = try await freeze(index)
         try Task.checkCancellation()
         self?.still = frame
-        self?.refreshMosaic()
         self?.needsDisplay = true
         return frame
       } catch {
@@ -884,7 +835,7 @@ final class RegionView: NSView {
       guard let display = stillDisplay, let still, let area = try? ShotArea(rect, on: display),
         let image = try? still.crop(area),
         let color = EditorColor.sample(image, at: CGPoint(x: point.x - rect.minX, y: rect.maxY - point.y),
-          in: rect.size, marks: marks, mosaic: mosaic, previewMasks: mosaicKey?.masks ?? [])
+          in: rect.size, marks: marks)
       else { colorFeedback = "暂时无法取色，请重试"; return }
       let hex = color.text(.hex)
       performSelection(.eyedropper)

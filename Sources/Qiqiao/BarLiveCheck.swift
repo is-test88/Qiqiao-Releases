@@ -75,7 +75,11 @@
         if let screen = divider.anchor?.button?.window?.screen, let display = ShotDisplay.read(screen),
           let rules = model.catalog.barLibrary.layouts.selected?.rules {
           Task { @MainActor in
-            let icons = await model.revealedPlacements(rules: rules, screen: screen, display: display)
+            guard let icons = await model.revealedPlacements(rules: rules, screen: screen, display: display) else {
+              print("bar-live measurement unavailable: menu bar is still transitioning or the display changed")
+              fflush(stdout)
+              return
+            }
             let names = icons.map { "\($0.bundle)@\(Int($0.frame.minX))+\(Int($0.frame.width))" }
             let misses = icons.filter {
               BarBoundary.owner(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) != $0.pid
