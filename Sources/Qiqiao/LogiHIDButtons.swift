@@ -283,8 +283,22 @@
     }
   }
 
+  enum LogiButtonCaptureStatus: Sendable {
+    case started(complete: Bool)
+    case stopped
+  }
+
+  protocol LogiButtonCapture: AnyObject {
+    func stop()
+    func drain()
+    func start(device: LogiDevice, slots: [LogiButtonSlot], gaming: Set<Int>,
+      gamePress: @escaping @MainActor @Sendable (Int) -> Void,
+      status: @escaping @MainActor @Sendable (LogiButtonCaptureStatus) -> Void,
+      onPress: @escaping @MainActor @Sendable (LogiButtonSlot) -> Void)
+  }
+
   /// Serialize release and reacquisition. Never divert a button on the first arbitrary receiver.
-  final class LogiHIDButtonInterceptor: @unchecked Sendable {
+  final class LogiHIDButtonInterceptor: LogiButtonCapture, @unchecked Sendable {
     private let queue = DispatchQueue(label: "qiqiao.mouse.controls", qos: .userInitiated)
     private let lock = NSLock()
     private var generation = 0
@@ -300,7 +314,7 @@
 
     func start(device: LogiDevice, slots: [LogiButtonSlot], gaming:Set<Int>,
       gamePress: @escaping @MainActor @Sendable (Int) -> Void,
-      ready: @escaping @MainActor @Sendable (Bool) -> Void,
+      status: @escaping @MainActor @Sendable (LogiButtonCaptureStatus) -> Void,
       onPress: @escaping @MainActor @Sendable (LogiButtonSlot) -> Void
     ) {
       stop()
@@ -308,13 +322,13 @@
       queue.async { [self] in
         func current() -> Bool { lock.withLock { generation == ticket } }
         guard current() else { return }
-        defer { if current() { Task { @MainActor in ready(false) } } }
+        defer { if current() { Task { @MainActor in status(.stopped) } } }
         try? NativeLogiHIDTransport().withMatchedSession(for:device) { session, index in
           if !gaming.isEmpty {
             guard current(), let spy = session.featureIndex(for:.gamingButtons,deviceIndex:index),
               let mode = session.featureIndex(for:.onboardProfiles,deviceIndex:index) else { return }
             let controls = session.gaming(index:index,spy:spy,onboard:mode)
-            let restored = controls.capture(slots:gaming) {
+            _ = controls.capture(slots:gaming) {
               var previous: UInt16 = 0
               session.eventHandler = { data in
                 guard data.count >= 6, data[0] == 0x11, data[1] == index, data[2] == spy, data[3] == 0,
@@ -323,11 +337,10 @@
                 previous = mask
                 for key in pressed { Task { @MainActor in gamePress(key) } }
               }
-              Task { @MainActor in ready(true) }
-              while current() { CFRunLoopRunInMode(.defaultMode,0.08,false) }
+              Task { @MainActor in status(.started(complete: true)) }
+              while current(), !session.deviceRemoved { CFRunLoopRunInMode(.defaultMode,0.08,false) }
               session.eventHandler = nil
             }
-            if !restored { Task { @MainActor in ready(false) } }
             return
           }
           guard let feature = session.featureIndex(for:.reprogControlsV4, deviceIndex:index) else { return }
@@ -357,8 +370,8 @@
             pressed = ids
           }
           let complete = owned.count == slots.count
-          Task { @MainActor in ready(complete) }
-          while current() { CFRunLoopRunInMode(.defaultMode,0.08,false) }
+          Task { @MainActor in status(.started(complete: complete)) }
+          while current(), !session.deviceRemoved { CFRunLoopRunInMode(.defaultMode,0.08,false) }
         }
       }
     }
@@ -371,16 +384,28 @@
 
     var profile: LogiButtonProfile
     private let defaults: UserDefaults
+    // Retain the attempt until capture stops, including while the listener is healthy.
     private var activation: Task<Void,Never>?
+    private var retry: Task<Void,Never>?
     private var revision = 0
     private let targetKey = "logi.buttons.target.v1"
-    private let interceptor = LogiHIDButtonInterceptor()
+    private let interceptor: any LogiButtonCapture
+    private let transport: any LogiHIDTransport
+    private let retryDelay: Duration
+    private var nextRetryDelay: Duration
     private var activeQuickAction: ((QuickAction) -> Void)?
     private var activeNotice: ((String) -> Void)?
     private(set) var interceptorActive = false
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard,
+      interceptor: any LogiButtonCapture = LogiHIDButtonInterceptor(),
+      transport: any LogiHIDTransport = NativeLogiHIDTransport(), retryDelay: Duration = .seconds(3)
+    ) {
       self.defaults = defaults
+      self.interceptor = interceptor
+      self.transport = transport
+      self.retryDelay = retryDelay
+      self.nextRetryDelay = retryDelay
       self.profile = LogiButtonProfile.load(from: defaults)
     }
 
@@ -414,7 +439,7 @@
       map[key] = action == .systemDefault ? nil : action
       profile.gaming = map
       profile.save(to:defaults)
-      reconcile()
+      reconcile(restart: true)
     }
 
     func setAction(
@@ -438,7 +463,7 @@
       if let device { select(device) }
       profile.set(action, for: slot)
       profile.save(to: defaults)
-      reconcile()
+      reconcile(restart: true)
     }
 
     func updateDPIPresets(_ presets: [Int]) {
@@ -454,7 +479,7 @@
       reconcile()
     }
 
-    func reconcile() {
+    func reconcile(restart: Bool = false) {
       let diverted = profile.divertedSlots
       let game = Set((profile.gaming ?? [:]).keys)
       guard !diverted.isEmpty || !game.isEmpty,
@@ -464,34 +489,66 @@
         stop()
         return
       }
-      stop()
+      if restart { stop() }
+      guard activation == nil, retry == nil, transport.checkPermission() else { return }
       let ticket = revision
       let target = defaults.string(forKey:targetKey)
-      activation = Task { [weak self] in
-        guard let all = try? await NativeLogiHIDTransport().discoverDevices(), !Task.isCancelled,
-              let self, ticket == revision, LogiConflictDetector.liveConflict() == nil else { return }
+      activation = Task { [weak self, transport] in
+        let all = (try? await transport.discoverDevices()) ?? []
+        guard !Task.isCancelled, let self, ticket == revision else { return }
+        guard LogiConflictDetector.liveConflict() == nil, !InputConflict.mouse.isRunning else {
+          stop()
+          return
+        }
         let matches = all.filter { device in
           device.awake && (target == nil || device.id == target) &&
             (game.isEmpty ? diverted.contains { $0.control(in:device.hardware.divertable) != nil } : game.isSubset(of:device.hardware.gamingSlots))
         }
-        guard matches.count == 1, let device = matches.first else { return }
+        guard matches.count == 1, let device = matches.first else {
+          retryCapture()
+          return
+        }
         interceptor.start(device:device,slots:diverted,gaming:game,gamePress: { [weak self] key in
-          guard let self, revision == ticket, let action = profile.gaming?[key] else { return }
+          guard let self, revision == ticket, activation != nil, let action = profile.gaming?[key] else { return }
           perform(action,deviceID:device.id)
-        },ready: { [weak self] active in
-          guard let self, revision == ticket else { return }
-          interceptorActive = active
-          if !active { activeNotice?("部分鼠标按键未能接管，请检查设备和输入监控权限") }
+        },status: { [weak self] status in
+          guard let self, revision == ticket, activation != nil else { return }
+          switch status {
+          case .started(let complete):
+            nextRetryDelay = retryDelay
+            interceptorActive = complete
+            if !complete { activeNotice?("部分鼠标按键未能接管，请检查设备和输入监控权限") }
+          case .stopped:
+            retryCapture()
+          }
         }) { [weak self] slot in
-          guard let self, revision == ticket else { return }
+          guard let self, revision == ticket, activation != nil else { return }
           perform(profile.action(for:slot), deviceID:device.id)
         }
+      }
+    }
+
+    private func retryCapture() {
+      revision &+= 1
+      activation = nil
+      interceptorActive = false
+      let delay = nextRetryDelay
+      nextRetryDelay = min(delay * 2, .seconds(30))
+      retry = Task { [weak self] in
+        do { try await Task.sleep(for: delay) } catch { return }
+        guard !Task.isCancelled, let self else { return }
+        retry = nil
+        reconcile()
       }
     }
 
     func stop() {
       revision &+= 1
       activation?.cancel()
+      activation = nil
+      retry?.cancel()
+      retry = nil
+      nextRetryDelay = retryDelay
       interceptor.stop()
       interceptorActive = false
     }

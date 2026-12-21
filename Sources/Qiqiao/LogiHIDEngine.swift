@@ -184,6 +184,7 @@
     private let buffer: UnsafeMutablePointer<UInt8>
     private let bufferLength = 64
     private var responses: [[UInt8]] = []
+    private(set) var deviceRemoved = false
     var eventHandler: (([UInt8]) -> Void)?
     private var swCounter: UInt8 = 1
 
@@ -193,6 +194,10 @@
       self.buffer.initialize(repeating: 0, count: 64)
       IOHIDDeviceScheduleWithRunLoop(device, CFRunLoopGetCurrent(), CFRunLoopMode.defaultMode.rawValue)
       let ctx = Unmanaged.passUnretained(self).toOpaque()
+      IOHIDDeviceRegisterRemovalCallback(device, { context, _, _ in
+        guard let context else { return }
+        Unmanaged<LogiHIDPPSession>.fromOpaque(context).takeUnretainedValue().deviceRemoved = true
+      }, ctx)
       IOHIDDeviceRegisterInputReportCallback(
         device,
         buffer,
@@ -209,6 +214,7 @@
     }
 
     deinit {
+      IOHIDDeviceRegisterRemovalCallback(device, nil, nil)
       IOHIDDeviceRegisterInputReportCallback(device, buffer, bufferLength, nil, nil)
       IOHIDDeviceUnscheduleFromRunLoop(device, CFRunLoopGetCurrent(), CFRunLoopMode.defaultMode.rawValue)
       buffer.deallocate()
@@ -225,6 +231,7 @@
       deviceIndex: UInt8, featureIndex: UInt8, functionID: UInt8,
       params: [UInt8] = [], timeout: TimeInterval = 0.35
     ) -> [UInt8]? {
+      guard !deviceRemoved else { return nil }
       let swID = nextSwID()
       var packet = [UInt8](repeating: 0, count: 20)
       packet[0] = NativeLogiHIDTransport.hidppLongReportID
@@ -240,7 +247,7 @@
       guard kr == kIOReturnSuccess else { return nil }
 
       let deadline = Date().addingTimeInterval(timeout)
-      while Date() < deadline {
+      while !deviceRemoved, Date() < deadline {
         CFRunLoopRunInMode(.defaultMode, 0.015, true)
         if let hit = responses.first(where: { r in
           guard r.count >= 5 else { return false }

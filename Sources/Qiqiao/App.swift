@@ -1717,7 +1717,8 @@ enum WorkspaceSheetPolicy {
     }
     #if !QIQIAO_STORE
       #if !PREVIEW_FIXTURES
-        LogiButtonCoordinator.shared.reconcile()
+        LogiButtonCoordinator.shared.reconcile(
+          restart: notification.name != NSWorkspace.didTerminateApplicationNotification)
       #endif
     #endif
     if model.divider.compact && model.divider.applicationMode && model.divider.mode != .off {

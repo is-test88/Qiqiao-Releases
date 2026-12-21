@@ -68,6 +68,73 @@
     )
   }
 
+  private final class MockButtonCapture: LogiButtonCapture {
+    var starts: [[LogiButtonSlot]] = []
+    var stopCount = 0
+    var status: (@MainActor @Sendable (LogiButtonCaptureStatus) -> Void)?
+
+    func stop() { stopCount += 1 }
+    func drain() {}
+    func start(device: LogiDevice, slots: [LogiButtonSlot], gaming: Set<Int>,
+      gamePress: @escaping @MainActor @Sendable (Int) -> Void,
+      status: @escaping @MainActor @Sendable (LogiButtonCaptureStatus) -> Void,
+      onPress: @escaping @MainActor @Sendable (LogiButtonSlot) -> Void
+    ) {
+      starts.append(slots)
+      self.status = status
+    }
+  }
+
+  @MainActor @Test func logiCloseButtonCaptureSurvivesRoutineReconcileAndRecoversAfterDisconnect() async throws {
+    let suite = "LogiButtonCaptureTests.\(UUID())"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    var profile = LogiButtonProfile()
+    profile.set(.closeTab, for: .gesture)
+    profile.save(to: defaults)
+    let transport = MockLogiTransport()
+    var device = mxMaster3S(id: "bolt-slot-1", connection: .bolt, slot: 1)
+    device.hardware.divertable = [0x00C3]
+    let capture = MockButtonCapture()
+    let coordinator = LogiButtonCoordinator(defaults: defaults, interceptor: capture,
+      transport: transport, retryDelay: .milliseconds(10))
+    defer { coordinator.stop() }
+
+    func waitUntil(_ condition: () -> Bool) async throws {
+      let deadline = ContinuousClock.now + .seconds(2)
+      while !condition(), ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(2))
+      }
+      try #require(condition())
+    }
+
+    coordinator.reconcile()
+    try await waitUntil { transport.discoveryCount >= 1 }
+    #expect(capture.starts.isEmpty)
+    transport.devices = [device]
+    try await waitUntil { capture.starts.count == 1 }
+    let first = try #require(capture.status)
+    first(.started(complete: true))
+    coordinator.reconcile()
+    coordinator.reconcile()
+    #expect(coordinator.interceptorActive)
+    #expect(capture.stopCount == 0)
+    #expect(capture.starts == [[.gesture]])
+
+    first(.stopped)
+    #expect(!coordinator.interceptorActive)
+    first(.started(complete: true))
+    #expect(!coordinator.interceptorActive)
+    try await waitUntil { capture.starts.count == 2 }
+    let second = try #require(capture.status)
+    second(.started(complete: true))
+    #expect(coordinator.interceptorActive)
+    second(.stopped)
+    coordinator.stop()
+    try await Task.sleep(for: .milliseconds(30))
+    #expect(capture.starts == [[.gesture], [.gesture]])
+  }
+
   @Test func hidppPacketEncodingAndConflictDetectionWorkAccurately() {
     let pkt = NativeLogiHIDTransport.buildLongPacket(
       deviceIndex: 0x01, featureIndex: 0x07, functionID: 0x03,
