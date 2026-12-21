@@ -77,9 +77,10 @@
         await controller.loadDetails()
       }
       .sheet(isPresented: $open) { MyMouseView(controller: controller, wheel: wheel) }
-      .task(id: active && !open) {
-        guard active && !open else { return }
-        state = .checking
+      // A visible settings window need not appear active. Always resolve the
+      // entry once; only poll for connection changes while it appears active.
+      .task(id: open ? nil : active) {
+        guard !open else { return }
         #if PREVIEW_FIXTURES
           if CommandLine.arguments.contains("--snapshot") {
             state = .missing
@@ -95,8 +96,10 @@
             state = .resolve(devices, permission: transport.checkPermission())
           } catch {
             guard !Task.isCancelled else { return }
+            identities = []
             state = transport.checkPermission() ? .unavailable : .permission
           }
+          guard active else { return }
           do { try await Task.sleep(for: .seconds(4)) } catch { return }
         }
       }
