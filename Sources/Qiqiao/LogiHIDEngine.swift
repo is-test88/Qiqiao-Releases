@@ -13,6 +13,7 @@
     case changeHost = 0x1814
     case hostsInfo = 0x1815
     case reprogControlsV4 = 0x1B04
+    case wirelessDeviceStatus = 0x1D4B
     case smartShift = 0x2110
     case smartShiftEnhanced = 0x2111
     case hiResWheel = 0x2121
@@ -207,13 +208,13 @@
           guard let context, length > 0 else { return }
           let session = Unmanaged<LogiHIDPPSession>.fromOpaque(context).takeUnretainedValue()
           let data = Array(UnsafeBufferPointer(start: report, count: length))
-          // HID++ 2.0 notifications use software ID 0. Keep receiving them during a readback.
-          if let handler = session.eventHandler, data.count >= 4,
-            data[0] == NativeLogiHIDTransport.hidppLongReportID,
-            data[2] != 0xFF, data[3] & 0x0F == 0
-          {
-            handler(data)
-          } else if session.eventHandler == nil || session.awaitingReply {
+          // Capture also observes SET echoes from other handles. A reply still
+          // belongs to the outstanding request; only software ID 0 is an event.
+          if data.count >= 4, data[0] == NativeLogiHIDTransport.hidppLongReportID, data[2] != 0xFF {
+            session.eventHandler?(data)
+            if session.eventHandler != nil, data[3] & 0x0F == 0 { return }
+          }
+          if session.eventHandler == nil || session.awaitingReply {
             session.responses.append(data)
           }
         },

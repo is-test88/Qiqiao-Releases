@@ -6,7 +6,7 @@
 <key>CFBundleIdentifier</key><string>local.qiqiao.preview</string>
 <key>CFBundleExecutable</key><string>Qiqiao</string>
 <key>CFBundleShortVersionString</key><string>1.0.7</string>
-<key>CFBundleVersion</key><string>347</string>
+<key>CFBundleVersion</key><string>348</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>CFBundleDocumentTypes</key>

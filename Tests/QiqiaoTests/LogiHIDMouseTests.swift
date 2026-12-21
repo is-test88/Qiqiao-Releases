@@ -1,4 +1,5 @@
 #if !QIQIAO_STORE
+  import CoreGraphics
   import Foundation
   import Testing
   @testable import Qiqiao
@@ -133,6 +134,51 @@
     coordinator.stop()
     try await Task.sleep(for: .milliseconds(30))
     #expect(capture.starts == [[.gesture], [.gesture]])
+  }
+
+  @MainActor @Test func logiCloseBalancesCommandAndPreservesPhysicalKeys() throws {
+    let close = try #require(LogiButtonAction.closeTab.shortcut)
+    let events = LogiButtonCoordinator.shortcutEvents(close, physicalFlags: .maskAlphaShift)
+    #expect(events.map(\.type) == [.flagsChanged, .keyDown, .keyUp, .flagsChanged])
+    #expect(events.map { $0.getIntegerValueField(.keyboardEventKeycode) } == [55, 13, 13, 55])
+    #expect(events.map(\.flags) == [.maskCommand, .maskCommand, .maskCommand, .maskAlphaShift])
+    let held = LogiButtonCoordinator.shortcutEvents(close, physicalFlags: .maskCommand)
+    #expect(held.map(\.type) == [.keyDown, .keyUp])
+    #expect(held.allSatisfy { $0.flags.contains(.maskCommand) })
+  }
+
+  @Test func logiProbeRequiresUninterruptedIdleAndReconnectClearsStalePress() {
+    var monitor = LogiReportingMonitor()
+    let now = ContinuousClock.now
+    monitor.activity(at: now)
+    #expect(monitor.probeDue(at: now + .seconds(8)) == false)
+    monitor.activity(at: now + .seconds(10))
+    #expect(monitor.probeDue(at: now + .seconds(29)) == false)
+    #expect(monitor.probeDue(at: now + .seconds(30)) == true)
+    #expect(monitor.probeDue(at: now + .seconds(31)) == false)
+    #expect(monitor.newPresses([195]) == [195])
+    monitor.activity(at: now + .seconds(32), reconnect: true)
+    #expect(monitor.newPresses([195]) == [195])
+  }
+
+  @Test func logiLateRepliesNeverReleaseCaptureOrRepeatHeldButtons() {
+    var monitor = LogiReportingMonitor()
+    let gesture: UInt16 = 0xC3
+    let other: UInt16 = 0xC4
+    let now = ContinuousClock.now
+    #expect(monitor.newPresses([gesture, other]) == [gesture, other])
+    for reply: Bool? in [nil, nil, true, nil, true] {
+      #expect(monitor.needsRepair(gesture, diverted: reply, now: now) == false)
+      #expect(monitor.newPresses([gesture, other]).isEmpty)
+    }
+    #expect(monitor.newPresses([other]).isEmpty)
+    #expect(monitor.newPresses([gesture, other]) == [gesture])
+    #expect(monitor.needsRepair(gesture, diverted: false, now: now) == true)
+    #expect(monitor.newPresses([gesture, other]) == [gesture])
+    #expect(monitor.needsRepair(gesture, diverted: false, now: now + .milliseconds(150)) == false)
+    #expect(monitor.newPresses([gesture, other]).isEmpty)
+    #expect(monitor.needsRepair(gesture, diverted: false, now: now + .seconds(3)) == true)
+    #expect(LogiReprogParser.isDiverted([0x11, 1, 9, 0x31, 0, 0xC3, 2], cid: gesture) == nil)
   }
 
   @Test func hidppPacketEncodingAndConflictDetectionWorkAccurately() {

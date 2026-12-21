@@ -284,8 +284,45 @@
 
     static func isDiverted(_ report: [UInt8]?, cid: UInt16) -> Bool? {
       guard let report, report.count >= 7,
+        report[0] == NativeLogiHIDTransport.hidppLongReportID, report[3] >> 4 == 2,
         UInt16(report[4]) << 8 | UInt16(report[5]) == cid else { return nil }
       return report[6] & 0x01 != 0
+    }
+  }
+
+  /// A missing radio reply is not a disconnect. Keep receiving button reports even
+  /// when the mouse sleeps; only a confirmed loss warrants another SET.
+  struct LogiReportingMonitor {
+    private var nextProbe = ContinuousClock.now + .seconds(20)
+
+    mutating func activity(at now: ContinuousClock.Instant, reconnect: Bool = false) {
+      nextProbe = now + .seconds(20)
+      if reconnect {
+        pressed.removeAll()
+        lastRepair.removeAll()
+      }
+    }
+
+    mutating func probeDue(at now: ContinuousClock.Instant) -> Bool {
+      guard now >= nextProbe else { return false }
+      activity(at: now)
+      return true
+    }
+
+    private(set) var pressed = Set<UInt16>()
+    private var lastRepair = [UInt16: ContinuousClock.Instant]()
+
+    mutating func newPresses(_ ids: Set<UInt16>) -> Set<UInt16> {
+      defer { pressed = ids }
+      return ids.subtracting(pressed)
+    }
+
+    mutating func needsRepair(_ cid: UInt16, diverted: Bool?, now: ContinuousClock.Instant) -> Bool {
+      guard diverted == false else { return false }
+      if let last = lastRepair[cid], now - last < .seconds(3) { return false }
+      lastRepair[cid] = now
+      pressed.remove(cid)
+      return true
     }
   }
 
@@ -350,13 +387,14 @@
             return
           }
           guard let feature = session.featureIndex(for:.reprogControlsV4, deviceIndex:index) else { return }
+          let wireless = session.featureIndex(for: .wirelessDeviceStatus, deviceIndex: index)
           func isDiverted(_ cid: UInt16) -> Bool? {
             let cidBytes = [UInt8(cid >> 8), UInt8(truncatingIfNeeded: cid)]
-            for _ in 0..<2 where current() && !session.deviceRemoved {
-              let report = session.request(deviceIndex: index, featureIndex: feature, functionID: 2, params: cidBytes)
-              if let diverted = LogiReprogParser.isDiverted(report, cid: cid) { return diverted }
-            }
-            return nil
+            // Bolt can batch replies for ~1s in low-power mode. request pumps
+            // this same run loop, so gesture notifications still arrive meanwhile.
+            let report = session.request(deviceIndex: index, featureIndex: feature, functionID: 2,
+              params: cidBytes, timeout: 1.4)
+            return LogiReprogParser.isDiverted(report, cid: cid)
           }
           func setDivert(_ cid: UInt16, enabled: Bool) {
             _ = session.request(deviceIndex: index, featureIndex: feature, functionID: 3,
@@ -377,32 +415,45 @@
             }
           }
           guard !owned.isEmpty, current() else { return }
-          var pressed = Set<UInt16>()
+          var monitor = LogiReportingMonitor()
+          var recheck = Set<UInt16>()
           session.eventHandler = { bytes in
+            guard bytes.count >= 4, bytes[1] == index else { return }
+            let reconnect = bytes[2] == wireless && bytes[3] == 0
+            monitor.activity(at: .now, reconnect: reconnect)
+            if reconnect {
+              // A sleeping mouse may reconnect without removing the Bolt receiver.
+              recheck.formUnion(owned.keys)
+              return
+            }
+            // A SET echo from another handle is a hint, never proof of the current state.
+            if bytes.count >= 7, bytes[1] == index, bytes[2] == feature,
+              bytes[3] >> 4 == 3, bytes[6] & 3 == 2 {
+              let cid = UInt16(bytes[4]) << 8 | UInt16(bytes[5])
+              if owned[cid] != nil { recheck.insert(cid) }
+              return
+            }
             guard bytes.count >= 12, bytes[1] == index, bytes[3] == 0,
                   let ids = LogiReprogParser.pressedCIDs(from:bytes,expectedFeatureIndex:feature) else { return }
-            for id in ids.subtracting(pressed) {
+            for id in monitor.newPresses(ids) {
               if let slot = owned[id] { Task { @MainActor in onPress(slot) } }
             }
-            pressed = ids
           }
           let complete = owned.count == slots.count
           Task { @MainActor in status(.started(complete: complete)) }
           let clock = ContinuousClock()
-          var nextCheck = clock.now + .seconds(3)
           while current(), !session.deviceRemoved {
             CFRunLoopRunInMode(.defaultMode, 0.08, false)
-            guard clock.now >= nextCheck else { continue }
-            // The receiver can stay connected after the mouse resets temporary reporting settings.
-            for cid in owned.keys {
-              guard let diverted = isDiverted(cid) else { return }
-              if !diverted {
-                pressed.remove(cid)
-                setDivert(cid, enabled: true)
-                guard isDiverted(cid) == true else { return }
-              }
+            if monitor.probeDue(at: clock.now) {
+              recheck.formUnion(owned.keys)
             }
-            nextCheck = clock.now + .seconds(3)
+            // The receiver can stay connected after the mouse resets temporary reporting settings.
+            guard current(), let cid = recheck.popFirst() else { continue }
+            let diverted = isDiverted(cid)
+            if current(), !session.deviceRemoved, monitor.needsRepair(cid, diverted: diverted, now: clock.now) {
+              setDivert(cid, enabled: true)
+              recheck.insert(cid)
+            }
           }
         }
       }
@@ -611,15 +662,31 @@
     }
 
     private static func postShortcut(_ shortcut: MouseShortcut) {
-      guard AXIsProcessTrusted() && CGPreflightPostEventAccess(),
-        let source = CGEventSource(stateID: .hidSystemState),
+      guard AXIsProcessTrusted(), CGPreflightPostEventAccess() else { return }
+      let held = CGEventSource.flagsState(.hidSystemState)
+      let events = shortcutEvents(shortcut, physicalFlags: held)
+      for event in events {
+        event.post(tap: shortcut.flags == .maskCommand ? .cghidEventTap : .cgSessionEventTap)
+      }
+    }
+
+    // A W-up carrying only the Command flag leaves Command down in the session.
+    // Construct the entire chord before posting, and release only our own modifier.
+    static func shortcutEvents(_ shortcut: MouseShortcut, physicalFlags: CGEventFlags) -> [CGEvent] {
+      guard let source = CGEventSource(stateID: .hidSystemState),
         let down = CGEvent(keyboardEventSource: source, virtualKey: shortcut.code, keyDown: true),
         let up = CGEvent(keyboardEventSource: source, virtualKey: shortcut.code, keyDown: false)
-      else { return }
+      else { return [] }
       down.flags = shortcut.flags
       up.flags = shortcut.flags
-      down.post(tap: .cgSessionEventTap)
-      up.post(tap: .cgSessionEventTap)
+      guard shortcut.flags == .maskCommand, !physicalFlags.contains(.maskCommand) else { return [down, up] }
+      let command = CGKeyCode(kVK_Command)
+      guard let press = CGEvent(keyboardEventSource: source, virtualKey: command, keyDown: true),
+        let release = CGEvent(keyboardEventSource: source, virtualKey: command, keyDown: false)
+      else { return [] }
+      press.flags = .maskCommand
+      release.flags = physicalFlags
+      return [press, down, up, release]
     }
 
     private func cycleHardwareDPI(_ deviceID: String) async {
