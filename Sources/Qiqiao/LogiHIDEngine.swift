@@ -184,6 +184,7 @@
     private let buffer: UnsafeMutablePointer<UInt8>
     private let bufferLength = 64
     private var responses: [[UInt8]] = []
+    private var awaitingReply = false
     private(set) var deviceRemoved = false
     var eventHandler: (([UInt8]) -> Void)?
     private var swCounter: UInt8 = 1
@@ -206,8 +207,15 @@
           guard let context, length > 0 else { return }
           let session = Unmanaged<LogiHIDPPSession>.fromOpaque(context).takeUnretainedValue()
           let data = Array(UnsafeBufferPointer(start: report, count: length))
-          if let handler = session.eventHandler { handler(data) }
-          else { session.responses.append(data) }
+          // HID++ 2.0 notifications use software ID 0. Keep receiving them during a readback.
+          if let handler = session.eventHandler, data.count >= 4,
+            data[0] == NativeLogiHIDTransport.hidppLongReportID,
+            data[2] != 0xFF, data[3] & 0x0F == 0
+          {
+            handler(data)
+          } else if session.eventHandler == nil || session.awaitingReply {
+            session.responses.append(data)
+          }
         },
         ctx
       )
@@ -240,6 +248,8 @@
       packet[3] = ((functionID & 0x0F) << 4) | (swID & 0x0F)
       for i in 0..<min(16, params.count) { packet[4 + i] = params[i] }
 
+      awaitingReply = true
+      defer { awaitingReply = false }
       responses.removeAll(keepingCapacity: true)
       let kr = packet.withUnsafeBufferPointer { buf in
         IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, CFIndex(packet[0]), buf.baseAddress!, buf.count)

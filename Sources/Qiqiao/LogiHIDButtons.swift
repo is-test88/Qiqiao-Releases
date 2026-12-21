@@ -281,6 +281,12 @@
       let flags: UInt8 = divert ? 0x03 : 0x02
       return [UInt8((cid >> 8) & 0xFF), UInt8(cid & 0xFF), flags, 0x00, 0x00]
     }
+
+    static func isDiverted(_ report: [UInt8]?, cid: UInt16) -> Bool? {
+      guard let report, report.count >= 7,
+        UInt16(report[4]) << 8 | UInt16(report[5]) == cid else { return nil }
+      return report[6] & 0x01 != 0
+    }
   }
 
   enum LogiButtonCaptureStatus: Sendable {
@@ -344,20 +350,31 @@
             return
           }
           guard let feature = session.featureIndex(for:.reprogControlsV4, deviceIndex:index) else { return }
+          func isDiverted(_ cid: UInt16) -> Bool? {
+            let cidBytes = [UInt8(cid >> 8), UInt8(truncatingIfNeeded: cid)]
+            for _ in 0..<2 where current() && !session.deviceRemoved {
+              let report = session.request(deviceIndex: index, featureIndex: feature, functionID: 2, params: cidBytes)
+              if let diverted = LogiReprogParser.isDiverted(report, cid: cid) { return diverted }
+            }
+            return nil
+          }
+          func setDivert(_ cid: UInt16, enabled: Bool) {
+            _ = session.request(deviceIndex: index, featureIndex: feature, functionID: 3,
+              params: LogiReprogParser.encodeSetCidReporting(cid: cid, divert: enabled), timeout: enabled ? 0.35 : 0.15)
+          }
           var owned = [UInt16:LogiButtonSlot]()
           defer {
             session.eventHandler = nil
-            for cid in owned.keys {
-              _ = session.request(deviceIndex:index,featureIndex:feature,functionID:3,
-                params:LogiReprogParser.encodeSetCidReporting(cid:cid,divert:false),timeout:0.15)
-            }
+            for cid in owned.keys { setDivert(cid, enabled: false) }
           }
           for slot in slots {
             guard current(), let cid = slot.control(in:device.hardware.divertable) else { continue }
-            let params = LogiReprogParser.encodeSetCidReporting(cid:cid,divert:true)
-            guard let reply = session.request(deviceIndex:index,featureIndex:feature,functionID:3,params:params),
-              reply.count >= 6, reply[4...5].elementsEqual(params.prefix(2)) else { continue }
-            owned[cid] = slot
+            setDivert(cid, enabled: true)
+            if isDiverted(cid) == true {
+              owned[cid] = slot
+            } else {
+              setDivert(cid, enabled: false)
+            }
           }
           guard !owned.isEmpty, current() else { return }
           var pressed = Set<UInt16>()
@@ -371,7 +388,22 @@
           }
           let complete = owned.count == slots.count
           Task { @MainActor in status(.started(complete: complete)) }
-          while current(), !session.deviceRemoved { CFRunLoopRunInMode(.defaultMode,0.08,false) }
+          let clock = ContinuousClock()
+          var nextCheck = clock.now + .seconds(3)
+          while current(), !session.deviceRemoved {
+            CFRunLoopRunInMode(.defaultMode, 0.08, false)
+            guard clock.now >= nextCheck else { continue }
+            // The receiver can stay connected after the mouse resets temporary reporting settings.
+            for cid in owned.keys {
+              guard let diverted = isDiverted(cid) else { return }
+              if !diverted {
+                pressed.remove(cid)
+                setDivert(cid, enabled: true)
+                guard isDiverted(cid) == true else { return }
+              }
+            }
+            nextCheck = clock.now + .seconds(3)
+          }
         }
       }
     }

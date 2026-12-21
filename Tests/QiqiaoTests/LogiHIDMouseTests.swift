@@ -171,6 +171,10 @@
     #expect(divertGesture == [0x00, 0xC3, 0x03, 0x00, 0x00])
     let undivertMode = LogiReprogParser.encodeSetCidReporting(cid: LogiButtonSlot.modeShift.cid, divert: false)
     #expect(undivertMode == [0x00, 0xC4, 0x02, 0x00, 0x00])
+    #expect(LogiReprogParser.isDiverted([0x11, 1, 9, 0x21, 0, 0xC3, 1], cid: 0xC3) == true)
+    #expect(LogiReprogParser.isDiverted([0x11, 1, 9, 0x21, 0, 0xC3, 0], cid: 0xC3) == false)
+    #expect(LogiReprogParser.isDiverted([0x11, 1, 9, 0x21, 0, 0xC4, 1], cid: 0xC3) == nil)
+    #expect(LogiReprogParser.isDiverted([0x11, 1, 9, 0x21, 0, 0xC3], cid: 0xC3) == nil)
     let eventFrame: [UInt8] = [0x11, 0x01, 0x09, 0x00, 0x00, 0xC3, 0x00, 0xC4, 0x00, 0x00, 0x00, 0x00]
     let cids = LogiReprogParser.pressedCIDs(from: eventFrame, expectedFeatureIndex: 0x09)
     #expect(cids == Set([0x00C3, 0x00C4]))
