@@ -1,10 +1,10 @@
-[![七巧，灵感来了，别停。点击下载 48 秒音乐短片（1080p，60 帧）](Assets/pulse.jpg)](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.0-309/Qiqiao.mp4)
+[![七巧，灵感来了，别停。点击下载 48 秒音乐短片（1080p，60 帧）](assets/pulse.jpg)](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.0-309/Qiqiao.mp4)
 
 # 七巧
 
 **七件工具，一个入口。**
 
-**[下载七巧 1.0.7 DMG](https://qiqiao-azx.pages.dev/updates/348/Qiqiao-1.0.7-universal.dmg)** / [首次安装图解](#install-help) / [ZIP](https://qiqiao-azx.pages.dev/updates/348/Qiqiao-1.0.7-universal.zip) / [下载《别停》高清版 / 1080p / 60 帧](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.0-309/Qiqiao.mp4) / [轻量版 / 720p](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.0-309/Qiqiao-720p.mp4) / [动图速览](Assets/overview.gif?v=pulse)
+**[下载七巧 1.0.7 DMG](https://qiqiao-azx.pages.dev/updates/348/Qiqiao-1.0.7-universal.dmg)** / [首次安装图解](#install-help) / [ZIP](https://qiqiao-azx.pages.dev/updates/348/Qiqiao-1.0.7-universal.zip) / [下载《别停》高清版 / 1080p / 60 帧](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.0-309/Qiqiao.mp4) / [轻量版 / 720p](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.0-309/Qiqiao-720p.mp4) / [动图速览](assets/overview.gif?v=pulse)
 
 一张海报，两份附件，五扇窗口。你只是想约朋友去海边。
 
@@ -24,11 +24,11 @@
 
 按 **⌥A** 框住海报，画个箭头指向灯塔，写上「这里集合」。按回车复制，贴进群聊。
 
-![在白塔湾海报上框选灯塔，用箭头标出集合点](Assets/capture.gif?v=pulse)
+![在白塔湾海报上框选灯塔，用箭头标出集合点](assets/capture.gif?v=pulse)
 
 也能从图里提取文字、取色。长截图可以从页面中间开始，向上、向下滚动，七巧自动拼接。点「复制」就能粘贴整张长图。
 
-<sub>短片 00:08 / [查看七巧界面原图 ↗](Assets/capture-region.png)</sub>
+<sub>短片 00:08 / [查看七巧界面原图 ↗](assets/capture-region.png)</sub>
 
 <a name="tool-2" id="tool-2"></a>
 
@@ -40,11 +40,11 @@
 
 **拖着文件轻晃指针**，把海报放在浮出来的暂存架上，松手。再去拿路线图。等邮件写好，两份附件一起拖进去。
 
-![把海报和路线图暂存在一起，再一次拖入新邮件](Assets/shelf.gif?v=pulse)
+![把海报和路线图暂存在一起，再一次拖入新邮件](assets/shelf.gif?v=pulse)
 
 清空架子，原文件还在原处。几张图片也能拼成长图或导出 PDF。
 
-<sub>短片 00:12 / [查看七巧界面原图 ↗](Assets/shelf-floating.png)</sub>
+<sub>短片 00:12 / [查看七巧界面原图 ↗](assets/shelf-floating.png)</sub>
 
 <a name="tool-3" id="tool-3"></a>
 
@@ -56,11 +56,11 @@
 
 按住 **⌥**，轻点 **Tab**，看到目标窗口就松手。临时改了主意？按 **Esc**，留在原处。
 
-![按下 Option 和 Tab，在五扇窗口里切到周六徒步](Assets/window.gif?v=pulse)
+![按下 Option 和 Tab，在五扇窗口里切到周六徒步](assets/window.gif?v=pulse)
 
 窗口太多时，可以直接搜标题。
 
-<sub>短片 00:16 / [查看七巧界面原图 ↗](Assets/window-preview.png)</sub>
+<sub>短片 00:16 / [查看七巧界面原图 ↗](assets/window-preview.png)</sub>
 
 <a name="tool-4" id="tool-4"></a>
 
@@ -72,7 +72,7 @@
 
 在出发通知里按 **⇧⌘V**，双击「周六 16:30 在北岸码头集合」。那句话就回到了光标所在的位置。
 
-![在剪贴板历史中双击集合时间，把文字贴回通知](Assets/paste.gif?v=pulse)
+![在剪贴板历史中双击集合时间，把文字贴回通知](assets/paste.gif?v=pulse)
 
 在卡片上滚动鼠标滚轮就能左右浏览。空格预览，常用内容可以加星、分组。按 **⇧⌘C** 进入连续粘贴，依次选择卡片，点「开始连续粘贴」。在目标应用里每按一次 **⌘V** 粘贴一条，浮窗会标出当前条目和剩余数量。
 
@@ -80,7 +80,7 @@
 
 从剪贴板历史粘贴大块表格时，七巧保留单元格文字和行列，不保留公式和样式。需要原格式时，复制后直接按 **⌘V**。
 
-<sub>短片 00:20 / [查看七巧界面原图 ↗](Assets/clipboard-cards.png)</sub>
+<sub>短片 00:20 / [查看七巧界面原图 ↗](assets/clipboard-cards.png)</sub>
 
 <a name="tool-5" id="tool-5"></a>
 
@@ -92,13 +92,13 @@
 
 在七巧里把音乐图标拖进「收起」，给常用的图标腾个位置。想找回来，按住 **⌥** 点一下菜单栏里的七巧。
 
-![把音乐图标拖进收起组，其余图标自动补位](Assets/bar.gif?v=pulse)
+![把音乐图标拖进收起组，其余图标自动补位](assets/bar.gif?v=pulse)
 
 在「始终显示」和「收起」里左右拖动图标就能排序，松手后自动应用。七巧固定在「始终显示」组内，可以左右移动。把它拖到最左边，展开时，收起的图标就会排在七巧左侧。应用退出后，图标会自动隐藏，下次启动时恢复原来的位置。
 
 在 macOS 27 上，七巧会核对「始终显示」的图标顺序。开启「展开后自动收起」后，鼠标停在菜单栏也会按时收起，正在拖动图标时会等你松手。
 
-<sub>短片 00:24 / [查看七巧界面原图 ↗](Assets/bar-glass.png)</sub>
+<sub>短片 00:24 / [查看七巧界面原图 ↗](assets/bar-glass.png)</sub>
 
 <a name="tool-6" id="tool-6"></a>
 
@@ -110,11 +110,11 @@
 
 在「鼠标增强」里打开 **滚轮增强**，再调整 **纵向反向**。滚一下鼠标，再用两根手指划一下触控板，两边都按你习惯的方向走。
 
-![两条刻度带并排滚动，只有鼠标滚轮改变方向](Assets/mouse.gif?v=pulse)
+![两条刻度带并排滚动，只有鼠标滚轮改变方向](assets/mouse.gif?v=pulse)
 
 点「试滚 10 秒」可以先试手感。滚动平滑度也能按应用分别调整。
 
-<sub>短片 00:28 / [查看七巧界面原图 ↗](Assets/mouse-scroll.png)</sub>
+<sub>短片 00:28 / [查看七巧界面原图 ↗](assets/mouse-scroll.png)</sub>
 
 <a name="tool-7" id="tool-7"></a>
 
@@ -128,11 +128,11 @@
 
 最怕回来一看，AI 没偷懒，Mac 倒先睡了。右键点七巧，选 **允许息屏**，再选 **15 分钟**。屏幕可以暗下来，本机的测试继续跑。
 
-![右键点七巧，让 Mac 允许息屏并保持唤醒 15 分钟，AI 在终端跑完测试。计时为快进演示](Assets/awake.gif?v=pulse)
+![右键点七巧，让 Mac 允许息屏并保持唤醒 15 分钟，AI 在终端跑完测试。计时为快进演示](assets/awake.gif?v=pulse)
 
 七巧按设定的时长保持唤醒。时间一到，Mac 恢复原来的节能设置。用 MacBook 的话，别合盖。
 
-<sub>短片 00:32 / [查看七巧界面原图 ↗](Assets/awake-menu.png)</sub>
+<sub>短片 00:32 / [查看七巧界面原图 ↗](assets/awake-menu.png)</sub>
 
 ---
 
@@ -140,7 +140,7 @@
 
 [七巧官网](https://qiqiao-azx.pages.dev/) / [1.0.7 正式版（构建 348）发布说明](https://qiqiao-azx.pages.dev/updates/348/release.txt) / [GitHub 仓库](https://github.com/is-test88/Qiqiao-Releases) / [Gitee 仓库](https://gitee.com/fantasy0114/Qiqiao-Releases)
 
-![把七巧拖到应用程序](Assets/installer.png)
+![把七巧拖到应用程序](assets/installer.png)
 
 **检查更新**　构建 310 及更早版本仍使用旧站。如果没有检测到新版，请从[新官网](https://qiqiao-azx.pages.dev/#download)下载，退出七巧后再替换。从七巧菜单打开「软件更新」，点「检查更新」。构建 310 起，安装包按系统地区优先从 Gitee 或 GitHub 下载，失败时自动切换线路。自动检查只提醒，下载由你决定。若提示无法确认签名一致，请核对来源和 SHA-256。点「保存到下载」后，再退出七巧并手动替换。构建 298 请在退出前先将新版复制到「下载」。旧版若无法连接 GitHub，可先[直接下载 ZIP](https://qiqiao-azx.pages.dev/updates/348/Qiqiao-1.0.7-universal.zip)。
 
@@ -179,7 +179,7 @@
 
 首次正常启动时，如果还有权限未开启，七巧会显示「欢迎使用七巧」。两项权限可以按需开启，也可以选「稍后设置」。
 
-![七巧首次使用引导](Assets/first-use.png)
+![七巧首次使用引导](assets/first-use.png)
 
 - **辅助功能**用于切换到具体窗口、操作菜单栏和自动粘贴。
 - **屏幕录制**用于截图、取色、屏幕文字识别和窗口预览。部分系统称为「屏幕与系统音频录制」。
@@ -272,7 +272,7 @@ shasum -a 256 -c Qiqiao-1.0.7-universal.zip.sha256
 
 ## 许可、致谢与隐私
 
-七巧源代码使用 [MIT 许可](Store/Release-LICENSE)。标题字体为经过子集化处理的字体，适用 [SIL Open Font License 1.1](Store/QiqiaoTitle-OFL.txt)。仓库中的演示视频、音乐和宣传图片不在代码许可范围内。
+七巧源代码使用 [MIT 许可](LICENSE)。标题字体为经过子集化处理的字体，适用 [SIL Open Font License 1.1](Store/QiqiaoTitle-OFL.txt)。仓库中的演示视频、音乐和宣传图片不在代码许可范围内。
 
 - **开源致谢**：感谢 [OpenLogi](https://github.com/AprilNEA/OpenLogi)（MIT / Apache-2.0 双许可）。七巧「我的罗技鼠标」原生 HID++ 硬件直控流程与可视化按键自定义交互受 OpenLogi 启发，代码与矢量图示均由七巧以原生 Swift 独立实现，未使用 OpenLogi 的品牌标识与视觉素材。
 
