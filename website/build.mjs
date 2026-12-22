@@ -1,6 +1,35 @@
-import {readFileSync,writeFileSync,cpSync,mkdirSync} from 'node:fs'
+import {readFileSync,readdirSync,writeFileSync,cpSync,mkdirSync} from 'node:fs'
 import {join} from 'node:path'
 import {createHash} from 'node:crypto'
+
+// Reject wrong-case or missing README paths even on case-insensitive macOS filesystems.
+function exactPathExists(rel) {
+ if (!rel || rel.startsWith('/')) return false
+ let cur = '.'
+ for (const part of rel.split('/')) {
+  if (!part || part === '.' || part === '..') return false
+  const target = part.normalize('NFC')
+  let entries
+  try { entries = readdirSync(cur) } catch { return false }
+  const actual = entries.find(name => name.normalize('NFC') === target)
+  if (!actual) return false
+  cur = join(cur, actual)
+ }
+ return true
+}
+function verifyReadmeLinks() {
+ if (!exactPathExists('README.md')) throw Error('Broken or wrong-case README path: README.md')
+ const text = readFileSync('README.md', 'utf8')
+ const pattern = /\]\(([^)#?]+)(?:\?[^)#]*)?(?:#[^)]*)?\)/g
+ for (const [i, line] of text.split(/\r?\n/).entries()) {
+  for (const match of line.matchAll(pattern)) {
+   const target = match[1]
+   if (/^(?:https?:\/\/|mailto:)/.test(target)) continue
+   if (!exactPathExists(target)) throw Error(`Broken or wrong-case README path: L${i + 1} ${target}`)
+  }
+ }
+}
+verifyReadmeLinks()
 
 // Run against the public release checkout. No markdown input or build dependencies.
 const dest=process.argv[2]
