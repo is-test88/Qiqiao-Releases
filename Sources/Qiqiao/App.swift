@@ -180,6 +180,10 @@ enum WorkspaceSheetPolicy {
       HistoryLifetime.install(.load(.standard))
     #endif
     #if PREVIEW_FIXTURES
+      if CommandLine.arguments.dropFirst().first == "--history-resource-study" {
+        Task { await HistoryResourceStudy.run(host: self) }
+        return
+      }
       if CommandLine.arguments.contains("--bar-roundtrip") {
         Task { await BarArchiveStudy.run() }
         return
@@ -578,6 +582,10 @@ enum WorkspaceSheetPolicy {
             model.imageJob.begin(files, shelf: model.shelf)
             model.imageJob.limit = "1920"
             model.imageJob.options.format = .jpeg
+          } else if CommandLine.arguments.contains("--shelf-names") {
+            let names = ["品牌组/交付/设计评审.pdf", "产品组/交付/设计评审.pdf",
+                         "归档/设计评审.pdf", "附件/配色方案.png"]
+            model.shelf = Shelf(urls: names.map { URL(fileURLWithPath: "/tmp/" + $0, isDirectory: false) })
           } else if CommandLine.arguments.contains("--shelf-deck") {
             try? model.deck.create()
             try? model.deck.edit(name: "设计素材与项目交付文稿", pinned: true, list: true, color: 4)
@@ -810,10 +818,21 @@ enum WorkspaceSheetPolicy {
         if CommandLine.arguments.contains("--quick-wheel") { model.configure(.mouse) }
         let snapshotView: NSView
         let editorReading = EditorReading()
+        let editorActivity = EditorActivity()
+        let maskStudy = CommandLine.arguments.contains("--editor-redactions")
+        let maskBoard = maskStudy ? NSPasteboard.withUniqueName() : nil
         let colorBoard =
           CommandLine.arguments.contains("--editor-color")
           ? NSPasteboard.withUniqueName() : nil
         let pinStudy = CommandLine.arguments.contains("--editor-pin")
+        // These fixtures represent standalone cards or overlays. The workspace
+        // title-bar safe area would introduce 28 extra points on macOS 27.
+        let overlays = ["--feature-browser", "--shelf-trash-review", "--shelf-expanded", "--bar-strip",
+                        "--window-group", "--region-adjust", "--long-paused", "--long-active",
+                        "--floating-shelf", "--export-options"]
+        if overlays.contains(where: CommandLine.arguments.contains) {
+          panel.styleMask = [.borderless, .nonactivatingPanel]
+        }
         if CommandLine.arguments.contains("--feature-browser") {
           let card = NSHostingView(rootView: FeatureBrowser(model: model, items: Feature.directory, open: { _ in })
             .padding(14).frame(width: 436, height: 370).background(Color.studioCanvas))
@@ -833,7 +852,6 @@ enum WorkspaceSheetPolicy {
           panel.orderFrontRegardless()
           snapshotView = card
         } else if CommandLine.arguments.contains("--shelf-expanded") {
-          panel.styleMask = [.borderless, .nonactivatingPanel]
           let size = ShelfPopup.size(for: model.shelf.urls.count)
           let card = NSHostingView(rootView: ShelfPopup(model: model, id: model.deck.selected, manage: {}, close: {})
             .frame(width: size.width, height: size.height).padding(24)
@@ -885,7 +903,7 @@ enum WorkspaceSheetPolicy {
           }
           snapshotView = card
         } else if CommandLine.arguments.contains("--editor") || colorBoard != nil || pinStudy
-          || CommandLine.arguments.contains("--editor-reading")
+          || CommandLine.arguments.contains("--editor-reading") || maskStudy
         {
           let render = ImageRenderer(
             content: VStack(alignment: .leading, spacing: 24) {
@@ -896,11 +914,12 @@ enum WorkspaceSheetPolicy {
             }.padding(48).frame(width: 640, height: 360).foregroundStyle(Color.ink).background(
               .white))
           render.scale = 2
-          guard let sample = render.cgImage else { exit(5) }
+          guard let sample = maskStudy ? EditorRedactionStudy.image() : render.cgImage else { exit(5) }
           let editor = NSHostingView(
             rootView: Editor(
-              image: sample, pins: model.pins, reading: editorReading, quick: model.quickDestination,
+              image: sample, pins: model.pins, reading: editorReading, quick: model.quickDestination, activity: editorActivity,
               colorPreview: colorBoard.map { (CGPoint(x: 0.9, y: 0.9), $0) },
+              copyBoard: { maskBoard ?? .general },
               selection: EditorSelection(area: nil, shadow: false, request: { _, reply in
                 let bounds = CGRect(x: 0, y: 0, width: sample.width, height: sample.height)
                 let display = ShotDisplay(id: 0, frame: bounds, quartz: bounds, scale: 1)
@@ -908,14 +927,17 @@ enum WorkspaceSheetPolicy {
                 catch { reply(.failure(error)) }
               }, accepted: { _ in }), done: { _, _ in }))
           panel.contentView = editor
-          panel.setContentSize(NSSize(width: 900, height: 620))
+          panel.setContentSize(maskStudy && CommandLine.arguments.contains("--workspace-minimum")
+            ? NSSize(width: 740, height: 360) : NSSize(width: 900, height: 620))
           panel.center()
           panel.orderFrontRegardless()
           snapshotView = editor
         } else if CommandLine.arguments.contains("--window-group") {
           let sample = WindowShotStudy.preview()
+          // AppKit resizes a new content view to the current window immediately.
+          let canvasSize = sample.frame.size
           panel.contentView = sample
-          panel.setContentSize(sample.frame.size)
+          panel.setContentSize(canvasSize)
           panel.center()
           panel.orderFrontRegardless()
           snapshotView = sample
@@ -981,7 +1003,7 @@ enum WorkspaceSheetPolicy {
             }
           }
         } else if CommandLine.arguments.contains("--region-adjust") {
-          let sample = NSView(frame: CGRect(x: 0, y: 0, width: 1064, height: 636))
+          let sample = NSView(frame: CGRect(origin: .zero, size: WorkspaceWindow.initial))
           sample.wantsLayer = true
           sample.layer?.backgroundColor =
             NSColor(calibratedRed: 1, green: 0.89, blue: 0.77, alpha: 1).cgColor
@@ -1009,9 +1031,10 @@ enum WorkspaceSheetPolicy {
           panel.center()
           panel.orderFrontRegardless()
           snapshotView = sample
-        } else if CommandLine.arguments.contains("--long-paused") {
+        } else if CommandLine.arguments.contains("--long-paused") || CommandLine.arguments.contains("--long-active") {
           guard let screen = NSScreen.main,
-            let controls = try? LongCapture(model: model, screen: screen).alignmentPreview()
+            let controls = try? LongCapture(model: model, screen: screen)
+              .alignmentPreview(active: CommandLine.arguments.contains("--long-active"))
           else { exit(5) }
           panel.contentView = controls
           panel.setContentSize(NSSize(width: 500, height: 56))
@@ -1019,7 +1042,6 @@ enum WorkspaceSheetPolicy {
           panel.orderFrontRegardless()
           snapshotView = controls
         } else if CommandLine.arguments.contains("--floating-shelf") {
-          panel.styleMask = [.borderless, .nonactivatingPanel]
           let hover = ShelfHover()
           hover.active = CommandLine.arguments.contains("--shelf-hover")
           if CommandLine.arguments.contains("--action-hover") {
@@ -1074,6 +1096,11 @@ enum WorkspaceSheetPolicy {
             guard let event = NSEvent(cgEvent: key), self.panel.performKeyEquivalent(with: event)
             else { exit(24) }
             try? await Task.sleep(for: .milliseconds(300))
+          }
+          if let maskBoard {
+            await EditorRedactionStudy.check(editorActivity, in: self.panel)
+            guard maskBoard.pasteboardItems?.isEmpty != false else { exit(35) }
+            maskBoard.releaseGlobally()
           }
           if CommandLine.arguments.contains("--editor-tool") {
             guard
@@ -1271,6 +1298,9 @@ enum WorkspaceSheetPolicy {
       self?.refreshPowerStatus()
     }
     model.divider.didCollapse = nil
+    #if !QIQIAO_STORE
+    // Store grouping affects Qiqiao's own strip. Do not register readers
+    // or repair callbacks for the system menu bar in that build.
     // A routine reveal only reads the order; a repair follows the next collapse.
     model.divider.revealedPlacements = { [weak self] screen, display, rules in
       await self?.model.revealedPlacements(rules: rules, screen: screen, display: display)
@@ -1283,6 +1313,7 @@ enum WorkspaceSheetPolicy {
       return !self.model.busy && self.model.editing == nil && self.model.scrolling == nil
         && BarBoundary.idle && AXIsProcessTrusted() && CGPreflightPostEventAccess()
     }
+    #endif
     model.divider.anchor = item
     model.divider.replaceAnchor = { [weak self] replacement in
       guard let self else { return }
@@ -1346,17 +1377,20 @@ enum WorkspaceSheetPolicy {
       object: nil)
     // Menu-only apps can enter and leave runningApplications without the
     // launch/terminate notifications sent for regular applications.
-    barAppObservation = NSWorkspace.shared.observe(\.runningApplications, options: [.new]) { [weak self] _, _ in
+    barAppObservation = NSWorkspace.shared.observe(\.runningApplications, options: [.old, .new]) { [weak self] _, change in
+      let checkInput = InputConflict.needsRecheck(change)
       Task { @MainActor [weak self] in
         guard let self else { return }
         // Input utilities often have no Dock icon and no regular launch notification.
         let wheel = model.wheel
-        if wheel.enabled || wheel.buttons.enabled || wheel.waitingForMouseTool || wheel.waitingButtonsForMouseTool {
+        if wheel.waitingForMouseTool || wheel.waitingButtonsForMouseTool
+          || (checkInput && (wheel.enabled || wheel.buttons.enabled)) {
           wheel.reconcileMouseTool()
         }
         #if !QIQIAO_STORE
           #if !PREVIEW_FIXTURES
-            LogiButtonCoordinator.shared.reconcile()
+            let logi = LogiButtonCoordinator.shared
+            if checkInput || !logi.interceptorActive { logi.reconcile() }
           #endif
         #endif
         // LSUIElement launches need to update the allowlist even with settings closed.
@@ -1819,7 +1853,7 @@ enum WorkspaceSheetPolicy {
   }
 
   @discardableResult private func installPanelContent(restoring: Bool = false) -> NSHostingView<Panel> {
-    let view = NSHostingView(rootView: Panel(model: model))
+    let view = NSHostingView(rootView: Panel(model: model, workspace: panel))
     let available = restoring ? (panel.screen ?? NSScreen.main)?.visibleFrame.size : nil
     restorePanelLayout(in: available ?? CGSize(width: 1440, height: 900), attaching: view)
     panel.contentView = view
@@ -1851,7 +1885,7 @@ enum WorkspaceSheetPolicy {
     }
     if workspaceDetached {
       // Keep the existing screen, frame and current module across explicit closes.
-      let view = NSHostingView(rootView: Panel(model: model))
+      let view = NSHostingView(rootView: Panel(model: model, workspace: panel))
       view.sizingOptions = []
       view.safeAreaRegions = []
       panel.contentView = view
@@ -2317,6 +2351,7 @@ enum WorkspaceSheetPolicy {
     #else
       let args = Array(CommandLine.arguments.dropFirst())
       if args.first == "--sheet-reader" { Clip.sheetWorker(args) }
+      if args.first == "--history-image-reader" { ClipImageReader.serve(args) }
       if args.contains("--mcp-stdio") {
         guard args == ["--mcp-stdio"] else { exit(64) }
         do {

@@ -29,6 +29,10 @@ struct WindowFilter {
   var alphabetical: Bool
   var display: Display
   var visibility: Visibility
+  var restrictionCount: Int {
+    [desktopScope != .all, screenOnly, pid != nil, windowScope != .all, visibility != .all]
+      .filter { $0 }.count
+  }
   var screenOnly: Bool {
     get { display != .all }
     set {
@@ -229,14 +233,20 @@ struct WindowMenu: View {
   }
 }
 
+extension Catalog {
+  func clearWindowFilters() {
+    let rescan = filters.desktopScope != .all || filters.screenOnly
+    filters = WindowFilter(alphabetical: filters.alphabetical)
+    if rescan { refresh(bar: false) }
+  }
+}
+
 struct WindowFilterMenu: View {
   @Bindable var catalog: Catalog
 
   private var title: String {
     let filter = catalog.filters
-    let active = [
-      filter.desktopScope != .all, filter.screenOnly, filter.pid != nil, filter.windowScope != .all, filter.visibility != .all,
-    ].filter { $0 }.count
+    let active = filter.restrictionCount
     if active > 1 { return "已筛选 · \(active)" }
     if filter.desktopScope != .all { return filter.desktopScope.label }
     if filter.pid != nil { return "同一应用" }
@@ -306,11 +316,7 @@ struct WindowFilterMenu: View {
         }
       }
       Toggle("按名称排列", isOn: $catalog.filters.alphabetical)
-      Button("显示全部") {
-        let rescan = catalog.filters.desktopScope != .all
-        catalog.filters = WindowFilter()
-        if rescan { catalog.refresh(bar: false) }
-      }
+      Button("显示全部") { catalog.clearWindowFilters() }
       Divider()
       CycleOrderMenu()
     }.clayMenu().fixedSize().panelHint("仅筛选当前列表。要调整 ⌥ Tab，请打开切换设置。")

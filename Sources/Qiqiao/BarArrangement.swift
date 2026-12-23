@@ -209,10 +209,10 @@ struct BarArrangement: View {
         }
         HStack {
           if c.loading { ProgressView().controlSize(.small) }
-          Text(c.trusted ? "拖动图标排序或换组，系统图标除外" : "可拖动已添加的应用调整分组")
+          Text(c.trusted ? "拖动或点按应用换组，系统图标除外" : "拖动或点按应用即可换组")
             .font(.callout).foregroundStyle(Color.studioDetail)
           Spacer()
-          Button("找回图标") { model.runFromPreferences(.findBar) }
+          Button("找回图标", systemImage: "magnifyingglass") { model.runFromPreferences(.findBar) }
             .panelHint("按名称查找菜单栏图标，不更改分组")
           BarLayoutMenu(model: model)
           BarSaveMenu(catalog: c)
@@ -333,7 +333,10 @@ struct BarArrangement: View {
         systemImage: section == .always
           ? "pin" : section == .ordinary ? "chevron.left.2" : "eye.slash"
       )
-      .font(.system(size: 13, weight: .medium)).frame(width: 94, alignment: .leading)
+      .font(.system(size: 13, weight: .medium)).foregroundStyle(Color.studioDetail)
+      .frame(width: 94, alignment: .leading)
+      .overlay(alignment: .trailing) { Divider().frame(height: 22).accessibilityHidden(true) }
+      .accessibilityValue("\(rows.count) 个应用")
       if rows.isEmpty {
         if drag?.insertion?.section == section {
           insertionLine
@@ -379,6 +382,12 @@ struct BarArrangement: View {
               .accessibilityElement(children: .combine)
               .accessibilityAddTraits(.isButton)
               .accessibilityAction { choosing = row.id }
+              .focusable(!fixed && !c.loading)
+              .onKeyPress(keys: [.return, .space]) { _ in
+                guard !fixed, !c.loading else { return .ignored }
+                choosing = row.id
+                return .handled
+              }
               .overlay {
                 GeometryReader { proxy in
                   let origin = proxy.frame(in: .named("bar-lanes")).origin

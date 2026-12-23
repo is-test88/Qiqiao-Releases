@@ -3,8 +3,8 @@ import Foundation
 import ImageIO
 import Vision
 
-struct RedactionSuggestion: Identifiable, Equatable, Sendable {
-  enum Category: String, Sendable {
+struct RedactionSuggestion: Identifiable, Equatable, Sendable, Codable {
+  enum Category: String, Sendable, Codable {
     case phone = "手机号"
     case email = "邮箱"
     case secret = "密钥/令牌"
@@ -61,10 +61,17 @@ enum EditorRedactionFinder {
   }()
 
   @concurrent static func find(in image: CGImage) async throws -> [RedactionSuggestion] {
+    try await ReadingWorker.run { try ClipImageReader.Inspection.redactions.perform(image).suggestions }
+  }
+
+  static func detect(in image: CGImage) throws -> [RedactionSuggestion] {
     try Task.checkCancellation()
     let request = VNRecognizeTextRequest()
     request.recognitionLevel = .accurate
-    request.recognitionLanguages = ["zh-Hans", "en-US"]
+    // These patterns target ASCII identifiers. With Chinese first, Vision
+    // can substitute C for @ in an otherwise exact address. Keep both
+    // languages for mixed labels and never guess missing punctuation.
+    request.recognitionLanguages = ["en-US", "zh-Hans"]
     request.usesLanguageCorrection = false
     try VNImageRequestHandler(cgImage: image).perform([request])
     try Task.checkCancellation()

@@ -13,6 +13,8 @@
     private var expected = 0
     private var appeared = false
     private var published = false
+    private var initial: [Int]?
+    private var showing: String?
     private var began = ContinuousClock.now
     private var queryMS = 0.0
 
@@ -28,7 +30,69 @@
       published = true
     }
     func updated(_ text: String?) {
+      showing = text
       if published && text == requested { appeared = true }
+    }
+
+    func firstDisplayed(_ page: ClipPage?) {
+      if page?.request.text == requested, page?.complete == false { initial = page?.offsets }
+    }
+
+    private func rapidQueries(model: Model, view: NSView) async {
+      let words = Array("周会用户反馈提交评审上海北京深圳杭州成都南京厦门福州大连")
+      model.history.entries = (0..<10_000).map { i in
+        let n = words.count
+        let title = "团队确认" + String([words[i % n], words[i / n % n], words[i / n / n]]) + "文档以后提交反馈"
+        let data = Data(title.utf8)
+        return Clip(parts: [["public.utf8-plain-text": data]], title: title, source: "示例",
+                    size: data.count, pinned: i.isMultiple(of: 17))
+      }
+      func input(_ text: String, count: Int) {
+        requested = text
+        expected = count
+        initial = nil
+        published = false
+        appeared = false
+        began = .now
+        NotificationCenter.default.post(name: Self.input, object: text)
+      }
+      func wait(until done: () -> Bool) async {
+        while !done() {
+          guard elapsed() < 10_000 else { exit(71) }
+          try? await Task.sleep(for: .milliseconds(2))
+        }
+        view.layoutSubtreeIfNeeded()
+        view.displayIfNeeded()
+      }
+      try? await Task.sleep(for: .milliseconds(180))
+      input("tdqr", count: 10_000)
+      await wait { initial != nil || appeared }
+      let first = elapsed()
+      guard let offsets = initial, !offsets.isEmpty,
+        offsets == offsets.indices.map({ $0 * 17 }),
+        let commands = (view.window as? Popup)?.clipCommands,
+        commands.perform?(.selectAll) == true, model.note.contains("正在搜索")
+      else { exit(72) }
+      print("rapid first_ms", first, "rows", offsets.count, "pinned=first selectAll=blocked")
+      // Replace the query while its full pinyin index is still building.
+      input("没有这条记录", count: 0)
+      await wait { appeared }
+      print("rapid literal_after_pinyin_ms", elapsed())
+      for query in ["tdq", "文档", "tdqr", "提交反馈"] {
+        input(query, count: 10_000)
+        try? await Task.sleep(for: .milliseconds(16))
+      }
+      input("", count: 10_000)
+      await wait { appeared }
+      print("rapid cleared_ms", elapsed())
+      await model.clipSearch.prepare(model.history.entries, generation: model.historyGeneration)
+      try? await Task.sleep(for: .milliseconds(140))
+      guard showing == "" else { exit(73) }
+      input("没有这条记录", count: 0)
+      await wait { appeared }
+      input("tdqr", count: 10_000)
+      await wait { appeared }
+      print("rapid latest=correct empty=cleared stale=none final=10000")
     }
 
     func run(model: Model, view: NSView) async {
@@ -37,6 +101,11 @@
           as? Bool == true,
         Bundle.main.bundleIdentifier == "local.qiqiao.sandboxprobe"
       else { exit(60) }
+      if CommandLine.arguments.contains("--rapid-queries") {
+        await rapidQueries(model: model, view: view)
+        NSApp.terminate(nil)
+        return
+      }
       let entries = (0..<10000).map { i in
         let title = (i % 2 == 0 ? "设计讨论 " : "项目记录 ") + String(i)
         return Clip(

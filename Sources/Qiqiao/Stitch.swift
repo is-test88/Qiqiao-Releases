@@ -383,18 +383,52 @@ extension ScanLines {
     return rows
   }
 
-  func trackedOffset(to next: ScanLines) throws -> Int? {
+  // Chromium can repaint the background of a card after the wheel stops.
+  // This only confirms that the current viewport hasn't moved. It cannot
+  // locate an older frame, add rows or supply a displacement for a new seam.
+  private func isCardRepaint(to next: ScanLines) throws -> Bool {
+    let n = Self.columns, total = pixels.count
+    var error = 0, changed = 0, strong = 0
+    var left = n, right = 0, top = height, bottom = 0
+    for i in pixels.indices {
+      let delta = abs(Int(pixels[i]) - Int(next.pixels[i]))
+      error += delta
+      if delta > 3 { changed += 1 }
+      if delta > 20 {
+        strong += 1
+        left = min(left, i % n)
+        right = max(right, i % n)
+        top = min(top, i / n)
+        bottom = i / n
+      }
+    }
+    guard changed * 3 <= total else { return false }
+    if strong == 0 { return error <= total * 2 }
+    // Hover can also reveal an icon or a short action strip. Require a
+    // surrounding tint change and reject any independently moving content.
+    let specks = strong * 160 <= total && error <= total * 2
+    let badge = strong * 20 <= total && right - left + 1 <= n * 2 / 5
+      && bottom - top + 1 <= height / 5
+    guard (changed - strong) * 20 >= total, specks || badge else { return false }
+    return try featureOffset(to: next) == nil
+  }
+
+  func trackedOffset(to next: ScanLines, allowStationaryRepaint: Bool = false) throws -> Int? {
     guard height == next.height else { throw StitchError.changedSize }
     let n = Self.columns, h = height
     let a = landmarks(), b = next.landmarks()
     try Task.checkCancellation()
     var votes = [Int: Int]()
-    var stationary = 0
+    var stationary = 0, stationaryZones = 0
     for (key, y) in a where y >= 0 {
       guard let z = b[key], z >= 0 else { continue }
-      if y == z { stationary += 1 }
-      else { votes[y - z, default: 0] += 1 }
+      if y == z {
+        stationary += 1
+        stationaryZones |= 1 << (y * 4 / h)
+      } else { votes[y - z, default: 0] += 1 }
     }
+    if allowStationaryRepaint, stationary >= max(24, h / 12), stationaryZones.nonzeroBitCount >= 3,
+      !votes.values.contains(where: { $0 >= 4 }), try isCardRepaint(to: next) { return 0 }
     if stationary >= 8 && !votes.values.contains(where: { $0 >= 8 }) { votes[0] = stationary }
     guard let (shift, count) = votes.max(by: { $0.value < $1.value }),
       count >= 8, votes.allSatisfy({ $0.key == shift || $0.value * 4 < count })

@@ -205,6 +205,7 @@ def distribution(app, entitlements, signature, args, arch):
 # markers after a fixture is removed. Short Swift flags may be inlined, so keep
 # independent long sample strings and scenario diagnostics as well.
 DEVELOPMENT_FLAGS = (
+    b"--history-resource-study", b"--rapid-queries", b"--sheet-study", b"--foreground-study", b"--mixed-reader-study",
     b"--edit-return", b"--editor-returns", b"--queue-selected",
     b"--feature-browser", b"--feature-images", b"--feature-missing", b"--feature-results",
     b"--feature-return", b"--feature-visit",
@@ -218,11 +219,12 @@ DEVELOPMENT_FLAGS = (
     b"--clip-exclusions", b"--clip-export", b"--clip-import", b"--clip-list", b"--clip-mcp",
     b"--clip-preview", b"--clip-quick", b"--clip-request", b"--clip-restore", b"--cycle", b"--cycle-apps",
     b"--cycle-desktop-study", b"--cycle-empty", b"--cycle-fallback", b"--cycle-group", b"--cycle-icons", b"--cycle-cards",
-    b"--cycle-import", b"--cycle-night", b"--cycle-profile", b"--cycle-rules", b"--cycle-search",
+    b"--cycle-import", b"--cycle-night", b"--cycle-clay", b"--cycle-profile", b"--cycle-rules", b"--cycle-search",
     b"--cycle-titles", b"--draft-color", b"--draft-image", b"--draft-long", b"--draft-roundtrip",
     b"--editor", b"--editor-color", b"--editor-opacity", b"--editor-pin", b"--editor-quick",
-    b"--editor-reading", b"--editor-reselect", b"--editor-tool", b"--export-options", b"--feedback-denied",
-    b"--fixtures", b"--floating-shelf", b"--local-actions", b"--long-paused", b"--manual-seam",
+    b"--editor-reading", b"--editor-redactions", b"--editor-redactions-apply", b"--editor-redactions-cancel",
+    b"--editor-reselect", b"--editor-tool", b"--export-options", b"--feedback-denied",
+    b"--fixtures", b"--floating-shelf", b"--local-actions", b"--long-paused", b"--long-active", b"--manual-seam",
     b"--seam-alternatives", b"--workspace-stop-check", b"--workspace-export-check", b"--reading-actions",
     b"--mcp-study", b"--mouse", b"--mouse-buttons", b"--needs-access", b"--paste", b"--paste-batch",
     b"--paste-draft", b"--paste-empty", b"--paste-queue", b"--paste-search", b"--preferences",
@@ -230,7 +232,7 @@ DEVELOPMENT_FLAGS = (
     b"--module-preferences", b"--picker-compact", b"--picker-drag", b"--picker-filing", b"--picker-rail", b"--picker-reading",
     b"--queue-reverse", b"--region-adjust", b"--restricted", b"--retract-enabled", b"--retract-settings",
     b"--rules-damaged", b"--rules-pause", b"--rules-title", b"--search-empty", b"--search-study",
-    b"--shelf-collage", b"--shelf-content", b"--shelf-deck", b"--shelf-editor", b"--shelf-files",
+    b"--shelf-collage", b"--shelf-content", b"--shelf-deck", b"--shelf-editor", b"--shelf-files", b"--shelf-names",
     b"--shelf-hover", b"--shelf-images", b"--shelf-interrupted", b"--shelf-list", b"--shelf-pdf",
     b"--shelf-reading", b"--shelf-recovery-check", b"--shelf-trash-review", b"--shelf-trash-study",
     b"--shortcut-conflict", b"--shortcuts", b"--shot-feedback", b"--snapshot", b"--startup-custom",

@@ -83,7 +83,7 @@ struct SwitchPreferences: View {
           Toggle("显示窗口缩略图", isOn: $thumbnails)
             .panelHint("需要屏幕录制权限，仅在切换时预览可见窗口。")
         }
-        StudioRow("用 ⌥ Tab 切换", keys.cyclePaused ? "已为当前应用暂停" : nil) {
+        StudioRow("用 ⌥ Tab 切换", keys.cyclePaused ? "已为当前应用暂停" : "按住 ⌥ 连按 Tab，松开切换，Esc 取消") {
           if keys.cycleRulesDamaged {
             Button("修复切换例外…") {
               manage()
@@ -99,7 +99,8 @@ struct SwitchPreferences: View {
             .labelsHidden().panelHint("按住 ⌥ 连按 Tab，松开切换，Esc 取消")
         }
         if access != .controls {
-          StudioRow(access == .sandbox ? "此版本仅支持切换应用。请在原应用中恢复窗口或查找标签页。" : "允许辅助功能后，可切换到具体窗口") {
+          StudioRow(access == .sandbox ? "当前仅切换应用" : "允许辅助功能后，可切换到具体窗口",
+            access == .sandbox ? "恢复窗口和查找标签页需在原应用中操作。" : nil) {
             if access != .sandbox { AccessibilitySettingsButton() }
           }
         }
@@ -121,7 +122,7 @@ struct SwitchPreferences: View {
             }
             Divider()
           }
-          StudioRow("显示范围", "「当前在屏」包含各屏幕上的窗口，可能被遮挡") {
+          StudioRow("显示范围", profile.desktopScope.hint) {
             Picker("屏幕位置", selection: binding(\.desktopScope, .all)) {
               ForEach(DesktopScope.allCases, id: \.self) { Text($0.label).tag($0) }
             }.labelsHidden()

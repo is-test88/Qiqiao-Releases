@@ -20,7 +20,58 @@ extension Shelf {
     let available = urls.filter { !missing.contains($0) }
     return selection.isEmpty ? available : available.filter { selection.contains($0) }
   }
+
+  // Use the shortest distinguishing folder suffix. Never resolve a symlink,
+  // open a remote volume or expose a scratch directory just to draw a name.
+  func fileOrigins() -> [URL: String] {
+    guard urls.count > 1 else { return [:] }
+    let groups = Dictionary(grouping: urls, by: \.lastPathComponent)
+    var result = [URL: String]()
+    for group in groups.values where group.count > 1 {
+      let originals = group.filter {
+        $0.isFileURL && accesses[$0]?.content == nil && accesses[$0]?.isPromised != true
+      }
+      guard originals.count > 1 else { continue }
+      let paths = originals.map { $0.pathComponents.dropLast() }
+      var pending = Array(originals.indices)
+      var depth = 1
+      while !pending.isEmpty {
+        let matches = Dictionary(grouping: pending) { paths[$0].suffix(depth) }
+        pending.removeAll(keepingCapacity: true)
+        for (suffix, indices) in matches {
+          for index in indices {
+            if indices.count == 1 || depth >= paths[index].count {
+              result[originals[index]] = NSString.path(withComponents: Array(suffix))
+            } else {
+              pending.append(index)
+            }
+          }
+        }
+        depth += 1
+      }
+    }
+    return result
+  }
 }
+
+struct ShelfFileLabel: View {
+  let title: String
+  let folder: String?
+  var grid = false
+  var reserveFolder = false
+
+  var body: some View {
+    VStack(alignment: grid ? .center : .leading, spacing: 1) {
+      Text(verbatim: title).lineLimit(1).truncationMode(.middle)
+      if folder != nil || reserveFolder {
+        Text(verbatim: folder ?? "").font(.caption).foregroundStyle(Color.studioDetail)
+          .lineLimit(1, reservesSpace: true).truncationMode(.middle)
+          .accessibilityHidden(folder == nil)
+      }
+    }
+  }
+}
+
 enum ShelfItemDisposition: Equatable, Sendable {
   case original
   case ephemeral
@@ -542,13 +593,20 @@ struct ShelfBrowser: View {
     } else {
       VStack(spacing: 8) {
         ShelfTrashBanner(model: model)
+        let origins = model.shelf.fileOrigins()
         if list {
           ClayScroll {
-            LazyVStack { ForEach(model.shelf.urls, id: \.self) { url in tile(url).clayRow() } }
+            LazyVStack {
+              ForEach(model.shelf.urls, id: \.self) { url in tile(url, folder: origins[url]).clayRow() }
+            }
           }
         } else {
           ClayScroll(.horizontal) {
-            LazyHStack(spacing: 10) { ForEach(model.shelf.urls, id: \.self) { url in tile(url) } }
+            LazyHStack(spacing: 10) {
+              ForEach(model.shelf.urls, id: \.self) { url in
+                tile(url, folder: origins[url], reserveFolder: !origins.isEmpty)
+              }
+            }
           }
         }
         imageActions
@@ -717,7 +775,7 @@ struct ShelfBrowser: View {
     }
   }
 
-  @ViewBuilder private func tile(_ url: URL) -> some View {
+  @ViewBuilder private func tile(_ url: URL, folder: String?, reserveFolder: Bool = false) -> some View {
     let content = model.shelf.accesses[url]?.content
     let promised = model.shelf.accesses[url]?.isPromised == true
     let title = content?.title ?? url.lastPathComponent
@@ -725,8 +783,10 @@ struct ShelfBrowser: View {
       Button {
         model.relink(url)
       } label: {
-        Label("重新定位 · " + title, systemImage: "exclamationmark.triangle")
-          .lineLimit(1).truncationMode(.middle).frame(maxWidth: list ? .infinity : 102)
+        Label {
+          ShelfFileLabel(title: "重新定位 · " + title, folder: folder, grid: !list, reserveFolder: reserveFolder)
+        } icon: { Image(systemName: "exclamationmark.triangle") }
+        .frame(maxWidth: list ? .infinity : 102)
       }.help(url.path).contextMenu {
         ShelfTransferMenu(model: model, origin: origin, urls: [url]) { selected.remove(url) }
         Button("移出") { removeItem(url) }
@@ -745,8 +805,10 @@ struct ShelfBrowser: View {
         case .original:
           url.path + " · 磁盘原件引用"
         }
-      let label: String = "\(title)，\(disposition.badge)"
-      let tile = tileLabel(url, content: content, title: title, disposition: disposition, active: active)
+      let label = [title, folder, disposition.badge].compactMap { $0 }.joined(separator: "，")
+      let tile = tileLabel(url, content: content,
+        label: ShelfFileLabel(title: title, folder: folder, grid: !list, reserveFolder: reserveFolder),
+        disposition: disposition, active: active)
       Group {
         if content == nil && !promised {
           let targets = active ? files : [url]
@@ -786,7 +848,7 @@ struct ShelfBrowser: View {
   }
 
   private func tileLabel(
-    _ url: URL, content: ShelfContent?, title: String, disposition: ShelfItemDisposition, active: Bool
+    _ url: URL, content: ShelfContent?, label: ShelfFileLabel, disposition: ShelfItemDisposition, active: Bool
   ) -> some View {
     let layout = list ? AnyLayout(HStackLayout()) : AnyLayout(VStackLayout())
     return layout {
@@ -796,7 +858,7 @@ struct ShelfBrowser: View {
         Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(
           width: list ? 20 : 52, height: list ? 20 : 52)
       }
-      Text(title).lineLimit(1).truncationMode(.middle)
+      label
       Text(disposition.badge)
         .font(.caption.bold()).lineLimit(1).fixedSize().padding(.horizontal, 6).padding(.vertical, 2)
         .foregroundStyle(disposition == .ephemeral ? Color.studioAccent : Color.studioDetail)

@@ -160,12 +160,12 @@ struct WorkspaceCapture: View {
       VStack(spacing: 7) {
         Image(systemName: symbol).font(.system(size: 20, weight: .medium)).foregroundStyle(Color.studioAccent)
         Text(title).font(.system(size: 13, weight: .medium)).lineLimit(1)
-        if let action, let key = model.shortcut.bindings[action] {
-          Text(key.label).font(.caption).foregroundStyle(.secondary)
+        if let action, let key = model.shortcut.activeLabel(for: action) {
+          Text(key).font(.caption).foregroundStyle(Color.studioDetail)
         }
       }.frame(maxWidth: .infinity).frame(height: 78).contentShape(Rectangle())
     }.buttonStyle(SoftPress(radius: 9))
-      .panelHint((hint ?? title) + (action.flatMap { model.shortcut.bindings[$0] }.map { " · " + $0.label } ?? ""))
+      .panelHint((hint ?? title) + (action.flatMap { model.shortcut.activeLabel(for: $0) }.map { " · " + $0 } ?? ""))
   }
 
   var body: some View {
@@ -238,7 +238,10 @@ struct WorkspaceCapture: View {
 #if PREVIEW_FIXTURES
   // Track the real button through layout changes without invoking its action directly.
   struct ManagementTarget: NSViewRepresentable {
-    enum Kind { case management, shortcuts, editor, search, clearSearch, wakeTiming, wakeStart, appearanceOpen, appearanceBack }
+    enum Kind {
+      case management, shortcuts, editor, search, clearSearch, wakeTiming, wakeStart, appearanceOpen, appearanceBack
+      case barMatch, barSections, barRecovery
+    }
     var kind: Kind = .management
     final class Marker: NSView {
       var kind = Kind.management
@@ -370,17 +373,22 @@ struct WorkspaceCapture: View {
       guard panel.frame.size == WorkspaceWindow.minimum, model.tab == .bar,
         c.barRecents.isEmpty else { exit(164) }
       if CommandLine.arguments.contains("--bar-search-check") {
+        func tapSection(_ section: BarSection) async {
+          let sections = BarSection.allCases
+          guard let i = sections.firstIndex(of: section) else { exit(164) }
+          await tap(.barSections, fraction: (CGFloat(i) + 0.5) / CGFloat(sections.count))
+        }
         guard c.section == .ordinary, c.filtered("sjgj").isEmpty else { exit(165) }
-        await click(467, 353)
+        await tap(.barMatch)
         guard c.section == .always, c.barQuery == "sjgj", c.barRecents.isEmpty else { exit(166) }
-        await click(422, 142) // Reselect the current segment.
+        await tapSection(.always)
         guard c.section == .always, c.barQuery == "sjgj" else { exit(169) }
         var misses = 0
         c.rows.removeAll { c.rules.section($0.bundle) == .ordinary }
         c.navigateBar(to: nil) { misses += 1 }
         try? await Task.sleep(for: .milliseconds(150))
         guard misses == 1, c.section == .always, c.barQuery == "sjgj" else { exit(170) }
-        await click(602, 142)
+        await tapSection(.privateItems)
         guard c.section == .privateItems, c.barQuery.isEmpty else { exit(171) }
         print("workspace bar=miss-retained same=retained private=cleared")
       } else {
@@ -388,7 +396,7 @@ struct WorkspaceCapture: View {
         guard original != nil, model.divider.mode == .expanded else { exit(167) }
         var requests = 0
         model.toggleBarStrip = { requests += 1 }
-        await click(450, 185)
+        await tap(.barRecovery)
         guard requests == 1, model.divider.recovery == original, model.divider.mode == .expanded,
           !model.barStrip.visible else { exit(168) }
         print("workspace bar=strip-request divider=retained isolated")
@@ -674,11 +682,14 @@ struct WorkspaceCapture: View {
             print("module miss", page, x, model.tab, model.configuring, panel.frame.size)
             exit(93)
           }
-          if page == .windows || page == .bar {
+          if page.managementLink != nil && (x == 90 || page == .windows || page == .bar) {
             await tap(.management)
-            guard !model.configuring else { exit(99) }
-            guard model.catalog.rows.count == 1, model.catalog.rows.first?.detail == "导航样本",
-              model.catalog.isBar == (page == .bar) else { exit(99) }
+            guard !model.configuring, model.tab == page, !model.busy else { exit(99) }
+            if page == .windows || page == .bar {
+              guard model.catalog.rows.count == 1, model.catalog.rows.first?.detail == "导航样本",
+                model.catalog.isBar == (page == .bar) else { exit(99) }
+            }
+            if x == 90 { print("workspace management=\(page.rawValue) opened") }
           }
           guard model.tab == page, !model.settings, panel.isVisible else {
             print("missed sidebar", panel.frame.size, page, x, model.tab, model.settings)
@@ -710,7 +721,79 @@ struct WorkspaceCapture: View {
       guard model.query == "取色" else { exit(117) }
       await tap(.clearSearch)
       guard model.query.isEmpty, model.tab == .capture else { exit(118) }
+      func focusSearch() async {
+        guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+          context: nil, characters: "k", charactersIgnoringModifiers: "k", isARepeat: false,
+          keyCode: 40), panel.performKeyEquivalent(with: event) else {
+          print("workspace search cmd-k=unhandled")
+          exit(119)
+        }
+        try? await Task.sleep(for: .milliseconds(200))
+      }
+      await focusSearch()
+      guard let field = panel.firstResponder as? NSTextView, field.isFieldEditor else {
+        print("workspace search cmd-k=no-field-editor")
+        exit(119)
+      }
+      field.insertText("暂存架", replacementRange: field.selectedRange())
+      try? await Task.sleep(for: .milliseconds(160))
+      guard model.query == "暂存架" else { print("workspace search cmd-k=wrong-field"); exit(119) }
+      await focusSearch()
+      guard field.selectedRange() == NSRange(location: 0, length: 3) else {
+        print("workspace search cmd-k=did-not-select", field.selectedRange())
+        exit(119)
+      }
+      field.insertText("ＰＭＱＳ", replacementRange: field.selectedRange())
+      try? await Task.sleep(for: .milliseconds(160))
+      guard model.query == "ＰＭＱＳ", Feature.search(model.query).contains(where: { $0.id == "shot.color" })
+        else { print("workspace search cmd-k=wrong-result"); exit(119) }
+      await tap(.clearSearch)
+      guard model.query.isEmpty, model.tab == .capture else { exit(118) }
+      print("workspace search cmd-k=focused reselect=all fullwidth=matched")
       print("sidebar navigation=21 settings=2 search=typed-cleared size=\(panel.frame.size)")
+    }
+
+    private func verifySearchKeys() async {
+      func press(_ key: String, code: UInt16, flags: NSEvent.ModifierFlags = []) async {
+        guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+          context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false,
+          keyCode: code) else { exit(119) }
+        NSApp.postEvent(event, atStart: true)
+        try? await Task.sleep(for: .milliseconds(200))
+      }
+      let term = "偏好设置"
+      guard let field = panel.firstResponder as? NSTextView, field.isFieldEditor,
+        Feature.search(term).prefix(2).map(\.route) == [.settings(.bar), .settings(.paste)]
+      else { print("workspace keys=fixture-mismatch"); exit(119) }
+      field.insertText(term, replacementRange: field.selectedRange())
+      try? await Task.sleep(for: .milliseconds(160))
+      await press("\r", code: 36)
+      guard model.query == term, model.tab == .capture else { print("workspace keys=early-open"); exit(119) }
+      await press("\u{f701}", code: 125, flags: [.function, .numericPad])
+      await press("\r", code: 36)
+      guard model.query.isEmpty, model.configuring, model.tab == .paste else {
+        print("workspace keys=down-failed", model.tab, model.query); exit(119)
+      }
+      await press("\u{1b}", code: 53)
+      guard model.query == term, (panel.firstResponder as? NSTextView)?.isFieldEditor == true
+      else {
+        print("workspace keys=return-focus-failed", model.query == term, panel.isVisible, panel.isKeyWindow,
+              panel.firstResponder is NSTextView)
+        exit(119)
+      }
+      await press("\u{f700}", code: 126, flags: [.function, .numericPad])
+      await press("\r", code: 36)
+      guard model.query.isEmpty, model.configuring, model.tab == .bar else {
+        print("workspace keys=up-failed", model.tab, model.query); exit(119)
+      }
+      await press("\u{1b}", code: 53)
+      await press("\u{1b}", code: 53)
+      guard panel.isVisible, model.query.isEmpty, model.tab == .bar else {
+        print("workspace keys=escape-failed"); exit(119)
+      }
+      print("workspace keys=first-return-select down-open=paste escape=restore up-open=bar escape=back")
     }
 
     private func verifyWorkspaceShortcuts() async {
@@ -796,6 +879,12 @@ struct WorkspaceCapture: View {
         exit(181)
       }
       defer { NotificationCenter.default.removeObserver(interruption) }
+      model.configure(.capture)
+      await settle()
+      await tap(.search)
+      await verifySearchKeys()
+      model.select(.paste)
+      await settle()
       model.editingClipPrivacy = true
       await settle()
       guard panel.clipCommands?.window !== panel || panel.clipCommands?.perform == nil else { exit(102) }

@@ -13,13 +13,13 @@ struct FeatureBrowser: View {
           Button { self.group = nil } label: {
             Label("全部功能", systemImage: "chevron.left")
           }.buttonStyle(ClayButton())
-          Text(group).font(.headline)
+          Text(group).font(.headline).accessibilityAddTraits(.isHeader)
         }
         FeatureList(model: model, items: items.filter {
           ($0.module?.rawValue ?? "通用设置") == group
         }, highlighted: nil, open: open)
       } else {
-        Text("全部功能").font(.headline)
+        Text("全部功能").font(.headline).accessibilityAddTraits(.isHeader)
         LazyVGrid(columns: [.init(.flexible()), .init(.flexible())], spacing: 10) {
           ForEach(Module.allCases.map(\.rawValue) + ["通用设置"], id: \.self) { name in
             let module = Module(rawValue: name)
@@ -63,20 +63,30 @@ struct FeatureList: View {
                     .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 4)
-                if let action = item.shortcutAction, model.shortcut.conflicts[action] == nil,
-                   let chord = model.shortcut.bindings[action] {
-                  Text(chord.label).monospacedDigit().foregroundStyle(Color.studioDetail)
+                if let action = item.shortcutAction, let key = model.shortcut.activeLabel(for: action) {
+                  Text(key).font(WorkspaceType.detail).monospacedDigit().foregroundStyle(Color.studioDetail)
+                    .padding(.horizontal, 6).padding(.vertical, 3)
+                    .background(Color.studioDetail.opacity(0.08), in: RoundedRectangle(cornerRadius: 5))
+                    .fixedSize()
                 }
-                if let module = item.module {
-                  Text(module.rawValue).font(.caption).foregroundStyle(Color.studioDetail)
+                if let module = item.module, item.title != module.rawValue {
+                  Text(module.rawValue).font(WorkspaceType.detail).foregroundStyle(Color.studioDetail).fixedSize()
                 }
-                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                Image(systemName: item.id == highlighted ? "return" : "chevron.right")
+                  .font(.system(size: 11, weight: .semibold)).frame(width: 14)
+                  .foregroundStyle(item.id == highlighted ? Color.studioAccent : Color.studioDetail)
+                  .accessibilityHidden(true)
               }
               .padding(.horizontal, 12).padding(.vertical, 9)
               .background(item.id == highlighted ? Color.studioAccent.opacity(0.12) : Color.studioPanel,
                           in: RoundedRectangle(cornerRadius: 9))
               .contentShape(Rectangle())
-            }.buttonStyle(.plain).id(item.id)
+              .overlay {
+                if item.id == highlighted {
+                  RoundedRectangle(cornerRadius: 9).strokeBorder(Color.studioAccent, lineWidth: 1.5)
+                }
+              }
+            }.buttonStyle(SoftPress(raised: false)).id(item.id)
               .accessibilityIdentifier("feature." + item.id)
               .accessibilityHint(item.actionHint)
               .help(item.actionHint)
@@ -84,7 +94,9 @@ struct FeatureList: View {
           }
         }.padding(3)
       }.onChange(of: highlighted, initial: true) { _, id in
-        if let id { proxy.scrollTo(id, anchor: .center) }
+        if let id { proxy.scrollTo(id) }
+      }.onChange(of: items.first?.id) { _, first in
+        if let first, highlighted == nil { proxy.scrollTo(first, anchor: .top) }
       }
     }
   }

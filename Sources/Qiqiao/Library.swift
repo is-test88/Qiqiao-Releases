@@ -626,7 +626,78 @@ struct Shelf {
   private(set) var imageTexts: [UUID: String] = [:]
   @ObservationIgnored private var indexing: Task<Void, Never>?
   @ObservationIgnored private var ocrSyncTask: Task<Void, Never>?
+  @ObservationIgnored private var imageInputs: [UUID: Data] = [:]
   private(set) var historyGeneration = 0
+
+  private func refreshSearch() {
+    historyGeneration &+= 1
+    let gen = historyGeneration, entries = history.entries, texts = imageTexts
+    indexing?.cancel()
+    indexing = Task(priority: .utility) { [clipSearch] in
+      await clipSearch.replaceHistory(entries, generation: gen, texts: texts)
+    }
+  }
+
+  func historyPage(
+    _ request: ClipRequest, newestFirst: Bool = false,
+    onFirstMatches: (@MainActor (ClipPage) -> Void)? = nil
+  ) async -> ClipPage? {
+    // Browsing must remain independent of an in-flight text index.
+    if !request.text.isEmpty { await indexing?.value }
+    guard !Task.isCancelled, request.generation == historyGeneration else { return nil }
+    func result() async -> ClipPage? {
+      let page = await clipSearch.page(request, entries: history.entries)
+      guard newestFirst, let page else { return page }
+      // Keep all visible picker results in recency order, including pins.
+      return ClipPage(request: request, offsets: page.offsets.sorted(),
+                      removable: page.removable, sources: page.sources)
+    }
+    guard let onFirstMatches, !request.text.isEmpty, history.entries.count > 256 else {
+      return await result()
+    }
+    // Give a warm lookup one display frame. A cold phonetic lookup can
+    // then show its first exact matches while the full pass is still busy.
+    // A new keystroke cancels the short scan independently of the index.
+    let first = Task {
+      do { try await Task.sleep(for: .milliseconds(17)) } catch { return }
+      guard !Task.isCancelled, request.generation == historyGeneration,
+        let page = await ClipSearch.firstMatches(
+          request, entries: history.entries, texts: imageTexts, newestFirst: newestFirst),
+        !Task.isCancelled, request.generation == historyGeneration else { return }
+      onFirstMatches(page)
+    }
+    defer { first.cancel() }
+    return await withTaskCancellationHandler {
+      await result()
+    } onCancel: { first.cancel() }
+  }
+
+  private func syncImages() {
+    var inputs = [UUID: Data]()
+    var images = [Clip]()
+    for clip in history.entries {
+      guard let data = ClipImageTextIndex.imageData(for: clip) else { continue }
+      inputs[clip.id] = data
+      images.append(clip)
+    }
+    // A burst of plain text copies or a pin change must not cancel and
+    // restart Vision, retain unrelated history payloads or requeue the batch.
+    guard inputs != imageInputs else { return }
+    imageTexts = imageTexts.filter { id, _ in
+      inputs[id] != nil && inputs[id] == imageInputs[id]
+    }
+    imageInputs = inputs
+    ocrSyncTask?.cancel()
+    ocrSyncTask = Task(priority: .background) { [weak self, imageTextIndex, images] in
+      _ = await imageTextIndex.sync(entries: images) { [weak self] batch in
+        guard !Task.isCancelled, let self, self.imageInputs == inputs else { return }
+        let merged = self.imageTexts.merging(batch) { _, latest in latest }
+        guard merged != self.imageTexts else { return }
+        self.imageTexts = merged
+        self.refreshSearch()
+      }
+    }
+  }
 
   func imageText(for clip: Clip) -> String? {
     imageTexts[clip.id]
@@ -638,6 +709,7 @@ struct Shelf {
   }
 
   func copyImageText(_ clip: Clip) {
+    guard let input = ClipImageTextIndex.imageData(for: clip), imageInputs[clip.id] == input else { return }
     if let cached = imageTexts[clip.id], !cached.isEmpty {
       if let version = Clip.writePlain(cached, to: .general) {
         markCopy(version: version)
@@ -645,23 +717,22 @@ struct Shelf {
       }
       return
     }
-    Task { [weak self] in
-      let recognized = await Task.detached(priority: .userInitiated) {
-        ClipImageTextIndex.recognizeClip(clip)
-      }.value
-      guard let self else { return }
+    let original = NSPasteboard.general.changeCount
+    Task { [weak self, imageTextIndex] in
+      let recognized = await imageTextIndex.read(clip)
+      guard let self, imageInputs[clip.id] == input else { return }
       guard let recognized, !recognized.isEmpty else {
         say("未识别到文字")
         return
       }
-      guard history.entries.contains(where: { $0.id == clip.id }) else { return }
       if imageTexts[clip.id] != recognized {
         imageTexts[clip.id] = recognized
-        let current = imageTexts
-        let gen = historyGeneration
-        await clipSearch.updateImageTexts(current, generation: gen)
+        refreshSearch()
       }
-      guard history.entries.contains(where: { $0.id == clip.id }) else { return }
+      guard NSPasteboard.general.changeCount == original else {
+        say("剪贴板已变化，请重新复制图中文字")
+        return
+      }
       if let version = Clip.writePlain(recognized, to: .general) {
         markCopy(version: version)
         say("已提取并复制图中文字")
@@ -685,38 +756,8 @@ struct Shelf {
       if clipEditor?.valid(in: history) == false { clipEditor = nil }
       scheduleExpiry()
       clipMCP.invalidate()
-      historyGeneration &+= 1
-      let liveIDs = Set(history.entries.map(\.id))
-      if imageTexts.keys.contains(where: { !liveIDs.contains($0) }) {
-        imageTexts = imageTexts.filter { liveIDs.contains($0.key) }
-      }
-      let currentEntries = history.entries
-      let prunedTexts = imageTexts
-      let gen = historyGeneration
-      indexing?.cancel()
-      indexing = Task(priority: .utility) {
-        [clipSearch, imageTextIndex] in
-        await imageTextIndex.prune(keeping: liveIDs)
-        await clipSearch.updateImageTexts(prunedTexts, generation: gen)
-        await clipSearch.invalidate(before: gen)
-      }
-      ocrSyncTask?.cancel()
-      if currentEntries.contains(where: { ClipImageTextIndex.imageData(for: $0) != nil && prunedTexts[$0.id] == nil }) {
-        ocrSyncTask = Task(priority: .background) { [weak self, imageTextIndex, clipSearch] in
-          _ = await imageTextIndex.sync(entries: currentEntries) { [weak self] batch in
-            guard let self else { return }
-            let stillLive = Set(self.history.entries.map(\.id))
-            let filtered = batch.filter { stillLive.contains($0.key) }
-            guard filtered != self.imageTexts else { return }
-            self.imageTexts = filtered
-            self.historyGeneration &+= 1
-            let nextGen = self.historyGeneration
-            Task(priority: .utility) {
-              await clipSearch.updateImageTexts(filtered, generation: nextGen)
-            }
-          }
-        }
-      }
+      syncImages()
+      refreshSearch()
       queue.reconcile(history.entries)
       historyStorage.update(self)
     }

@@ -1,5 +1,27 @@
 import SwiftUI
 
+extension Color {
+  static func studioColor(_ light: Int, _ dark: Int) -> Color {
+    Color(
+      nsColor: NSColor(name: nil) { appearance in
+        let hex = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+        return NSColor(
+          srgbRed: CGFloat(hex >> 16) / 255, green: CGFloat((hex >> 8) & 255) / 255,
+          blue: CGFloat(hex & 255) / 255, alpha: 1)
+      })
+  }
+  static let studioCanvas = studioColor(0xfafbfc, 0x202022)
+  static let studioAccent = studioColor(0xb83b0a, 0xff9866)
+  static let foldOrange = studioColor(0xf66329, 0xff905e)
+  static let studioAction = Color(red: 0.79, green: 0.24, blue: 0.052)
+  static let studioSwitchOff = studioColor(0x616b75, 0x6b747c)
+  static let studioRail = studioColor(0xeff4fa, 0x29292b)
+  static let studioPanel = studioColor(0xffffff, 0x303032)
+  static let studioInk = Color(nsColor: .labelColor)
+  static let studioDetail = studioColor(0x596370, 0xbabec5)
+  static let studioLine = Color(nsColor: .separatorColor)
+}
+
 // Resolve against the view's appearance so auxiliary panels can choose a separate theme.
 extension Color {
   private static func clay(_ day: (CGFloat, CGFloat, CGFloat), _ night: (CGFloat, CGFloat, CGFloat))

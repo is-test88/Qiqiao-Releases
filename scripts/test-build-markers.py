@@ -8,8 +8,8 @@ import unittest
 BASE = Path(__file__).resolve().parent
 VERIFY = runpy.run_path(str(BASE / "verify-store.py"))
 CHECK = VERIFY["verify_production_binary"]
-# The clipboard reader accepts requests only from its own parent binary.
-SHIPPING = {b"--mcp-stdio", b"--sheet-reader"}
+# Both local readers accept requests only from their own parent binary.
+SHIPPING = {b"--mcp-stdio", b"--sheet-reader", b"--history-image-reader"}
 DRIVER_ARGUMENTS = {b"--device", b"--yes"}
 OPTION = re.compile(rb'"(--[A-Za-z][A-Za-z0-9_-]*)"')
 
@@ -83,8 +83,10 @@ class BuildMarkers(unittest.TestCase):
             ])
             self.assertEqual(options, [
                 ("App.swift", b"--sheet-reader"),
+                ("App.swift", b"--history-image-reader"),
                 ("App.swift", b"--mcp-stdio"),
                 ("App.swift", b"--mcp-stdio"),
+                ("ClipImageReader.swift", b"--history-image-reader"),
                 ("SheetBlocks.swift", b"--sheet-reader"),
             ])
 

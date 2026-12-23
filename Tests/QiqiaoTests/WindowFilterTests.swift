@@ -3,6 +3,15 @@ import Testing
 
 @testable import Qiqiao
 
+@MainActor @Test func clearingWindowRestrictionsKeepsTheChosenSortOrder() {
+  let catalog = Catalog()
+  catalog.filters = WindowFilter(pid: 23, windowScope: .minimized, alphabetical: true, visibility: .hidden)
+  #expect(catalog.filters.restrictionCount == 3)
+  catalog.clearWindowFilters()
+  #expect(catalog.filters.restrictionCount == 0 && catalog.filters.alphabetical)
+  #expect(!catalog.loading)
+}
+
 @Test func scopeAndPinyin() {
   let screen = CGRect(x: -1200, y: 0, width: 1200, height: 900)
   let a = Target(pid: 1, name: "七巧", detail: "文档", appOnly: false, minimized: true, bounds: screen)

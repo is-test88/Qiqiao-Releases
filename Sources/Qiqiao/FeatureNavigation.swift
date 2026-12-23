@@ -73,6 +73,7 @@ extension Feature {
   }
 
   @MainActor func guidance(_ model: Model) -> String {
+    if let module, id == "module.\(module.symbol)" { return module.management }
     switch id {
     case "bar.delay" where model.divider.mode == .off:
       guard model.divider.canChooseInline else { return "当前版本使用浮条，再点七巧即可收起浮条" }

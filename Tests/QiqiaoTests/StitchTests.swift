@@ -247,6 +247,146 @@ private func minimumError(_ a: ScanLines, _ b: ScanLines) -> Int {
   #expect(session.stitch.last === first && session.stitch.height == 240)
 }
 
+@MainActor @Test func longCaptureDrainsTailBeforeCopyAndPause() async throws {
+  for copy in [true, false] {
+    let model = Model()
+    let session = LongCapture(model: model, screen: try #require(NSScreen.main))
+    let board = NSPasteboard.withUniqueName()
+    model.scrolling = session
+    defer { session.close(); board.releaseGlobally() }
+    _ = try await session.collect(frame(0)) { true }
+    let feed = ScrollFrames(width: 192, height: 240)
+    var stopped = 0
+    session.listen(to: feed, allowed: { true }, onStop: { stopped += 1 })
+    session.resume() // Already capturing. Reuse the feed and keep manual scrolling unchanged.
+    #expect(!model.wheel.longCaptureBypass)
+    for y in [30, 60, 90] { feed.receive(try frame(y)) }
+    let action = copy ? session.finish(.copy(ShotClipboard(board)), onCopied: { _ in })
+      : session.pauseAfterPendingFrames()
+    let result = try #require(action)
+    #expect(session.draining && session.finish(.edit) == nil)
+    feed.receive(try frame(120))
+    await result.value
+    #expect(stopped == 1 && !session.draining)
+    if copy {
+      let data = try #require(board.data(forType: .png))
+      let image = try #require(NSBitmapImageRep(data: data))
+      #expect(image.pixelsHigh == 360 && model.scrolling == nil)
+    } else {
+      #expect(session.stitch.height == 360 && session.paused && !session.partial)
+    }
+  }
+}
+
+@MainActor @Test func smoothScrollingIsDrainedUntilMatchedMotionSettles() async throws {
+  let model = Model()
+  let session = LongCapture(model: model, screen: try #require(NSScreen.main))
+  model.scrolling = session
+  defer { session.close() }
+  _ = try await session.collect(frame(0)) { true }
+  let feed = ScrollFrames(width: 192, height: 240)
+  session.listen(to: feed, allowed: { true }, onStop: {})
+  let pause = try #require(session.pauseAfterPendingFrames())
+  for offset in [30, 60, 90, 120, 150] {
+    try await Task.sleep(for: .milliseconds(34))
+    feed.receive(try frame(offset))
+  }
+  await pause.value
+  #expect(session.paused && !session.partial && session.stitch.height == 390)
+}
+
+@MainActor @Test func stationaryRepaintsAfterMovementCanFinishBeforeTheDeadline() async throws {
+  let model = Model()
+  let session = LongCapture(model: model, screen: try #require(NSScreen.main))
+  model.scrolling = session
+  defer { session.close() }
+  _ = try await session.collect(frame(0)) { true }
+  let last = try frame(42)
+  let feed = ScrollFrames(width: 192, height: 240)
+  session.listen(to: feed, allowed: { true }, onStop: {})
+  let pause = try #require(session.pauseAfterPendingFrames())
+  // A caret or an animated status indicator can cause redraws on every
+  // display tick, including ticks with no changes in the selected region.
+  for _ in 0..<18 where session.draining {
+    feed.receive(last)
+    try await Task.sleep(for: .milliseconds(20))
+  }
+  #expect(!session.draining)
+  await pause.value
+  #expect(session.paused && !session.partial && session.stitch.height == 282)
+}
+
+@MainActor @Test func ongoingMotionAtTheDeadlineRequiresAnExplicitPartialCopy() async throws {
+  let model = Model()
+  let session = LongCapture(model: model, screen: try #require(NSScreen.main))
+  let board = NSPasteboard.withUniqueName()
+  model.scrolling = session
+  defer { session.close(); board.releaseGlobally() }
+  try #require(board.setString("保留原内容", forType: .string))
+  let revision = board.changeCount
+  _ = try await session.collect(frame(0)) { true }
+  let samples = try (1...36).map { try frame($0 * 10) }
+  let feed = ScrollFrames(width: 192, height: 240)
+  session.listen(to: feed, allowed: { true }, onStop: {})
+  let first = try #require(session.finish(.copy(ShotClipboard(board))) { _ in })
+  for sample in samples where session.draining {
+    feed.receive(sample)
+    try await Task.sleep(for: .milliseconds(20))
+  }
+  await first.value
+  #expect(board.changeCount == revision && board.string(forType: .string) == "保留原内容")
+  try #require(session.partial && session.paused && !session.exporting && !session.reconnecting)
+  let captured = session.stitch.height
+  #expect(captured > 240 && session.hint.contains("仍在滚动"))
+  let second = try #require(session.finish(.copy(ShotClipboard(board))) { _ in })
+  await second.value
+  let png = try #require(board.data(forType: .png))
+  #expect(NSBitmapImageRep(data: png)?.pixelsHigh == captured)
+}
+
+@MainActor @Test func unresolvedTailNeverSilentlyWritesAnIncompleteImage() async throws {
+  let model = Model()
+  let session = LongCapture(model: model, screen: try #require(NSScreen.main))
+  let board = NSPasteboard.withUniqueName()
+  model.scrolling = session
+  defer { session.close(); board.releaseGlobally() }
+  board.clearContents()
+  try #require(board.setString("保留原内容", forType: .string))
+  _ = try await session.collect(frame(0)) { true }
+  let feed = ScrollFrames(width: 192, height: 240)
+  session.listen(to: feed, allowed: { true }, onStop: {})
+  feed.receive(try frame(30))
+  feed.receive(try frame(9, period: 20))
+  let first = try #require(session.finish(.copy(ShotClipboard(board))))
+  await first.value
+  #expect(board.string(forType: .string) == "保留原内容")
+  try #require(session.partial && session.reconnecting && !session.exporting && session.paused)
+  #expect(session.stitch.height == 270 && session.hint.contains("未接上"))
+  let confirmed = try #require(session.finish(.copy(ShotClipboard(board))) { _ in })
+  await confirmed.value
+  let png = try #require(board.data(forType: .png))
+  #expect(NSBitmapImageRep(data: png)?.pixelsHigh == 270)
+}
+
+@MainActor @Test func abortOrPermissionLossDuringTailPreservesClipboard() async throws {
+  for abort in [true, false] {
+    let model = Model()
+    let session = LongCapture(model: model, screen: try #require(NSScreen.main))
+    let board = NSPasteboard.withUniqueName()
+    model.scrolling = session
+    defer { session.close(); board.releaseGlobally() }
+    _ = try await session.collect(frame(0)) { true }
+    let version = board.changeCount
+    let feed = ScrollFrames(width: 192, height: 240)
+    session.listen(to: feed, allowed: { abort }, onStop: {})
+    feed.receive(try frame(30))
+    let result = try #require(session.finish(.copy(ShotClipboard(board))))
+    if abort { session.close() }
+    await result.value
+    #expect(model.scrolling == nil && board.changeCount == version)
+  }
+}
+
 @Test func longJumpCannotMasqueradeAsShortPeriodicScroll() throws {
   // At 432 px, the 219 px jump lies just outside the auto-append range.
   // A repeat every 122 px makes 97 px look equally good.
@@ -549,6 +689,54 @@ private func minimumError(_ a: ScanLines, _ b: ScanLines) -> Int {
   ctx.draw(result, in: CGRect(x: 0, y: 0, width: width, height: height))
   #expect(memcmp(ctx.data!, CFDataGetBytePtr(expected)!, width * height * 4) == 0)
   print("Canvas PNG verified \(width)x\(height), \(canvas.count) segments")
+}
+
+@Test func canvasDoesNotConfuseCardHoverWithAnotherScroll() throws {
+  // A two-column catalog changes the background under the pointer after
+  // scrolling stops. The glyphs on both sides stay in the same place.
+  func viewport(_ origin: Int, tint: Int = 0, changedText: Bool = false, badge: Bool = false) throws -> CGImage {
+    let width = 192, height = 480
+    let ctx = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+      bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+    let bytes = try #require(ctx.data).assumingMemoryBound(to: UInt8.self)
+    for y in 0..<height {
+      let line = y + origin
+      var seed = UInt64(line + 1) &* 6364136223846793005
+      for x in 0..<48 {
+        seed = seed &* 2862933555777941757 &+ 3037000493
+        let inside = x >= 25 && (75..<258).contains(y)
+        let glyph = line % 20 < 10 && seed >> 61 < 2
+        let ink = changedText && inside && (150..<180).contains(y) ? !glyph : glyph
+        let action = badge && (29..<42).contains(x) && (120..<166).contains(y)
+        let gray = UInt8(action ? 107 : ink ? 44 : 243 + (inside ? tint : 0))
+        for k in 0..<4 { bytes[y * width + x * 4 + k] = gray }
+      }
+    }
+    return try #require(ctx.makeImage())
+  }
+  let last = try viewport(120)
+  let tinted = try viewport(120, tint: -7)
+  var canvas = ScrollCanvas()
+  try canvas.append(viewport(0))
+  try canvas.append(last)
+  #expect(try !canvas.append(tinted))
+  #expect(try !canvas.append(viewport(120, tint: -7, badge: true)))
+  #expect(canvas.height == 600 && canvas.position == 120 && canvas.last === last)
+  #expect(try !canvas.append(last))
+  try canvas.append(viewport(0))
+  #expect(canvas.position == 0 && canvas.height == 600)
+  #expect(try canvas.append(viewport(120, tint: -7, badge: true)))
+  #expect(canvas.position == 120 && canvas.height == 600)
+  #expect(try !canvas.append(last))
+  canvas.undo()
+  #expect(try canvas.append(last))
+  #expect(canvas.position == 120 && canvas.height == 600)
+  let lines = try ScanLines(last)
+  #expect(try lines.trackedOffset(to: ScanLines(tinted)) == nil)
+  #expect(try lines.trackedOffset(to: ScanLines(viewport(128, tint: -7)), allowStationaryRepaint: true) != 0)
+  for different in [try viewport(120, tint: -7, changedText: true), try viewport(120, tint: -46)] {
+    #expect(try lines.trackedOffset(to: ScanLines(different), allowStationaryRepaint: true) == nil)
+  }
 }
 
 @Test func canvasRejectsAmbiguousPeriodicRows() throws {

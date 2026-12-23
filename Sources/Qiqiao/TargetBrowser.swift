@@ -28,6 +28,9 @@ struct TargetBrowser: View {
             Button("查看「" + group.rawValue + "」中的匹配项") {
               c.followBarMatch(group, query: filter)
             }.buttonStyle(ClayButton(primary: true)).accessibilityHint("切换分组，保留搜索内容")
+              #if PREVIEW_FIXTURES
+                .background(ManagementTarget(kind: .barMatch).allowsHitTesting(false))
+              #endif
             Button("清除搜索") { filter = "" }.buttonStyle(ClayButton(inline: true))
           }
         } else {
@@ -37,8 +40,18 @@ struct TargetBrowser: View {
               ? (bar ? "menubar.rectangle" : "macwindow") : "magnifyingglass"
           )
           .font(.headline)
-          if !filter.isEmpty {
-            Button("清除搜索") { filter = "" }
+          HStack {
+            if !filter.isEmpty {
+              Button("清除搜索") { filter = "" }
+            }
+            if !bar && !c.loading && c.filters.restrictionCount > 0 {
+              Button("清除筛选") { c.clearWindowFilters() }
+                .panelHint("保留搜索词和排列方式，查找全部窗口与应用")
+            } else if bar && filter.isEmpty && !c.loading && c.access != .needsPermission
+              && !c.barStorage.blocksList {
+              Button("管理图标分组") { model.configure(.bar) }
+                .panelHint("查看和调整分组，或从布局菜单导入方案")
+            }
           }
         }
         Spacer()
@@ -122,6 +135,9 @@ struct TargetBrowser: View {
         section.rawValue + " "
           + String(c.listedBarRows.filter { c.rules.section($0.bundle) == section }.count)
       }.frame(width: 273).help("按住 ⇧ 点击七巧或分隔符，切换非空公开分组")
+        #if PREVIEW_FIXTURES
+          .background(ManagementTarget(kind: .barSections).allowsHitTesting(false))
+        #endif
     }
   }
 
@@ -272,7 +288,7 @@ struct TargetBrowser: View {
     if c.access == .needsPermission { return "当前仅显示已配置的运行中应用 · 允许辅助功能后识别图标" }
     if c.access == .sandbox { return "只能打开已分组的运行中应用，无法直接点按图标" }
     if c.retrying { return "正在重新查找菜单栏图标…" }
-    if c.groupUnavailable { return "暂时找不到图标，可到「分组」查看应用" }
+    if c.groupUnavailable { return "暂时找不到图标，可在图标分组中查看应用" }
     if model.divider.mode != .off {
       if model.divider.compact { return "按当前分组收展 · ⌥ 点击七巧恢复全部图标" }
       return "⌘ 拖动调整系统顺序 · " + model.divider.optionHint + " · 右键分隔符恢复"
@@ -298,6 +314,9 @@ struct TargetBrowser: View {
           Button("显示聚合工具条") { model.toggleBarStrip() }
             .panelHint("另开工具条访问公开分组，不移动系统图标")
             .accessibilityHint("另开工具条访问公开分组，不移动系统图标")
+            #if PREVIEW_FIXTURES
+              .background(ManagementTarget(kind: .barRecovery).allowsHitTesting(false))
+            #endif
           removeDivider.buttonStyle(ClayButton(inline: true))
         } else {
           removeDivider

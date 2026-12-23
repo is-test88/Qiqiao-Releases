@@ -31,6 +31,15 @@ import Testing
     for accent: Color in [.honey, .clayOrangeEnd] {
       #expect(contrast(.clayActionInk, accent) >= 4.5)
     }
+    for surface: Color in [.studioCanvas, .studioRail, .studioPanel] {
+      #expect(contrast(.studioDetail, surface) >= 4.5)
+      #expect(contrast(.studioAccent, surface) >= 4.5)
+      for module in Module.allCases {
+        #expect(contrast(module.tint, surface) >= 4.5)
+      }
+    }
+    #expect(contrast(.white, .studioAction) >= 4.5)
+    #expect(contrast(.white, .studioSwitchOff) >= 4.5)
     for surface: Color in [.cream, .clayInset] {
       #expect(contrast(.ink.opacity(0.78), surface) >= 4.5)
       #expect(contrast(.clayLink, surface) >= 4.5)

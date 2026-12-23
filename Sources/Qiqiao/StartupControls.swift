@@ -41,7 +41,7 @@ struct StartupControls: View {
               })
           ).labelsHidden().disabled(settings.changingLogin)
         }
-        if settings.changingLogin || !settings.loginError.isEmpty || login == .requiresApproval
+        if model.editingStartup || settings.changingLogin || !settings.loginError.isEmpty || login == .requiresApproval
           || login == .notFound
         {
           HStack {
@@ -73,7 +73,8 @@ struct StartupControls: View {
         Bundle.main.bundleURL.standardizedFileURL.path.hasPrefix("/Applications/")
           ? "系统未找到登录项，请稍后重试" : "请将七巧安装到「应用程序」", systemImage: "exclamationmark.triangle")
     } else {
-      Text(login == .enabled ? "登录此 Mac 后自动启动" : "手动打开七巧")
+      Text(login == .enabled ? "登录这台 Mac 后，七巧会自动启动" : "登录这台 Mac 后，需要手动打开七巧")
+        .font(WorkspaceType.detail).foregroundStyle(Color.studioDetail)
     }
   }
 }

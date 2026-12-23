@@ -143,8 +143,8 @@ func scrollBurstLiveWindow() async throws {
   let run = Task { @MainActor in
     var canvas = ScrollCanvas()
     var missed = 0
-    for try await image in frames.images {
-      do { canvas = try await canvas.adding(image) }
+    for try await sample in frames.samples {
+      do { canvas = try await canvas.adding(sample.image) }
       catch StitchError.ambiguous { missed += 1 }
     }
     return (canvas, missed)
@@ -227,4 +227,61 @@ func scrollBurstLiveWindow() async throws {
   var disconnected = ScrollCanvas()
   try disconnected.append(chat(0, 0))
   #expect(throws: StitchError.ambiguous) { try disconnected.append(chat(12631, 1)) }
+}
+
+// Chat history has large empty gutters, repeated short replies, variable bubble
+// lengths and a moving scroll indicator. Exercise both directions and a last
+// short movement that arrives while the user is already copying.
+@MainActor @Test func chatCapturePreservesTheLastBubbleAndAllIntermediateRows() async throws {
+  let height = 4_217
+  let c = try #require(CGContext(data: nil, width: 720, height: height, bitsPerComponent: 8,
+    bytesPerRow: 2880, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+  let source = try autoreleasepool {
+    NSGraphicsContext.saveGraphicsState()
+    defer { NSGraphicsContext.restoreGraphicsState() }
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: false)
+    c.setFillColor(gray: 1, alpha: 1)
+    c.fill(CGRect(x: 0, y: 0, width: 720, height: height))
+    var y = 14, i = 0
+    while y < height - 84 {
+      let x = i.isMultiple(of: 3) ? 380 : 48
+      let rows = (i * 7 % 5) + 1
+      NSColor(white: x == 48 ? 0.94 : 0.86, alpha: 1).setFill()
+      let bubble = CGRect(x: x, y: y, width: 280, height: 18 + rows * 22)
+      NSBezierPath(roundedRect: bubble, xRadius: 13, yRadius: 13).fill()
+      for row in 0..<rows {
+        let text = i == 0 ? "最后一条，明天见" : rows == 1 ? "好的" : "讨论记录 \(i) · 选项 \(row + 1)   #\(i * 67 + row)"
+        (text as NSString).draw(at: CGPoint(x: x + 14, y: y + 10 + row * 22),
+          withAttributes: [.font: NSFont.systemFont(ofSize: 15), .foregroundColor: NSColor.black])
+      }
+      y += 42 + rows * 22
+      i += 1
+    }
+    return try #require(c.makeImage())
+  }
+  let model = Model()
+  let session = LongCapture(model: model, screen: try #require(NSScreen.main))
+  let board = NSPasteboard.withUniqueName()
+  model.scrolling = session
+  defer { session.close(); board.releaseGlobally() }
+  for offset in [618, 413, 207, 83, 0] + Array(stride(from: 187, through: 3540, by: 187)) {
+    _ = try await session.collect(viewport(source, offset)) { true }
+    try #require(!session.reconnecting)
+  }
+  let feed = ScrollFrames(width: 720, height: 600)
+  session.listen(to: feed, allowed: { true }, onStop: {})
+  feed.receive(try viewport(source, 3552))
+  let action = try #require(session.finish(.copy(ShotClipboard(board))) { _ in })
+  feed.receive(try viewport(source, height - 600))
+  await action.value
+  let png = try #require(board.data(forType: .png))
+  let image = try #require(NSBitmapImageRep(data: png)?.cgImage)
+  try #require(image.width == 720 && image.height == height)
+  c.setBlendMode(.copy)
+  c.draw(image, in: CGRect(x: 0, y: 0, width: 720, height: height))
+  let left = try #require(c.data)
+  let bytes = try #require(source.dataProvider?.data)
+  let right = try #require(CFDataGetBytePtr(bytes))
+  #expect((0..<height).allSatisfy { memcmp(left + $0 * 2880, right + $0 * 2880, 708 * 4) == 0 })
 }

@@ -6,20 +6,18 @@ import UniformTypeIdentifiers
 private let switchLog = Logger(subsystem: "io.github.is-test88.Qiqiao", category: "WindowActivation")
 
 extension NSRunningApplication {
-  @MainActor func requestVisibility(hidden: Bool, for row: Target) -> Bool {
-    func matches() -> Bool {
-      guard !Task.isCancelled, !isTerminated, processIdentifier == row.pid,
-        let launch = row.launched, processStartDate == launch,
-        (bundleIdentifier ?? "") == row.bundle,
-        let live = NSRunningApplication(processIdentifier: row.pid), live.isEqual(self)
-      else { return false }
-      return true
-    }
-    guard matches() else { return false }
-    if hidden ? hide() : unhide() { return true }
+  @MainActor func requestVisibilityViaAccessibility(hidden: Bool, for row: Target) -> Bool {
     #if QIQIAO_STORE
       return false
     #else
+      func matches() -> Bool {
+        guard !Task.isCancelled, !isTerminated, processIdentifier == row.pid,
+          let launch = row.launched, processStartDate == launch,
+          (bundleIdentifier ?? "") == row.bundle,
+          let live = NSRunningApplication(processIdentifier: row.pid), live.isEqual(self)
+        else { return false }
+        return true
+      }
       // AppKit can decline cross-app visibility changes even for a regular app.
       // Use only existing AX access and leave confirmation to WindowReceipt.
       guard !AppEnvironment.sandboxed, AXIsProcessTrusted(), activationPolicy == .regular,
@@ -630,10 +628,11 @@ actor Desktop {
           hidden: operation == .hide,
           current: {
             guard !app.isTerminated, let live = NSRunningApplication(processIdentifier: row.pid),
-              live.isEqual(app), (live.bundleIdentifier ?? "") == row.bundle
+              live.isEqual(app), live.processStartDate == launch, (live.bundleIdentifier ?? "") == row.bundle
             else { return nil }
             return live.isHidden
-          }, request: { app.requestVisibility(hidden: operation == .hide, for: row) })
+          }, request: { operation == .hide ? app.hide() : app.unhide() },
+          fallback: { app.requestVisibilityViaAccessibility(hidden: operation == .hide, for: row) })
         message = result.message(hidden: operation == .hide)
       default:
         let result = await desktop.change(operation, row: row)
@@ -654,7 +653,7 @@ actor Desktop {
     if loading { return "正在查找…" }
     if isBar && !rules.hasRules {
       switch access {
-      case .sandbox: return "暂无可用规则，可在「分组」中导入方案"
+      case .sandbox: return "还没有可用的图标分组"
       case .needsPermission: return "允许辅助功能后刷新，识别菜单栏图标"
       case .controls: return "暂未找到可点按的图标"
       }

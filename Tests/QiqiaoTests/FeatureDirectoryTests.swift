@@ -35,6 +35,12 @@ import Testing
     }
   }
   #expect(Feature.search("p m q s").contains { $0.id == "shot.color" })
+  #expect(Feature.search("Ｐ　Ｍ　Ｑ　Ｓ").contains { $0.id == "shot.color" })
+  for module in Module.allCases {
+    guard let link = module.managementLink else { continue }
+    #expect(Feature.search(link.title).prefix(3).contains { $0.route == .manage(module) },
+            "管理入口未出现在前三项 \(link.title)")
+  }
   #expect(Feature.search("  ").isEmpty)
   #expect(Feature.search("不存在的测试动作").isEmpty)
 }

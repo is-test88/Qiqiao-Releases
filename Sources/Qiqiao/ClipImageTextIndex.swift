@@ -41,6 +41,19 @@ actor ClipImageTextIndex {
   private var cache: [UUID: String] = [:]
   private var attempted: Set<UUID> = []
   private var validIDs: Set<UUID> = []
+  private var inputs: [UUID: Data] = [:]
+  private var revision = 0
+  private struct Job {
+    let token = UUID()
+    let data: Data
+    let task: Task<String?, Never>
+  }
+  private var jobs: [UUID: Job] = [:]
+  private let reader: @Sendable (Data) async -> String?
+
+  init(reader: @escaping @Sendable (Data) async -> String? = { await ClipImageReader.shared.read($0) }) {
+    self.reader = reader
+  }
 
   func snapshot() -> [UUID: String] {
     cache
@@ -51,9 +64,8 @@ actor ClipImageTextIndex {
   }
 
   func reset() {
-    cache.removeAll()
-    attempted.removeAll()
-    validIDs.removeAll()
+    revision &+= 1
+    prune(keeping: [])
   }
 
   @discardableResult
@@ -61,13 +73,22 @@ actor ClipImageTextIndex {
     validIDs = liveIDs
     cache = cache.filter { liveIDs.contains($0.key) }
     attempted.formIntersection(liveIDs)
+    inputs = inputs.filter { liveIDs.contains($0.key) }
+    for (id, job) in jobs where !liveIDs.contains(id) {
+      job.task.cancel()
+      jobs[id] = nil
+    }
     return cache
   }
 
   /// Recognizes text for an image clip. Supports tall screenshots by slicing into overlapping tiles.
-  static func recognizeClip(_ clip: Clip) -> String? {
-    guard let data = imageData(for: clip),
+  static func recognize(_ data: Data) -> String? {
+    guard !data.isEmpty, data.count <= 16 << 20,
       let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+      let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+      let width = properties[kCGImagePropertyPixelWidth] as? Int,
+      let height = properties[kCGImagePropertyPixelHeight] as? Int,
+      (16...32767).contains(width), (16...65535).contains(height), width <= 160_000_000 / height,
       let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
     else { return nil }
     return recognizeImage(image)
@@ -77,6 +98,24 @@ actor ClipImageTextIndex {
     guard clip.parts.count == 1, let part = clip.parts.first else { return nil }
     return part[NSPasteboard.PasteboardType.png.rawValue]
       ?? part[NSPasteboard.PasteboardType.tiff.rawValue]
+  }
+
+  // A second sync or an explicit copy can join the recognition already in
+  // progress. Never publish an old reply after the payload has been replaced.
+  func read(_ clip: Clip) async -> String? {
+    guard !Task.isCancelled, let input = Self.imageData(for: clip) else { return nil }
+    if inputs[clip.id] == input, let value = cache[clip.id] { return value }
+    let job: Job
+    if let existing = jobs[clip.id], existing.data == input {
+      job = existing
+    } else {
+      jobs[clip.id]?.task.cancel()
+      job = Job(data: input, task: Task { [reader] in await reader(input) })
+      jobs[clip.id] = job
+    }
+    let value = await job.task.value
+    if jobs[clip.id]?.token == job.token { jobs[clip.id] = nil }
+    return job.task.isCancelled || Task.isCancelled ? nil : value
   }
 
   static func tileRows(y: Int, height: Int, total: Int, overlap: Int) -> Range<Double> {
@@ -101,7 +140,7 @@ actor ClipImageTextIndex {
         let rect = CGRect(x: 0, y: y, width: width, height: h)
         let rows = tileRows(y: y, height: h, total: height, overlap: overlap)
         if let tile = image.cropping(to: rect),
-          let chunk = try? autoreleasepool(invoking: { try ImageReading.words(tile, rows: rows) })
+          let chunk = try? autoreleasepool(invoking: { try ImageReading.words(tile, rows: rows, background: true) })
         {
           for rawLine in chunk.split(separator: "\n") {
             let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -117,7 +156,7 @@ actor ClipImageTextIndex {
       return joined.isEmpty ? nil : joined
     }
 
-    guard let raw = try? autoreleasepool(invoking: { try ImageReading.words(image) }) else {
+    guard let raw = try? autoreleasepool(invoking: { try ImageReading.words(image, background: true) }) else {
       return nil
     }
     let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -130,31 +169,29 @@ actor ClipImageTextIndex {
     forceRebuild: Bool = false,
     onBatch: @escaping @MainActor ([UUID: String]) -> Void
   ) async -> [UUID: String] {
-    let live = Set(entries.map(\.id))
-    validIDs = live
-    if forceRebuild {
-      cache.removeAll()
-      attempted.removeAll()
-    } else {
-      cache = cache.filter { live.contains($0.key) }
-      attempted.formIntersection(live)
+    guard !Task.isCancelled else { return cache }
+    if forceRebuild { reset() }
+    revision &+= 1
+    let current = revision
+    var candidates: [Clip] = []
+    var live = Set<UUID>()
+    for clip in entries {
+      guard let data = Self.imageData(for: clip) else { continue }
+      live.insert(clip.id)
+      if inputs[clip.id] != data {
+        cache[clip.id] = nil
+        attempted.remove(clip.id)
+        inputs[clip.id] = data
+      }
+      if !attempted.contains(clip.id) { candidates.append(clip) }
     }
-
-    let candidates = entries.filter { clip in
-      !attempted.contains(clip.id) && Self.imageData(for: clip) != nil
-    }
-    guard !candidates.isEmpty else {
-      await onBatch(cache)
-      return cache
-    }
-
+    prune(keeping: live)
     var dirty = false
     for (idx, clip) in candidates.enumerated() {
-      if Task.isCancelled || !validIDs.contains(clip.id) { break }
-      let recognized = await Task.detached(priority: .background) {
-        Self.recognizeClip(clip)
-      }.value
-      if Task.isCancelled { break }
+      guard !Task.isCancelled, current == revision else { return cache }
+      guard validIDs.contains(clip.id) else { continue }
+      let recognized = await read(clip)
+      guard !Task.isCancelled, current == revision else { return cache }
       guard validIDs.contains(clip.id) else {
         cache.removeValue(forKey: clip.id)
         attempted.remove(clip.id)
@@ -165,12 +202,14 @@ actor ClipImageTextIndex {
         cache[clip.id] = recognized
         dirty = true
       }
-      if dirty && (idx % 4 == 3 || idx == candidates.count - 1) {
+      if dirty && idx + 1 < candidates.count && (idx == 0 || idx % 4 == 3) {
         dirty = false
         await onBatch(cache)
       }
     }
-    if dirty {
+    // A superseded batch may have cached a hit just before cancellation.
+    // Deliver it to the new subscriber even if all remaining images are blank.
+    if !Task.isCancelled && current == revision {
       await onBatch(cache)
     }
     return cache

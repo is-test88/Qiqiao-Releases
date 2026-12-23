@@ -85,6 +85,17 @@ import Testing
   #expect(checks == 1)
 }
 
+@Test func inputChangesOnlySkipUnrelatedKnownApplications() {
+  #expect(!InputConflict.needsRecheck(bundle: "com.apple.finder", name: "Finder"))
+  #expect(InputConflict.needsRecheck(bundle: nil, name: "Finder"))
+  #expect(InputConflict.needsRecheck(bundle: "", name: nil))
+  #if !QIQIAO_STORE
+    #expect(InputConflict.needsRecheck(bundle: "local.example", name: nil))
+    #expect(InputConflict.needsRecheck(bundle: "org.openlogi.agent", name: "Agent"))
+    #expect(InputConflict.needsRecheck(bundle: "local.example", name: "OpenLogi Helper"))
+  #endif
+}
+
 @MainActor @Test func wheelConflictWaitsOnlyForRetainedEnhancementAndRespectsOptOut() throws {
   let wheel = Wheel(conflictingMouseTool: { true })
   wheel.resumeOnLaunch = true

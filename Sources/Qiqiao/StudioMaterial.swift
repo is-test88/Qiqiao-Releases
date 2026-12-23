@@ -161,9 +161,13 @@ struct PanelAction: ButtonStyle {
       label.font(.system(size: 12, weight: .medium))
         .padding(.horizontal, 9).frame(minHeight: 26)
         .foregroundStyle(primary ? Color.white : Color.primary)
-        .background(primary ? Color.studioAction : Color.primary.opacity(hover ? 0.11 : 0.055),
-          in: RoundedRectangle(cornerRadius: 8))
-        .contentShape(Rectangle()).opacity(!enabled ? 0.44 : pressed ? 0.68 : 1)
+        .background {
+          let shape = RoundedRectangle(cornerRadius: 8)
+          let over = enabled && hover
+          shape.fill(primary ? Color.studioAction : Color.primary.opacity(pressed ? 0.16 : over ? 0.11 : 0.055))
+          if primary && enabled { shape.fill(.black.opacity(pressed ? 0.22 : over ? 0.08 : 0)) }
+        }
+        .contentShape(Rectangle()).opacity(enabled ? 1 : 0.44)
         .onHover { hover = $0 }
     }
   }
@@ -207,6 +211,41 @@ private struct PanelHintButton: ViewModifier {
   }
 }
 
+// Keep the delay in the one active overlay, rather than starting a task
+// for every button in a scrolling view. Crossing controls, opening a panel
+// and scrolling under a stationary pointer must not flash unrelated hints.
+private struct HoverHint: View {
+  struct Target: Equatable {
+    let text: String
+    let button: CGRect
+  }
+  let target: Target
+  let size: CGSize
+  @State private var shown: Target?
+
+  var body: some View {
+    Color.clear.task(id: target) {
+      shown = nil
+      guard !target.text.isEmpty, NSEvent.pressedMouseButtons == 0,
+        CGRect(origin: .zero, size: size).intersects(target.button) else { return }
+      do { try await Task.sleep(for: .milliseconds(550)) } catch { return }
+      guard !Task.isCancelled, NSEvent.pressedMouseButtons == 0 else { return }
+      shown = target
+    }.overlay {
+      if shown == target, CGRect(origin: .zero, size: size).intersects(target.button) {
+        let width = min(max(0, size.width - 12), ceil((target.text as NSString).size(
+          withAttributes: [.font: NSFont.systemFont(ofSize: 12, weight: .medium)]).width) + 24)
+        Text(verbatim: target.text)
+          .font(.system(size: 12, weight: .medium)).foregroundStyle(.white)
+          .lineLimit(1).frame(width: width, height: 26)
+          .background(Color.black.opacity(0.84), in: RoundedRectangle(cornerRadius: 7))
+          .shadow(color: .black.opacity(0.14), radius: 3, y: 1)
+          .position(PanelHintLayout.center(button: target.button, width: width, in: size))
+      }
+    }
+  }
+}
+
 extension View {
   func panelHint(_ text: String) -> some View { modifier(PanelHintButton(text: text)) }
 
@@ -214,17 +253,7 @@ extension View {
     overlayPreferenceValue(PanelHint.self) { hint in
       if let hint {
         GeometryReader { proxy in
-          let rect = proxy[hint.bounds]
-          let width = min(max(0, proxy.size.width - 12), ceil((hint.text as NSString).size(
-            withAttributes: [.font: NSFont.systemFont(ofSize: 12, weight: .medium)]).width) + 24)
-          let point = PanelHintLayout.center(button: rect, width: width, in: proxy.size)
-          Text(verbatim: hint.text)
-            .font(.system(size: 12, weight: .medium)).foregroundStyle(.white)
-            .lineLimit(1).frame(width: width, height: 26)
-            .background(Color.black.opacity(0.84), in: RoundedRectangle(cornerRadius: 7))
-            .shadow(color: .black.opacity(0.14), radius: 3, y: 1)
-            .position(point)
-            .opacity(CGRect(origin: .zero, size: proxy.size).intersects(rect) ? 1 : 0)
+          HoverHint(target: .init(text: hint.text, button: proxy[hint.bounds]), size: proxy.size)
         }.allowsHitTesting(false).accessibilityHidden(true)
       }
     }

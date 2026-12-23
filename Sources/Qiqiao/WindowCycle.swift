@@ -53,7 +53,7 @@ extension CycleAppearance {
 }
 
 struct CycleList {
-  private let nameIndex = TargetNameIndex()
+  private var searchIndex = TargetNameIndex.CycleSearch()
   private var snapshot: [Target]?
   private(set) var rows: [Target] = []
   private(set) var cursor = 0
@@ -124,9 +124,13 @@ struct CycleList {
       .split(whereSeparator: \.isWhitespace).map(String.init)
     if terms.isEmpty {
       // Never auto-confirm the first window after a space-only search.
+      searchIndex.clear()
       rows = query.isEmpty ? snapshot : []
     } else {
-      rows = snapshot.filter { nameIndex.cycleMatches($0, terms: terms) }
+      // A phrase template can contain part of a title. Keep it local to
+      // this pass and only retain derived spellings between keystrokes.
+      var numbered = NumberedPhrases()
+      rows = snapshot.filter { searchIndex.matches($0, terms: terms, numbered: &numbered) }
     }
     if groups != nil { groups = CycleGroups(rows) }
     if let selection { cursor = rows.firstIndex { $0.id == selection } ?? 0 }
@@ -416,7 +420,12 @@ private final class CyclePanel: NSPanel {
       let apps = mode == "--cycle-apps"
       let style: CycleStyle = mode == "--cycle-icons" ? .icon : mode == "--cycle-titles" ? .title : .detail
       let size: CycleSize = apps ? .large : style == .title ? .compact : .regular
-      configure(CycleAppearance(style: style, size: size, appsOnly: apps, theme: mode == "--cycle-night" ? .night : (mode == "--cycle" || mode == "--cycle-cards" || style != .detail) ? .system : .clay, grouped: grouped),
+      let theme: CycleTheme
+      if mode == "--cycle-night" { theme = .night }
+      else if CommandLine.arguments.contains("--cycle-clay") { theme = .clay }
+      else if mode == "--cycle" || mode == "--cycle-cards" || style != .detail { theme = .system }
+      else { theme = .clay }
+      configure(CycleAppearance(style: style, size: size, appsOnly: apps, theme: theme, grouped: grouped),
                 available: CGSize(width: 1280, height: 800))
       if mode == "--cycle-cards" {
         layout = CycleLayout(appearance: appearance, available: CGSize(width: 1280, height: 800), previews: true)

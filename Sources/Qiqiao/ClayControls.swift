@@ -21,10 +21,20 @@ struct ClayPlate: ViewModifier {
   @ViewBuilder func body(content: Content) -> some View {
     if studio {
       let plate = RoundedRectangle(cornerRadius: 7, style: .continuous)
+      let over = enabled && hover
       content.foregroundStyle(active ? Color.white : Color.studioInk)
-        .background(plate.fill(active ? Color.studioAction :
-          Color.primary.opacity(down ? 0.14 : hover ? 0.09 : inline ? 0 : 0.055)))
-        .overlay(plate.strokeBorder(focused ? Color.studioAccent : .clear, lineWidth: 1.5))
+        .background {
+          plate.fill(active ? Color.studioAction :
+            Color.primary.opacity(down ? 0.14 : over ? 0.09 : inline ? 0 : 0.055))
+          if active && enabled {
+            plate.fill(.black.opacity(down ? 0.22 : over ? 0.08 : 0))
+          }
+        }
+        .overlay {
+          if focused {
+            plate.strokeBorder(Color.studioAccent, lineWidth: 1.5).padding(-3).allowsHitTesting(false)
+          }
+        }
         .opacity(enabled ? 1 : 0.5).contentShape(plate).onHover { hover = $0 }
     } else { legacy(content) }
   }
@@ -74,21 +84,36 @@ struct ClaySwitch: ToggleStyle {
   @Environment(\.studio) private var studio
   var hideLabel = false
   @Environment(\.clayQuiet) var quiet
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
+  @Environment(\.colorSchemeContrast) private var contrast
   @Environment(\.isEnabled) var enabled
   @ViewBuilder func makeBody(configuration: Configuration) -> some View {
     if studio {
       // Native switches lose their tint as soon as the capture panel takes focus.
       Button { configuration.isOn.toggle() } label: {
         LabeledContent {
-          Capsule().fill(configuration.isOn ? Color.studioAction : Color.secondary.opacity(0.34))
+          Capsule().fill(configuration.isOn ? Color.studioAction :
+            (differentiate || contrast == .increased ? Color.studioSwitchOff : Color.secondary.opacity(0.46)))
             .frame(width: 38, height: 22)
+            .overlay(alignment: configuration.isOn ? .leading : .trailing) {
+              if differentiate || contrast == .increased {
+                Image(systemName: configuration.isOn ? "checkmark" : "minus")
+                  .font(.system(size: 9, weight: .bold)).foregroundStyle(.white).frame(width: 18)
+              }
+            }
             .overlay(alignment: configuration.isOn ? .trailing : .leading) {
               Circle().fill(.white).shadow(color: .black.opacity(0.16), radius: 1, y: 1)
                 .frame(width: 18, height: 18).padding(2)
             }
-            .animation(quiet ? nil : .easeOut(duration: 0.14), value: configuration.isOn)
+            .overlay {
+              if contrast == .increased {
+                Capsule().strokeBorder(Color.studioDetail, lineWidth: 1)
+              }
+            }
+            .animation(quiet || reduceMotion ? nil : .easeOut(duration: 0.14), value: configuration.isOn)
         } label: { if !hideLabel { configuration.label } }
-        .fixedSize().contentShape(Rectangle())
+        .fixedSize().frame(minHeight: 28).contentShape(Rectangle())
       }.buttonStyle(.plain).opacity(enabled ? 1 : 0.48)
         .accessibilityRepresentation {
           Toggle(isOn: configuration.$isOn) { configuration.label }.toggleStyle(.switch)
@@ -141,7 +166,7 @@ struct ClaySearch: View {
   @FocusState private var focus: Bool
   var body: some View {
     HStack(spacing: 6) {
-      Image(systemName: "magnifyingglass").foregroundStyle(Color.clayDetail)
+      Image(systemName: "magnifyingglass").foregroundStyle(Color.clayDetail).accessibilityHidden(true)
       TextField(hint, text: $query, prompt: Text(focus ? hint : "")).textFieldStyle(.plain).focused($focus)
         .clayPrompt(hint, visible: query.isEmpty && !focus)
         .onChange(of: focusRequest, initial: true) { _, request in
@@ -152,8 +177,9 @@ struct ClaySearch: View {
           query = ""
           focus = true
         } label: {
-          Image(systemName: "xmark.circle.fill")
-        }.buttonStyle(.plain).panelHint("清除搜索")
+          Image(systemName: "xmark.circle.fill").frame(width: 26, height: 28)
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain).panelHint("清除搜索").accessibilityLabel("清除搜索")
       }
     }.font(.system(size: 13)).padding(.horizontal, 10).frame(height: 30)
       .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 8))

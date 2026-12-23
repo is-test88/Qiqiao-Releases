@@ -144,3 +144,75 @@ private func makeImageClip(_ png: Data, source: String = "Screenshot") throws ->
   }
   #expect(upper.contains(0) && lower.contains(0.99))
 }
+
+private actor SyntheticRecognition {
+  private var entered: CheckedContinuation<Void, Never>?
+  private var held: CheckedContinuation<Void, Never>?
+  private(set) var calls = 0
+  func recognize(_ bytes: Data) async -> String? {
+    calls += 1
+    if bytes.first == 1 {
+      await withCheckedContinuation { continuation in
+        held = continuation
+        entered?.resume()
+        entered = nil
+      }
+    }
+    return bytes.first == 1 ? "原图" : "替换图"
+  }
+  func waitForStart() async {
+    if held == nil { await withCheckedContinuation { entered = $0 } }
+  }
+  func release() { held?.resume(); held = nil }
+}
+
+@MainActor @Test func imageIndexCannotPublishRemovedOrReplacedBytesFromPendingWork() async {
+  for replace in [true, false] {
+    let backend = SyntheticRecognition()
+    let index = ClipImageTextIndex { await backend.recognize($0) }
+    let key = NSPasteboard.PasteboardType.png.rawValue
+    let source = Clip(parts: [[key: Data([1])]], title: "样本", source: "测试", size: 1)
+    let replacement = source.replacing(parts: [[key: Data([2])]], title: source.title, size: source.size)
+    var batches: [[UUID: String]] = []
+    let old = Task { await index.sync(entries: [source]) { batches.append($0) } }
+    await backend.waitForStart()
+    let next = replace ? [replacement] : []
+    let now = await index.sync(entries: next) { batches.append($0) }
+    await backend.release()
+    _ = await old.value
+    let expected = replace ? [source.id: "替换图"] : [:]
+    #expect(now == expected)
+    #expect(await index.snapshot() == expected)
+    #expect(batches == [expected])
+    if replace {
+      var pinned = replacement
+      pinned.pinned = true
+      #expect(await index.read(pinned) == "替换图")
+      _ = await index.sync(entries: [pinned]) { _ in }
+      #expect(await backend.calls == 2)
+    }
+  }
+}
+
+@MainActor @Test func interruptedImageBatchStillPublishesWhenRemainingImagesHaveNoText() async {
+  let backend = SyntheticRecognition()
+  let index = ClipImageTextIndex { data in
+    if data.first == 0 { return nil }
+    return await backend.recognize(data)
+  }
+  func image(_ value: UInt8) -> Clip {
+    Clip(parts: [[NSPasteboard.PasteboardType.png.rawValue: Data([value])]],
+      title: "样本", source: "测试", size: 1)
+  }
+  let first = image(2), held = image(1), blank = image(0)
+  let interrupted = Task { await index.sync(entries: [first, held]) { _ in } }
+  await backend.waitForStart()
+  interrupted.cancel()
+  var latest: [UUID: String] = [:]
+  let result = await index.sync(entries: [first, blank]) { latest = $0 }
+  await backend.release()
+  _ = await interrupted.value
+  #expect(result == [first.id: "替换图"])
+  #expect(latest == result)
+  #expect(await backend.calls == 2)
+}

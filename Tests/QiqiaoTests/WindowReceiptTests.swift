@@ -7,6 +7,8 @@ import Testing
   var states: [Bool?]
   var accepts = true
   var requests = 0
+  var acceptsFallback = false
+  var fallbacks = 0
   var waits: [Duration] = []
   var instant = ContinuousClock.now
 
@@ -21,6 +23,9 @@ import Testing
       request: {
         self.requests += 1
         return self.accepts
+      }, fallback: {
+        self.fallbacks += 1
+        return self.acceptsFallback
       }, now: { self.instant },
       wait: { duration in
         self.waits.append(duration)
@@ -56,11 +61,33 @@ import Testing
   denied.accepts = false
   let failure = await denied.run()
   #expect(failure == .denied)
-  #expect(denied.requests == 1 && denied.waits.isEmpty)
+  #expect(denied.requests == 1 && denied.fallbacks == 1 && denied.waits.count == 10)
   let gone = WindowProbe([false, true, nil])
   let stopped = await gone.run()
   #expect(stopped == .stale)
   #expect(gone.waits.count == 2)
+}
+
+@MainActor @Test func windowReceiptChecksVisibilityEvenWhenAppKitReturnsFalse() async {
+  for hidden in [true, false] {
+    let changed = WindowProbe([!hidden, !hidden, hidden, hidden])
+    changed.accepts = false
+    #expect(await changed.run(hidden: hidden) == .confirmed)
+    #expect(changed.requests == 1 && changed.fallbacks == 0)
+    let transient = WindowProbe([!hidden, hidden, !hidden])
+    transient.accepts = false
+    #expect(await transient.run(hidden: hidden) == .timedOut)
+    #expect(transient.fallbacks == 0)
+    let gone = WindowProbe([!hidden, !hidden, nil])
+    gone.accepts = false
+    #expect(await gone.run(hidden: hidden) == .stale)
+    #expect(gone.fallbacks == 0)
+    let delayed = WindowProbe(Array(repeating: !hidden, count: 12) + [hidden, hidden])
+    delayed.accepts = false
+    delayed.acceptsFallback = true
+    #expect(await delayed.run(hidden: hidden) == .confirmed)
+    #expect(delayed.requests == 1 && delayed.fallbacks == 1)
+  }
 }
 
 @MainActor @Test func windowReceiptDeadlineRejectsSingleFinalMatch() async {

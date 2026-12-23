@@ -4,27 +4,6 @@ extension EnvironmentValues {
   @Entry var studio = true
 }
 
-extension Color {
-  private static func studioColor(_ light: Int, _ dark: Int) -> Color {
-    Color(
-      nsColor: NSColor(name: nil) { appearance in
-        let hex = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
-        return NSColor(
-          srgbRed: CGFloat(hex >> 16) / 255, green: CGFloat((hex >> 8) & 255) / 255,
-          blue: CGFloat(hex & 255) / 255, alpha: 1)
-      })
-  }
-  static let studioCanvas = studioColor(0xfafbfc, 0x202022)
-  static let studioAccent = studioColor(0xb83b0a, 0xff9866)
-  static let foldOrange = studioColor(0xf66329, 0xff905e)
-  static let studioAction = Color(red: 0.79, green: 0.24, blue: 0.052)
-  static let studioRail = studioColor(0xeff4fa, 0x29292b)
-  static let studioPanel = studioColor(0xffffff, 0x303032)
-  static let studioInk = Color(nsColor: .labelColor)
-  static let studioDetail = studioColor(0x596370, 0xbabec5)
-  static let studioLine = Color(nsColor: .separatorColor)
-}
-
 extension Module {
   var symbol: String {
     switch self {
@@ -39,13 +18,13 @@ extension Module {
   }
   var tint: Color {
     switch self {
-    case .bar: .indigo
-    case .paste: .blue
-    case .capture: .purple
-    case .awake: .orange
-    case .shelf: .teal
-    case .mouse: .pink
-    case .windows: .green
+    case .bar: .studioColor(0x574fbc, 0xada8ff)
+    case .paste: .studioColor(0x185bb4, 0x88bafa)
+    case .capture: .studioColor(0x8642a3, 0xe5a5ff)
+    case .awake: .studioColor(0xa0520d, 0xffad69)
+    case .shelf: .studioColor(0x007473, 0x76d8cf)
+    case .mouse: .studioColor(0xb42b62, 0xff95b3)
+    case .windows: .studioColor(0x23713e, 0x89dba4)
     }
   }
   var primaryAction: QuickAction {
@@ -68,6 +47,18 @@ extension Module {
     case .shelf: "管理暂存架与文件"
     case .mouse: "滚动与应用规则"
     case .windows: "浏览窗口与预览"
+    }
+  }
+
+  // Keep the management surface one click away even at the minimum window height.
+  var managementLink: (title: String, symbol: String)? {
+    switch self {
+    case .bar: ("全部图标", "list.bullet.rectangle")
+    case .paste: ("管理历史", "rectangle.stack")
+    case .capture: ("截图与标注", "pencil.tip")
+    case .shelf: ("管理文件", "folder")
+    case .windows: ("窗口列表", "list.bullet.rectangle")
+    case .awake, .mouse: nil
     }
   }
 }
@@ -112,37 +103,39 @@ struct StudioModule: View {
       case .windows: windows
       case .mouse: EmptyView()
       }
-      Button(action: manage) {
-        HStack {
-          Text(tab == .bar ? "浏览全部图标与分组" : tab.management).font(WorkspaceType.row)
-          Spacer()
-          Image(systemName: "chevron.right").font(.caption.bold())
-        }.padding(.horizontal, 16).frame(height: 42).contentShape(Rectangle())
-          #if PREVIEW_FIXTURES
-            .background(ManagementTarget().allowsHitTesting(false))
-          #endif
-      }.buttonStyle(.plain).foregroundStyle(Color.studioAccent)
-        .workspaceSurface()
     }.id(tab).buttonStyle(ClayButton()).toggleStyle(ClaySwitch())
   }
 
   private func option(_ title: String, isOn value: Binding<Bool>) -> some View {
     StudioRow(title) { Toggle(title, isOn: value).labelsHidden() }
   }
-  private func clipboardTitle(_ name: String, _ action: QuickAction) -> String {
-    name + (model.shortcut.bindings[action].map { "  " + $0.label } ?? "")
+  private func launch(_ action: QuickAction, _ symbol: String, title: String? = nil, primary: Bool = false,
+                      hint: String? = nil) -> some View {
+    let key = model.shortcut.activeLabel(for: action)
+    return Button { model.runFromPreferences(action) } label: {
+      HStack(spacing: 6) {
+        Image(systemName: symbol).imageScale(.medium).accessibilityHidden(true)
+        Text(title ?? action.title)
+        if let key {
+          Text(key).font(.system(size: 11, weight: .medium))
+            .padding(.horizontal, 4).padding(.vertical, 2)
+            .background((primary ? Color.white : Color.primary).opacity(primary ? 0.16 : 0.055),
+                        in: RoundedRectangle(cornerRadius: 4))
+        }
+      }.lineLimit(1).frame(minHeight: 34).fixedSize()
+    }.buttonStyle(ClayButton(primary: primary))
+      .disabled(model.busy)
+      .panelHint((hint ?? action.purpose) + (key.map { " · " + $0 } ?? ""))
   }
 
   @ViewBuilder private var clipboard: some View {
-    HStack {
-      Button(clipboardTitle("剪贴板历史", .pasteList)) { model.runFromPreferences(.pasteList) }
-        .buttonStyle(ClayButton(primary: true))
-        .panelHint("打开快速列表，点按记录即可复制")
-      let count = model.queue.ids.count
-      Button(clipboardTitle(count == 0 ? "连续粘贴" : "连续粘贴（\(count)）", .pasteStack)) {
-        model.runFromPreferences(.pasteStack)
-      }.panelHint("从历史选取多条内容，按顺序粘贴")
-      Text("在历史中选取多条，按顺序粘贴").font(.callout).foregroundStyle(Color.studioDetail)
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: 10) {
+        clipboardActions
+        Text("在历史中选择多条，按顺序粘贴").font(WorkspaceType.detail).foregroundStyle(Color.studioDetail)
+          .fixedSize()
+      }
+      HStack(spacing: 8) { clipboardActions }
     }
     ClipboardBehavior(model: model) {
       manage()
@@ -150,23 +143,32 @@ struct StudioModule: View {
     }
   }
 
+  @ViewBuilder private var clipboardActions: some View {
+    launch(.pasteList, "doc.on.clipboard", primary: true, hint: "打开快速列表，从这里选取记录只会复制")
+    let count = model.queue.ids.count
+    launch(.pasteStack, "list.number", title: count == 0 ? "连续粘贴" : "连续粘贴（\(count)）")
+  }
+
   private var capture: some View {
     Group {
       HStack(spacing: 8) {
-        ForEach([QuickAction.area, .shotLong, .ocr, .color], id: \.self) { action in
-          Button(action.title) { model.runFromPreferences(action) }
-            .panelHint(action.purpose)
-        }
-        Spacer()
+        launch(.area, "viewfinder", primary: true)
+        launch(.shotLong, "rectangle.portrait")
+        launch(.ocr, "text.viewfinder")
+        launch(.color, "eyedropper")
       }
-      WorkspaceGroup("截图方式 · 退出七巧后重置", target: .capture) {
+      WorkspaceGroup("截图方式", target: .capture) {
         StudioRow("框选尺寸") {
           Picker("选区尺寸", selection: $model.shotOptions.preset) {
             ForEach(ShotOptions.Preset.allCases, id: \.self) { Text($0.rawValue) }
           }.pickerStyle(.segmented).labelsHidden()
         }
         let waits = [0, 3, 5, 10]
-        Text("截图延时").fontWeight(.medium)
+        HStack {
+          Text("截图延时")
+          Spacer()
+          Text("本组设置在退出七巧后重置").font(WorkspaceType.detail).foregroundStyle(Color.studioDetail)
+        }
         StudioScale(
           name: "截图延时", labels: ["立即", "3 秒", "5 秒", "10 秒"],
           index: Binding(
@@ -202,28 +204,26 @@ struct StudioModule: View {
           }
         }
       }
-      HStack {
-        Button("拼图…") { model.chooseImages(for: .collage) }
-        Button("图片转 PDF…") { model.chooseImages(for: .pdf) }
-        Button("转换格式…") { model.chooseImages(for: .convert) }
-        Text("可缩放，导出副本时移除拍摄信息").font(.callout).foregroundStyle(Color.studioDetail)
-      }
+      HStack(spacing: 8) {
+        if !model.shelfArchiveBlocked {
+          launch(.shelf, "tray", title: "显示暂存架", primary: true)
+          launch(.newShelf, "plus", title: "新建空架").disabled(!model.acceptsShelfFiles)
+          Spacer(minLength: 4)
+        }
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 6) { imageActions }.fixedSize()
+          Menu {
+            imageActions
+          } label: {
+            Label("图片工具", systemImage: "photo.on.rectangle")
+          }.clayMenu().fixedSize()
+        }.help("选择图片后可缩放，导出副本会移除拍摄信息")
+      }.featureTarget(.shelf)
       ShelfTriggerOptions(trigger: trigger) {
         manage()
         model.shelfPreferences = .exclusions
       }
-      WorkspaceGroup("暂存架浮窗", target: .shelf) {
-        if !model.shelfArchiveBlocked {
-          HStack(spacing: 10) {
-            Button { model.runFromPreferences(.shelf) } label: {
-              Label("显示暂存架", systemImage: "tray")
-            }.disabled(model.busy)
-            Button { model.runFromPreferences(.newShelf) } label: {
-              Label("新建空架", systemImage: "plus")
-            }.disabled(!model.acceptsShelfFiles)
-          }
-        }
-        if !model.shelfArchiveBlocked { Divider() }
+      WorkspaceGroup("收起与自动接收") {
         ShelfHideOptions(hide: model.shelfAutoHide)
         Button("自动接收文件夹中的新文件（仅本次）…") {
           manage()
@@ -231,6 +231,11 @@ struct StudioModule: View {
         }
       }
     }
+  }
+  @ViewBuilder private var imageActions: some View {
+    Button("拼图…") { model.chooseImages(for: .collage) }
+    Button("图片转 PDF…") { model.chooseImages(for: .pdf) }
+    Button("转换格式…") { model.chooseImages(for: .convert) }
   }
   private var menuBar: some View {
     BarArrangement(model: model)

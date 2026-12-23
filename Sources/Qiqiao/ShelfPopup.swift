@@ -28,7 +28,7 @@ struct ShelfPopup: View {
       VStack(spacing: 7) {
         HStack {
           Label(page.name, systemImage: "folder").font(.headline).lineLimit(1)
-          Text("\(page.shelf.urls.count) 项").foregroundStyle(Color.secondary)
+          Text("\(page.shelf.urls.count) 项").foregroundStyle(Color.studioDetail)
           Spacer()
           if !selection.isEmpty {
             Button("取消选择") { selection.removeAll() }
@@ -43,11 +43,13 @@ struct ShelfPopup: View {
         if page.shelf.urls.isEmpty {
           Text("拖到这里暂存").frame(maxHeight: .infinity)
         } else {
+          let origins = page.shelf.fileOrigins()
           ScrollView {
             LazyVStack(spacing: 4) {
               ForEach(page.shelf.urls, id: \.self) { url in
                 let missing = page.shelf.missing.contains(url)
                 let title = page.shelf.accesses[url]?.content?.title ?? url.lastPathComponent
+                let name = origins[url].map { title + "，" + $0 } ?? title
                 let selected = selection.contains(url)
                 let targets = selected ? files : [url]
                 HStack {
@@ -56,7 +58,7 @@ struct ShelfPopup: View {
                   } label: {
                     Image(systemName: selected ? "checkmark.circle.fill" : "circle").frame(width: 22, height: 28)
                   }.buttonStyle(.plain).disabled(missing && !selected)
-                    .accessibilityLabel((selected ? "取消选择 " : "选择 ") + title).panelHint((selected ? "取消选择 " : "选择 ") + title)
+                    .accessibilityLabel((selected ? "取消选择 " : "选择 ") + name).panelHint((selected ? "取消选择 " : "选择 ") + name)
                   HStack(spacing: 8) {
                     if missing {
                       Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
@@ -66,13 +68,13 @@ struct ShelfPopup: View {
                       Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
                         .resizable().frame(width: 22, height: 22)
                     }
-                    Text(title)
+                    ShelfFileLabel(title: title, folder: origins[url])
                   }
                     .lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
                     .overlay {
                       if !missing && !targets.isEmpty { ShelfDrag(model: model, origin: id, urls: targets, accesses: page.shelf.accesses,
                         onDoubleClick: { run(.preview, targets, revision: revision) }, onDrag: onDrag) }
-                    }.panelHint(missing ? "请在管理中重新定位" : targets.count > 1 ? "拖出所选项目" : "双击预览，拖动送出 " + title)
+                    }.panelHint(missing ? "请在管理中重新定位" : targets.count > 1 ? "拖出所选项目" : "双击预览，拖动送出 " + name)
                   if missing {
                     Text("需定位").font(.caption)
                   } else {
@@ -86,7 +88,7 @@ struct ShelfPopup: View {
                       model.deck.removeReference(url, from: id, revision: revision)
                     } label: {
                       Image(systemName: "xmark.circle").frame(width: 24, height: 28).contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityLabel("移出暂存架 " + title)
+                    }.buttonStyle(.plain).accessibilityLabel("移出暂存架 " + name)
                       .panelHint("移出暂存架，保留原文件")
                       .disabled(!model.acceptsShelfFiles || model.shelfArchiveBlocked || model.shelfActionRunner.busy)
                   }
@@ -105,8 +107,12 @@ struct ShelfPopup: View {
         }
         HStack {
           if !files.isEmpty {
-            Label("拖出 \(files.count) 项", systemImage: "arrow.up.right.square")
-              .padding(8).foregroundStyle(Color.studioAccent)
+            Label {
+              Text("拖出 \(files.count) 项").fontWeight(.medium)
+            } icon: {
+              Image(systemName: "arrow.up.right.square").foregroundStyle(Color.studioAccent)
+            }
+              .padding(8)
               .background(Color.studioAccent.opacity(0.09), in: RoundedRectangle(cornerRadius: 8)).overlay { ShelfDrag(model: model, origin: id, urls: files, accesses: page.shelf.accesses, onDrag: onDrag) }
           }
           Spacer()
@@ -120,12 +126,18 @@ struct ShelfPopup: View {
           }
           actions(files, label: "操作 · \(files.count) 项")
         }
-      }.frame(maxWidth: .infinity, maxHeight: .infinity).padding(12).foregroundStyle(Color.primary)
+      }.frame(maxWidth: .infinity, maxHeight: .infinity).padding(12).foregroundStyle(Color.studioInk)
         .onChange(of: page.shelf.urls) { _, urls in selection.formIntersection(urls) }
         .onChange(of: model.shareReceipts.first?.id) { _, _ in
           if let receipt = model.shareReceipts.first, receipt.page == id { status.report(receipt.message) }
         }
-        .menuBarGlass(radius: 18)
+        // The action glyphs and folder labels can straddle very different
+        // desktop colors. Keep a single reading surface behind the list.
+        .background {
+          RoundedRectangle(cornerRadius: 18, style: .continuous)
+            .fill(Color.studioPanel.opacity(0.93)).menuBarGlass(radius: 18)
+            .allowsHitTesting(false)
+        }
         .overlay {
           if hover?.active == true {
             RoundedRectangle(cornerRadius: 18).strokeBorder(Color.studioAccent, lineWidth: 2)

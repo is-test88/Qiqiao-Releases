@@ -3,6 +3,23 @@ import Testing
 
 @testable import Qiqiao
 
+@Test func sameNamedShelfFilesShowOnlyTheFoldersNeededToTellThemApart() throws {
+  let files = ["品牌/交付/设计稿.pdf", "产品/交付/设计稿.pdf", "归档/设计稿.pdf", "附件/图.png"]
+    .map { URL(fileURLWithPath: "/tmp/示例/" + $0, isDirectory: false) }
+  var shelf = Shelf(urls: files, missing: [files[1]])
+  #expect(shelf.fileOrigins() == [files[0]: "品牌/交付", files[1]: "产品/交付", files[2]: "归档"])
+  #expect(shelf.chosen([]) == [files[0], files[2], files[3]])
+  shelf.urls.remove(at: 1)
+  #expect(shelf.fileOrigins() == [files[0]: "交付", files[2]: "归档"])
+  shelf.urls.removeFirst()
+  #expect(shelf.fileOrigins().isEmpty)
+
+  let copy = try ShelfAccess.materialize(.text("仅测试数据"))
+  let original = URL(fileURLWithPath: "/tmp/文件/" + copy.url.lastPathComponent, isDirectory: false)
+  let mixed = Shelf(urls: [copy.url, original], accesses: [copy.url: copy.access])
+  #expect(mixed.fileOrigins().isEmpty)
+}
+
 @Test func shelfSelectionAndCopy() async throws {
   let fm = FileManager.default
   let base = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)

@@ -17,7 +17,7 @@ struct ScrollCanvas: Sendable {
         }
       }
       if lines.pixels == other.pixels { return 0 }
-      if let offset = try lines.trackedOffset(to: other) { return offset }
+      if let offset = try lines.trackedOffset(to: other, allowStationaryRepaint: true) { return offset }
       if let offset = try lines.featureOffset(to: other) { return offset }
       let down = try match(lines, other, image, next)
       let up = try match(other, lines, next, image)
@@ -69,6 +69,9 @@ struct ScrollCanvas: Sendable {
   private var top: Frame?
   private var bottom: Frame?
   private var current: Frame?
+  // A hovered card may be delivered unchanged for the rest of a pause.
+  // Remember one verified variant of the current viewport, never a full bitmap.
+  private(set) var stationaryPixels: [UInt8]?
   private let pixelBudget: Int
   init(pixelBudget: Int = min(160_000_000, Int(ProcessInfo.processInfo.physicalMemory / 160))) {
     self.pixelBudget = pixelBudget
@@ -103,6 +106,7 @@ struct ScrollCanvas: Sendable {
     }
     guard image.width == current.image.width, image.height == current.image.height
     else { throw StitchError.changedSize }
+    if let stationaryPixels, stationaryPixels == lines.pixels { return false }
     let distance: Int
     do {
       distance = try current.distance(to: image, lines: lines)
@@ -129,7 +133,10 @@ struct ScrollCanvas: Sendable {
       guard positions.count == 1, let y = positions.first else { throw StitchError.ambiguous }
       distance = y - current.y
     }
-    if distance == 0 { return false }
+    if distance == 0 {
+      if lines.pixels != current.lines.pixels { stationaryPixels = lines.pixels }
+      return false
+    }
     let next = Frame(image: image, lines: lines, y: current.y + distance)
     let atTop = next.y < top.y
     if atTop || next.y > bottom.y {
@@ -159,6 +166,7 @@ struct ScrollCanvas: Sendable {
       let depth = max(1, min(16, 12_000_000 / image.width / image.height))
       if history.count > depth { history.removeFirst(history.count - depth) }
     }
+    stationaryPixels = nil
     self.current = next
     return true
   }
@@ -172,6 +180,7 @@ struct ScrollCanvas: Sendable {
       lower.removeLast()
       bottom = change.previous
     }
+    stationaryPixels = nil
     current = change.previous
     if let top, let bottom { anchors.removeAll { $0.y < top.y || $0.y > bottom.y } }
   }

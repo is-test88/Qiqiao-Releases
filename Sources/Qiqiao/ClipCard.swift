@@ -96,7 +96,7 @@ struct ClipCard: View {
           if let shortcutNumber { ClipNumberHint(number: shortcutNumber) }
           Button(action: pin) {
             Image(systemName: item.starred ? "star.fill" : "star")
-              .foregroundStyle(item.starred ? Color.honey : Color.clayDetail)
+              .foregroundStyle(item.starred ? Color.studioAccent : Color.clayDetail)
               .font(.system(size: 14, weight: .medium))
               .frame(width: 26, height: 24)
           }.help(item.starred ? "取消星标" : "加星标")

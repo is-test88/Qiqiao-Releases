@@ -35,6 +35,11 @@ import Carbon
   // A user-issued paste is already routed by macOS. Custom editors often expose
   // only their app/window. Never use this check to post keys or activate an app.
   private static func pasteRecipient() -> (() -> Bool)? {
+    #if QIQIAO_STORE
+    // Store builds advance manually. Do not link the focused-field reader
+    // through this default closure when the global monitor is unavailable.
+    return nil
+    #else
     guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid(),
       app.isActive, PasteTarget.sessionActive, !IsSecureEventInputEnabled() else { return nil }
     return {
@@ -54,6 +59,7 @@ import Carbon
       }
       return app.isActive && !IsSecureEventInputEnabled()
     }
+    #endif
   }
 
   private static func listenForPaste(_ received: @escaping @MainActor () -> Void) -> (() -> Void)? {

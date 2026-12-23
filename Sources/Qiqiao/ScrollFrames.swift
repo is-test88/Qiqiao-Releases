@@ -1,17 +1,21 @@
 import Darwin
 import ScreenCaptureKit
+import os
 
 // Manual scrolling needs the frames between wheel events, even after a long idle period.
 // Copy the pixels before returning the surface to ScreenCaptureKit's small rotating pool.
 final class ScrollFrames: NSObject, SCStreamOutput, SCStreamDelegate, Sendable {
-  private let sink: AsyncThrowingStream<CGImage, Error>.Continuation
-  let images: AsyncThrowingStream<CGImage, Error>
+  typealias Sample = (image: CGImage, received: ContinuousClock.Instant)
+  private let sink: AsyncThrowingStream<Sample, Error>.Continuation
+  let samples: AsyncThrowingStream<Sample, Error>
+  private let arrival = OSAllocatedUnfairLock<ContinuousClock.Instant?>(initialState: nil)
+  var lastReceived: ContinuousClock.Instant? { arrival.withLock { $0 } }
   private let queue = DispatchQueue(label: "qiqiao.scroll.frames", qos: .userInitiated)
 
   init(width: Int, height: Int) {
     // Absorb brief scheduling stalls, but never retain an unbounded burst of Retina frames.
     let capacity = Self.capacity(width: width, height: height)
-    (images, sink) = AsyncThrowingStream.makeStream(bufferingPolicy: .bufferingNewest(capacity))
+    (samples, sink) = AsyncThrowingStream.makeStream(bufferingPolicy: .bufferingNewest(capacity))
     super.init()
   }
 
@@ -35,6 +39,19 @@ final class ScrollFrames: NSObject, SCStreamOutput, SCStreamDelegate, Sendable {
     stream.stopCapture { _ in }
   }
 
+  // Close on the producer queue, behind any frame that is still being
+  // copied. Finishing (instead of cancelling) lets the consumer drain the
+  // bounded stream, including the frame already inside the matcher.
+  func finishAfterPendingFrames() {
+    queue.async { [sink] in sink.finish() }
+  }
+
+  func receive(_ image: CGImage) {
+    let now = ContinuousClock.now
+    arrival.withLock { $0 = now }
+    sink.yield((image, now))
+  }
+
   func stream(_ stream: SCStream, didStopWithError error: Error) {
     sink.finish(throwing: error)
   }
@@ -51,7 +68,7 @@ final class ScrollFrames: NSObject, SCStreamOutput, SCStreamDelegate, Sendable {
       sink.finish(throwing: StitchError.render)
       return
     }
-    sink.yield(image)
+    receive(image)
   }
 
   private static func copyImage(_ buffer: CVPixelBuffer) -> CGImage? {

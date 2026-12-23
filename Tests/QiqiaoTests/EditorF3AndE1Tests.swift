@@ -26,6 +26,55 @@ private func makeSensitiveSampleImage() -> CGImage {
   return rep.cgImage!
 }
 
+@Test @MainActor func editorRedactionLocatesUnlabelledEmailInMixedText() async throws {
+  // Vision can turn @ into a capital C even when the rest of the address
+  // is intact. Check the mask location, not just a non-empty suggestion list.
+  let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1080,
+    pixelsHigh: 720, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+    isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+  let context = try #require(NSGraphicsContext(bitmapImageRep: bitmap))
+  NSGraphicsContext.saveGraphicsState()
+  NSGraphicsContext.current = context
+  NSColor.white.setFill()
+  NSRect(x: 0, y: 0, width: 1080, height: 720).fill()
+  let attrs: [NSAttributedString.Key: Any] = [
+    .font: NSFont.monospacedSystemFont(ofSize: 36, weight: .semibold), .foregroundColor: NSColor.black,
+  ]
+  ("项目评审 4827" as NSString).draw(at: CGPoint(x: 48, y: 390), withAttributes: attrs)
+  ("studio@example.com" as NSString).draw(at: CGPoint(x: 48, y: 306), withAttributes: attrs)
+  NSGraphicsContext.restoreGraphicsState()
+  let suggestions = try await EditorRedactionFinder.find(in: #require(bitmap.cgImage))
+  let mask = try #require(suggestions.first { $0.category == .email })
+  #expect(mask.unitRect.contains(CGPoint(x: 0.20, y: 0.55)))
+  #expect(!mask.unitRect.contains(CGPoint(x: 0.20, y: 0.43)))
+}
+
+@Test @MainActor func editorRedactionReviewSkipsMasksAndDropsCancelledReplies() async throws {
+  let source = makeSensitiveSampleImage()
+  let session = EditorRedactions()
+  var messages: [String] = []
+  session.begin(source, marks: []) { messages.append($0) }
+  let abandoned = session.task
+  session.cancel()
+  await abandoned?.value
+  #expect(!session.active && session.suggestions.isEmpty && messages.isEmpty)
+
+  let covered = RedactionSuggestion(category: .email,
+    unitRect: CGRect(x: 0, y: 0.49, width: 1, height: 0.15)).asMark()
+  session.begin(source, marks: [covered]) { messages.append($0) }
+  await session.task?.value
+  #expect(messages.isEmpty)
+  #expect(session.active && session.image != nil)
+  #expect(!session.suggestions.contains { $0.category == .email })
+  #expect(session.suggestions.contains { $0.category == .phone })
+  for i in session.suggestions.indices {
+    session.suggestions[i].selected = session.suggestions[i].category == .phone
+  }
+  let applied = session.takeSelection()
+  #expect(applied.count == 1 && applied.first?.ink == .redact)
+  #expect(!session.active && session.takeSelection().isEmpty)
+}
+
 @Test func editorRedactionFinderSuggestsUndoableMasksAndExportsIrreversibleCleanCopy() async throws {
   let source = makeSensitiveSampleImage()
   let suggestions = try await EditorRedactionFinder.find(in: source)

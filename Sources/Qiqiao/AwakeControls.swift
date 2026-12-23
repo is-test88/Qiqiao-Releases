@@ -87,7 +87,7 @@ struct AwakeControls: View {
     return VStack(alignment: .leading, spacing: 12) {
       HStack(spacing: 8) {
         Image(systemName: lit ? "sun.max.fill" : "desktopcomputer").foregroundStyle(Color.studioAccent)
-        Text(power.active ? (lit ? "屏幕常亮中" : "电脑唤醒中") : "计时未开始").font(.headline)
+        Text(power.active ? (lit ? "屏幕常亮中" : "电脑唤醒中") : "未开启唤醒").font(.headline)
         if power.active {
           if power.end != nil {
             Button("+15 分钟") {
@@ -117,8 +117,8 @@ struct AwakeControls: View {
         guard session == power.sessionID else { return }
         if !power.setDisplay(value) { model.say("未能切换，保留原有设置") }
       })) {
-        Text("运行 · 允许息屏").tag(false)
-        Text("同时保持屏幕常亮").tag(true)
+        Text("允许屏幕休眠").tag(false)
+        Text("保持屏幕常亮").tag(true)
       }.pickerStyle(.segmented).labelsHidden().frame(width: 278)
         .panelHint("两种方式都保持电脑运行，切换不改变结束时间")
     }.padding(.horizontal, 24).padding(.vertical, 18)

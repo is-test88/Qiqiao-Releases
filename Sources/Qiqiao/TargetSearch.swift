@@ -8,35 +8,48 @@ final class TargetNameIndex {
     let full: String
     let initials: String
 
-    init(_ name: String) {
-      let value = name.applyingTransform(.toLatin, reverse: false)?.folding(
+    static func latin(_ name: String) -> String? {
+      name.applyingTransform(.toLatin, reverse: false)?.folding(
         options: [.caseInsensitive, .diacriticInsensitive],
         locale: Locale(identifier: "en_US_POSIX"))
+    }
+
+    init(latin value: String?) {
       let parts = (value ?? "").split(separator: " ")
       full = parts.joined()
       initials = String(parts.compactMap(\.first))
     }
   }
 
-  // A single query may combine the application, a title fragment and initials.
-  // Transliterate each real title at most once per row and never cache it.
-  func cycleMatches(_ row: Target, terms: [String]) -> Bool {
-    var title: Spelling?
-    for term in terms {
-      if row.matches(term, index: self) { continue }
-      guard !row.appOnly, row.hasWindowTitle,
-        term.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) })
-      else { return false }
-      if title == nil {
-        let prefix = row.detail.prefix(256)
-        guard prefix.unicodeScalars.contains(where: { (0x3400...0x9fff).contains($0.value) })
+  // Only the frozen switcher owns these derived spellings. Keep titles out of
+  // the shared app-name cache and discard the spellings when the query clears.
+  struct CycleSearch {
+    private let apps = TargetNameIndex()
+    private var titles: [UUID: Spelling] = [:]
+
+    mutating func clear() { titles.removeAll() }
+
+    mutating func matches(_ row: Target, terms: [String], numbered: inout NumberedPhrases) -> Bool {
+      for term in terms {
+        if row.matches(term, index: apps) { continue }
+        guard !row.appOnly, row.hasWindowTitle,
+          term.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) })
         else { return false }
-        title = Spelling(String(prefix))
+        let title: Spelling
+        if let value = titles[row.id] {
+          title = value
+        } else {
+          let prefix = row.detail.prefix(256)
+          guard prefix.unicodeScalars.contains(where: { (0x3400...0x9fff).contains($0.value) })
+          else { return false }
+          title = Spelling(latin: numbered.transform(String(prefix), using: Spelling.latin))
+          if titles.count < 512 && prefix.utf8.count <= 1024 { titles[row.id] = title }
+        }
+        let key = term.lowercased()
+        guard title.full.contains(key) || title.initials.contains(key) else { return false }
       }
-      let key = term.lowercased()
-      guard let title, title.full.contains(key) || title.initials.contains(key) else { return false }
+      return true
     }
-    return true
   }
 
   func reset() { spellings.removeAll() }
@@ -46,7 +59,7 @@ final class TargetNameIndex {
     if let saved = spellings[name] {
       value = saved
     } else {
-      value = Spelling(name)
+      value = Spelling(latin: Spelling.latin(name))
       // Bound retained data even for unusually long labels supplied by other apps.
       if spellings.count < 2048 && name.utf8.count <= 1024 {
         spellings[name] = value

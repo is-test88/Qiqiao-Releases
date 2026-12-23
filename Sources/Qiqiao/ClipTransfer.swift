@@ -126,6 +126,13 @@ struct ClipDragHandle: NSViewRepresentable {
     return view
   }
   func updateNSView(_ view: Handle, context: Context) {
+    // A pending search can retain the card for layout only. An AppKit drag
+    // that began before the query changed must not export its old payload.
+    guard context.environment.isEnabled else {
+      view.origin = nil
+      view.clip = nil
+      return
+    }
     if view.clip?.id != item.id || view.clip?.created != item.created { view.origin = nil }
     view.model = model
     view.clip = item

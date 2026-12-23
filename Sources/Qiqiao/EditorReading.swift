@@ -22,7 +22,7 @@ import SwiftUI
           guard let flat = Flatten.image(source, marks: marks) else {
             throw CocoaError(.fileReadTooLarge)
           }
-          return try ImageReading.words(flat)
+          return try ClipImageReader.Inspection.text.perform(flat).reading.text
         }
         guard !Task.isCancelled else { return }
         text = output

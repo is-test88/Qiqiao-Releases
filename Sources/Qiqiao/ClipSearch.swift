@@ -7,7 +7,11 @@ actor ClipSearch {
     let bytes: Data
     let overflow: [LongField]
     let sheet: SheetBlocks?
-    func matchesSheet(_ needle: UnsafeRawBufferPointer) -> Bool {
+    func matches(_ needle: UnsafeRawBufferPointer) -> Bool {
+      ClipSearch.contains(bytes, needle)
+        || overflow.contains(where: { $0.contains(needle) }) || matchesSheet(needle)
+    }
+    private func matchesSheet(_ needle: UnsafeRawBufferPointer) -> Bool {
       guard let sheet, !needle.isEmpty else { return false }
       var tail = Data()
       for i in sheet.ranges.indices {
@@ -190,7 +194,12 @@ actor ClipSearch {
     }
   }
   private struct Snapshot {
-    var rows: [Document] = []
+    // The entry array shares the history's immutable storage. During an update
+    // only unchanged documents survive. A nil slot is built on the next search.
+    var entries: [Clip] = []
+    var rows: [Document?] = []
+    var texts: [UUID: String] = [:]
+    var phonetic = false
     var sources: [String] = []
     var browse: Matches?
     var oldest = Date.distantFuture
@@ -198,6 +207,39 @@ actor ClipSearch {
     func covers(_ bounds: Range<Date>?) -> Bool {
       guard let bounds else { return true }
       return bounds.contains(oldest) && bounds.contains(newest)
+    }
+
+    func retaining(_ live: [Clip], imageTexts: [UUID: String]) -> Snapshot {
+      guard !live.isEmpty, !rows.isEmpty else { return Snapshot() }
+      // A normal copy shifts the existing rows by one. Only pay for the
+      // UUID map on a reorder, excluding the new front row.
+      var positions: [UUID: Int]?
+      func oldPosition(_ id: UUID, near i: Int) -> Int? {
+        if i < entries.count, entries[i].id == id { return i }
+        if i > 0, i <= entries.count, entries[i - 1].id == id { return i - 1 }
+        if i == 0, live.count > 1, live[1].id == entries.first?.id { return nil }
+        if positions == nil {
+          var lookup = [UUID: Int](minimumCapacity: entries.count)
+          for j in entries.indices { lookup[entries[j].id] = j }
+          positions = lookup
+        }
+        return positions?[id]
+      }
+      var kept = [Document?]()
+      kept.reserveCapacity(live.count)
+      let checkText = !texts.isEmpty || !imageTexts.isEmpty
+      for (position, clip) in live.enumerated() {
+        // A relink may keep both ID and date. Compare all searchable inputs,
+        // including OCR and names, but never carry pin order or filter results.
+        if let i = oldPosition(clip.id, near: position), entries[i].title == clip.title,
+          entries[i].source == clip.source, entries[i].nickname == clip.nickname,
+          entries[i].parts == clip.parts, !checkText || texts[clip.id] == imageTexts[clip.id] {
+          kept.append(rows[i])
+        } else {
+          kept.append(nil)
+        }
+      }
+      return Snapshot(entries: live, rows: kept, texts: imageTexts, phonetic: phonetic)
     }
   }
   private var eviction: Task<Void, Never>?
@@ -212,45 +254,116 @@ actor ClipSearch {
   }
   private var recent: [Matches] = []
   private var imageTexts: [UUID: String] = [:]
+  private var textGeneration = -1
   private var version: Int?
   private var latest = -1
 
+  // Publish the OCR view and the matching history as a single actor operation.
+  func replaceHistory(_ entries: [Clip], generation: Int, texts: [UUID: String]) {
+    guard generation >= latest, generation >= textGeneration, !Task.isCancelled else { return }
+    if generation == latest {
+      updateImageTexts(texts, generation: generation)
+    } else {
+      textGeneration = generation
+      imageTexts = texts
+      invalidate(before: generation, keeping: entries)
+    }
+  }
+
   func updateImageTexts(_ texts: [UUID: String], generation: Int) {
-    guard generation >= latest else { return }
+    guard generation >= latest, generation >= textGeneration else { return }
+    textGeneration = generation
     guard imageTexts != texts else { return }
     imageTexts = texts
-    recent.removeAll()
+    // An OCR batch can arrive while an earlier build is suspended.
+    cancelBuild()
+    ordered = ordered.retaining(ordered.entries, imageTexts: texts)
     version = nil
+    recent = []
   }
   private static func fold(_ text: String) -> String {
     text.folding(
       options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
       locale: Locale(identifier: "zh_CN"))
   }
-  // Preserve the complete Chinese phrase (including polyphonic words).
-  // Only split a space-delimited ASCII suffix. Punctuation, mixed scripts,
-  // adjacent digits and combining marks still use full-field transliteration.
-  private static func phoneticWords(_ field: String, forms: inout [String: String]) -> String? {
-    var phrase = field
-    var suffix = ""
-    if let space = field.firstIndex(of: " "), space != field.startIndex {
-      let tail = field[space...]
-      if tail.utf8.allSatisfy({ $0 == 32 || $0 &- 48 < 10 || ($0 | 32) &- 97 < 26 }) {
-        phrase = String(field[..<space])
-        suffix = tail.lowercased()
+  private struct Spellings {
+    var repeated: [String: Data] = [:]
+    var prefixes: [String: String] = [:]
+    var numbered = NumberedPhrases()
+
+    mutating func latin(_ field: String) -> String? {
+      func convert(_ phrase: String) -> String? {
+        phrase.applyingTransform(.mandarinToLatin, reverse: false).map(ClipSearch.fold)
       }
+      // Preserve the shared Chinese phrase in labels like “项目记录 report A”.
+      if let space = field.firstIndex(of: " "), space != field.startIndex {
+        let tail = field[space...]
+        if tail.utf8.allSatisfy({ $0 == 32 || $0 &- 48 < 10 || ($0 | 32) &- 97 < 26 }) {
+          let phrase = String(field[..<space])
+          if let cached = prefixes[phrase] { return cached + tail.lowercased() }
+          guard let value = numbered.transform(phrase, using: convert) else { return nil }
+          if prefixes.count < 128 && phrase.utf8.count <= 512 && value.utf8.count <= 1024 {
+            prefixes[phrase] = value
+          }
+          return value + tail.lowercased()
+        }
+      }
+      return numbered.transform(field, using: convert)
     }
-    if let cached = forms[phrase] { return cached + suffix }
-    guard let latin = phrase.applyingTransform(.mandarinToLatin, reverse: false) else { return nil }
-    let words = fold(latin)
-    if forms.count < 256 && phrase.utf8.count <= 512 && words.utf8.count <= 1024 {
-      forms[phrase] = words
+
+    mutating func words(_ field: String) -> Data? {
+      if let cached = repeated[field] { return cached }
+      guard field.unicodeScalars.contains(where: { (0x3400...0x9fff).contains($0.value) }),
+        let latin = latin(field) else { return nil }
+      let spelling: Data
+      if latin.utf8.allSatisfy({ $0 < 128 }) {
+        // The common, folded pinyin case needs only a single byte scan.
+        var full: [UInt8] = [0], initials: [UInt8] = [0]
+        full.reserveCapacity(latin.utf8.count + 2)
+        var first = true
+        for byte in latin.utf8 {
+          if byte == 32 || (9...13).contains(byte) { first = true; continue }
+          if first { initials.append(byte); first = false }
+          full.append(byte)
+        }
+        full.append(contentsOf: initials)
+        spelling = Data(full)
+      } else {
+        let words = latin.split(whereSeparator: { $0.isWhitespace })
+        spelling = Data(("\0" + words.joined() + "\0" + String(words.compactMap(\.first))).utf8)
+      }
+      if repeated.count < 256 && field.utf8.count <= 512 && spelling.count <= 1024 {
+        repeated[field] = spelling
+      }
+      return spelling
     }
-    return words + suffix
   }
   private static func document(
-    _ clip: Clip, imageText: String?, forms: inout [String: String]
+    _ clip: Clip, imageText: String?, phonetic: Bool, forms: inout Spellings,
+    literal: Document? = nil
   ) -> Document {
+    // A short text-only record often contains its entire title as its only
+    // payload. Fold its bytes in place when they consist solely of ASCII and
+    // basic Han. All other records still pass through Unicode normalization.
+    if imageText == nil, clip.nickname == nil, clip.parts.count == 1,
+      let part = clip.parts.first, part.count == 1,
+      let body = part[NSPasteboard.PasteboardType.string.rawValue], body.count <= 4096,
+      body.elementsEqual(clip.title.utf8)
+    {
+      var bytes = literal?.bytes ?? body
+      if literal == nil {
+        bytes.append(0)
+        bytes.append(contentsOf: clip.source.utf8)
+      }
+      if let upper = literal == nil ? LongField.gridNeedsLowercasing(bytes) : false {
+        if upper { bytes = LongField.lowercaseASCII(bytes) }
+        if phonetic {
+          if let title = forms.words(clip.title) { bytes.append(title) }
+          if let source = forms.words(clip.source) { bytes.append(source) }
+        }
+        return Document(bytes: bytes, overflow: [], sheet: nil)
+      }
+    }
     var fields = [clip.title, clip.source]
     if let name = clip.nickname { fields.append(name) }
     if let imageText, !imageText.isEmpty {
@@ -263,7 +376,7 @@ actor ClipSearch {
         guard let data = part[type.rawValue] else { continue }
         guard data.count <= available else {
           if Task.isCancelled { break }
-          if let field = LongField(data, file: type == .fileURL) { overflow.append(field) }
+          if literal == nil, let field = LongField(data, file: type == .fileURL) { overflow.append(field) }
           continue
         }
         guard let value = String(data: data, encoding: .utf8) else {
@@ -280,21 +393,24 @@ actor ClipSearch {
         }
       }
     }
-    var search = fold(fields.joined(separator: "\0"))
-    if search.unicodeScalars.contains(where: { (0x3400...0x9fff).contains($0.value) }) {
+    var search = literal?.bytes ?? Data(fold(fields.joined(separator: "\0")).utf8)
+    if phonetic {
       // Transform fields separately to avoid bridging consecutive pasteboard items.
-      for field in fields
-      where field.unicodeScalars.contains(where: { (0x3400...0x9fff).contains($0.value) }) {
-        guard let latin = phoneticWords(field, forms: &forms) else { continue }
-        let words = latin.split(whereSeparator: { $0.isWhitespace })
-        search += "\0" + words.joined() + "\0" + String(words.compactMap(\.first))
+      for field in fields {
+        if let spelling = forms.words(field) { search.append(spelling) }
       }
     }
-    return Document(bytes: Data(search.utf8), overflow: overflow, sheet: clip.sheetBlocks)
+    return Document(bytes: search, overflow: literal?.overflow ?? overflow, sheet: literal?.sheet ?? clip.sheetBlocks)
   }
   // All callers for a given history generation join one build. A newer generation
   // cancels its predecessor; only a complete, current snapshot can be published.
   private var building: Task<Snapshot?, Never>?
+  private var buildRevision = 0
+  private func cancelBuild() {
+    building?.cancel()
+    building = nil
+    buildRevision &+= 1
+  }
 
   // Reuse the existing buffer for all-pinned and all-ordinary result sets.
   private static func orderedOffsets(_ pinned: [Int], _ ordinary: [Int]) -> [Int] {
@@ -303,21 +419,66 @@ actor ClipSearch {
     return pinned + ordinary
   }
 
+  // For an unusually slow cold search, find the first actionable rows in
+  // display order. Only publish a contiguous prefix of the eventual results.
+  // No approximate matches, partial cache entries or batch operations.
+  @concurrent static func firstMatches(
+    _ request: ClipRequest, entries: [Clip], texts: [UUID: String], newestFirst: Bool
+  ) async -> ClipPage? {
+    guard !Task.isCancelled, !request.text.isEmpty else { return nil }
+    let key = Data(fold(request.text).utf8)
+    guard !key.isEmpty else { return nil }
+    let criteria = request.criteria
+    let bounds = criteria.age.bounds(now: request.day, calendar: request.calendar)
+    let phonetic = request.needsSpellings
+    var forms = Spellings()
+    var results: [Int] = []
+    let deadline = ContinuousClock.now + .milliseconds(45)
+    key.withUnsafeBytes { (needle: UnsafeRawBufferPointer) in
+      // Management groups favorites first. The picker uses recency except
+      // when showing a board or favorites, which already consist of pins.
+      let groups: [Bool?] = newestFirst ? [nil] : [true, false]
+      var inspected = 0
+      for pinned in groups {
+        for i in entries.indices {
+          if let pinned, entries[i].pinned != pinned { continue }
+          guard !Task.isCancelled, inspected < 256, ContinuousClock.now < deadline else { return }
+          inspected += 1
+          let clip = entries[i]
+          guard criteria.accepts(clip, during: bounds) else { continue }
+          let found = autoreleasepool {
+            document(clip, imageText: texts[clip.id], phonetic: phonetic, forms: &forms).matches(needle)
+          }
+          if found { results.append(i) }
+          if results.count == 12 { return }
+        }
+      }
+    }
+    guard !Task.isCancelled, !results.isEmpty else { return nil }
+    return ClipPage(request: request, offsets: results, removable: 0,
+                    sources: Set(entries.lazy.map(\.source)).sorted(), complete: false)
+  }
+
   // Concurrent Mandarin transforms slow down histories with unique Chinese
   // phrases. Keep a single background pass with a bounded per-build cache.
   @concurrent private static func build(
-    _ entries: [Clip], imageTexts: [UUID: String]
+    _ entries: [Clip], imageTexts: [UUID: String], reused: [Document?],
+    phonetic: Bool, addingSpellings: Bool
   ) async -> Snapshot? {
-    var rows = [Document]()
-    rows.reserveCapacity(entries.count)
-    var forms: [String: String] = [:]
-    for clip in entries {
+    var rows = reused.isEmpty ? [Document?](repeating: nil, count: entries.count) : reused
+    var forms = Spellings()
+    for i in entries.indices where addingSpellings || rows[i] == nil {
       guard !Task.isCancelled else { return nil }
+      let clip = entries[i]
       let ocr = imageTexts[clip.id]
-      rows.append(autoreleasepool { document(clip, imageText: ocr, forms: &forms) })
+      let literal = rows[i]
+      rows[i] = autoreleasepool {
+        document(clip, imageText: ocr, phonetic: phonetic, forms: &forms, literal: literal)
+      }
     }
     guard !Task.isCancelled, rows.count == entries.count else { return nil }
-    var result = Snapshot(rows: rows, sources: Set(entries.lazy.map(\.source)).sorted())
+    var result = Snapshot(entries: entries, rows: rows, texts: imageTexts, phonetic: phonetic,
+                          sources: Set(entries.lazy.map(\.source)).sorted())
     if entries.count <= 10_000 {
       var pinned = [Int]()
       var ordinary = [Int]()
@@ -335,40 +496,61 @@ actor ClipSearch {
     return result
   }
 
-  // Browsing needs no text index. Drop old search bytes on a history change
-  // without retaining (or transliterating) the new clipboard in a background task.
-  func invalidate(before generation: Int) {
+  // Preserve a warm index for at most its remaining idle lifetime. Copying
+  // alone neither starts transliteration nor renews the eviction timer.
+  func invalidate(before generation: Int, keeping entries: [Clip] = []) {
     guard generation > latest else { return }
     latest = generation
-    building?.cancel()
-    building = nil
+    cancelBuild()
     version = nil
-    ordered = Snapshot()
-    eviction?.cancel()
-    eviction = nil
+    ordered = ordered.retaining(entries, imageTexts: imageTexts)
     recent = []
   }
 
-  func prepare(_ entries: [Clip], generation: Int) async {
-    guard !Task.isCancelled, generation >= latest, generation != version else { return }
+  func prepare(_ entries: [Clip], generation: Int, phonetic: Bool = true) async {
+    guard !Task.isCancelled, generation >= latest,
+      generation != version || (phonetic && !ordered.phonetic) else { return }
     if generation != latest || building == nil {
-      building?.cancel()
+      cancelBuild()
+      // If the view won the race with history invalidation, reconcile here.
+      if generation != latest || ordered.rows.count != entries.count {
+        ordered = ordered.retaining(entries, imageTexts: imageTexts)
+      }
       latest = generation
-      version = nil
-      ordered = Snapshot()
-      recent.removeAll()
-      eviction?.cancel()
-      eviction = nil
+      if generation != version {
+        version = nil
+        recent.removeAll()
+      }
+      // A rebuild may be cancelled by the next copy before it publishes.
+      // Keep an expiry for any documents that are still available meanwhile.
+      if eviction != nil { scheduleEviction() }
       let snapshotTexts = imageTexts
-      building = Task { await Self.build(entries, imageTexts: snapshotTexts) }
+      // A long first pinyin build must not block the user switching to Han
+      // midway through IME entry. Publish the exact literal index first.
+      // The second pass below extends it, sharing all heavy fields.
+      let includePinyin = ordered.phonetic || (phonetic && (version == generation || entries.count <= 256))
+      // An initial Han query already paid for literal folding, sheet parsing
+      // and large-body signatures. Extend those documents without repeating it.
+      let reused = ordered.rows
+      let addingSpellings = includePinyin && !ordered.phonetic && !reused.isEmpty
+      building = Task {
+        await Self.build(entries, imageTexts: snapshotTexts, reused: reused,
+                         phonetic: includePinyin, addingSpellings: addingSpellings)
+      }
     }
-    guard let result = await building?.value, latest == generation, version != generation else {
-      return
+    let revision = buildRevision
+    if let result = await building?.value, revision == buildRevision,
+      latest == generation, building != nil
+    {
+      building = nil
+      ordered = result
+      version = generation
+      scheduleEviction()
     }
-    building = nil
-    ordered = result
-    version = generation
-    scheduleEviction()
+    // Latin callers may have started or joined the shared literal pass.
+    if version == generation, phonetic, !ordered.phonetic, !Task.isCancelled {
+      await prepare(entries, generation: generation, phonetic: true)
+    }
   }
 
   // The history owns the originals. Keep only the ordered search snapshot
@@ -385,6 +567,7 @@ actor ClipSearch {
 
   func discardIndex() {
     guard !Task.isCancelled else { return }
+    cancelBuild()
     eviction?.cancel()
     eviction = nil
     ordered = Snapshot()
@@ -392,10 +575,10 @@ actor ClipSearch {
     version = nil
   }
 
-  private func snapshot(_ entries: [Clip], generation: Int, key: Data) async -> (
+  private func snapshot(_ entries: [Clip], generation: Int, key: Data, phonetic: Bool) async -> (
     Snapshot, Matches?
   )? {
-    await prepare(entries, generation: generation)
+    await prepare(entries, generation: generation, phonetic: phonetic)
     guard !Task.isCancelled, version == generation, ordered.rows.count == entries.count else {
       return nil
     }
@@ -409,8 +592,12 @@ actor ClipSearch {
     return ordered
   }
 
-  private func finish(generation: Int, key: Data, matches: [Int], pinned: Int) -> Bool {
-    guard !Task.isCancelled, generation >= latest else { return false }
+  private func finish(
+    generation: Int, key: Data, texts: [UUID: String]?, matches: [Int], pinned: Int
+  ) -> Bool {
+    // An OCR batch may replace texts without changing the row order while
+    // the scan is off-actor. Discard those offsets, including exact hits.
+    guard !Task.isCancelled, generation >= latest, key.isEmpty || texts == imageTexts else { return false }
     if version == generation, !key.isEmpty { scheduleEviction() }
     if version == generation, !matches.isEmpty, !recent.contains(where: { $0.key == key }) {
       if recent.count == 12 { recent.removeFirst() }
@@ -429,7 +616,8 @@ actor ClipSearch {
       index = await browsing(generation: request.generation, count: entries.count)
       prefix = index?.browse
     } else {
-      guard let result = await snapshot(entries, generation: request.generation, key: key) else {
+      guard let result = await snapshot(entries, generation: request.generation, key: key,
+                                        phonetic: request.needsSpellings) else {
         return nil
       }
       (index, prefix) = result
@@ -446,7 +634,7 @@ actor ClipSearch {
     if exact, let prefix, let index, unrestricted {
       guard !Task.isCancelled else { return nil }
       let offsets = criteria.pinned ? Array(prefix.offsets.prefix(prefix.pinned)) : prefix.offsets
-      guard await finish(generation: request.generation, key: key, matches: [], pinned: 0),
+      guard await finish(generation: request.generation, key: key, texts: index.texts, matches: [], pinned: 0),
         !Task.isCancelled
       else { return nil }
       return ClipPage(
@@ -464,16 +652,13 @@ actor ClipSearch {
     // larger clipboard payloads or parsing URLs for type filters.
     let searchRows = requiresMatch ? index?.rows : nil
     let needsSources = index == nil
-    key.withUnsafeBytes { (needle: UnsafeRawBufferPointer) in
+    let complete = key.withUnsafeBytes { (needle: UnsafeRawBufferPointer) -> Bool in
       for position in 0..<count {
-        if position % 64 == 0 && Task.isCancelled { return }
+        if position % 64 == 0 && Task.isCancelled { return false }
         let i = prefix?.offsets[position] ?? position
         if let searchRows {
-          let doc = searchRows[i]
-          guard
-            Self.contains(doc.bytes, needle)
-              || doc.overflow.contains(where: { $0.contains(needle) }) || doc.matchesSheet(needle)
-          else { continue }
+          guard let doc = searchRows[i] else { return false }
+          guard doc.matches(needle) else { continue }
           if remember && !unfiltered {
             if entries[i].pinned { matchedPinned.append(i) } else { matchedOrdinary.append(i) }
           }
@@ -483,15 +668,16 @@ actor ClipSearch {
         guard unfiltered || criteria.accepts(entries[i], during: bounds) else { continue }
         if entries[i].pinned { pinned.append(i) } else { ordinary.append(i) }
       }
+      return true
     }
     // An empty query bypasses preparation. Reject stale rows here as well as
     // after longer scans that may have overlapped a newer history generation.
-    guard !Task.isCancelled else { return nil }
+    guard complete, !Task.isCancelled else { return nil }
     let offsets = Self.orderedOffsets(pinned, ordinary)
     let matches = remember ? (unfiltered ? offsets : Self.orderedOffsets(matchedPinned, matchedOrdinary)) : []
     guard
       await finish(
-        generation: request.generation, key: key, matches: matches,
+        generation: request.generation, key: key, texts: index?.texts, matches: matches,
         pinned: unfiltered ? pinned.count : matchedPinned.count),
       !Task.isCancelled
     else { return nil }
@@ -508,6 +694,14 @@ struct ClipRequest: Equatable, Sendable {
   let calendar: Calendar
   let clockRevision: Int
   let day: Date
+  // Defer transliteration until a query can match spellings or initials.
+  fileprivate var needsSpellings: Bool {
+    !text.unicodeScalars.contains { (0x4e00...0x9fff).contains($0.value) }
+  }
+  func canPreviewWhileTyping(_ other: Self) -> Bool {
+    generation == other.generation && criteria == other.criteria && day == other.day
+      && calendar == other.calendar && clockRevision == other.clockRevision
+  }
   init(
     generation: Int, text: String, criteria: ClipFilter = ClipFilter(), now: Date = Date(),
     calendar: Calendar = .current, clockRevision: Int = 0
@@ -527,6 +721,7 @@ struct ClipPage: Sendable {
   let offsets: [Int]
   let removable: Int
   let sources: [String]
+  var complete = true
 
   func rows(for current: ClipRequest, entries: [Clip]) -> ClipRows {
     guard current == request else { return ClipRows() }

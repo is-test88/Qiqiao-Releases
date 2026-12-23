@@ -173,7 +173,7 @@ struct FloatingShelfCard: View {
               .lineLimit(1).truncationMode(.middle).help(status ? hover.feedback : page.name)
             Spacer(minLength: 0)
             if !page.shelf.urls.isEmpty {
-              Text("\(page.shelf.urls.count) 项").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+              Text("\(page.shelf.urls.count) 项").font(.caption.monospacedDigit()).foregroundStyle(Color.studioDetail)
             }
           }
           .frame(height: 22).contentShape(Rectangle())
@@ -223,7 +223,7 @@ struct FloatingShelfCard: View {
                 .foregroundStyle(action == selected ? Color.white : Color.primary)
                 .background(action == selected ? Color.studioAction : Color.primary.opacity(0.065),
                   in: RoundedRectangle(cornerRadius: 7))
-                .opacity(hover.armed ? 1 : 0.62)
+                .opacity(hover.armed ? 1 : 0.78)
                 .accessibilityLabel(action.title).panelHint("拖到这里" + action.title)
                 .accessibilityAddTraits(action == selected ? .isSelected : [])
             }
@@ -259,18 +259,20 @@ struct FloatingShelfCard: View {
               .foregroundStyle(Color.studioAccent).background(Color.studioAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 7)).overlay {
                 ShelfDrag(model: model, origin: id, urls: files, accesses: page.shelf.accesses, onDrag: drag)
               }
-          }
+          }.frame(height: ShelfActionStrip.button.height)
         }
       }.padding(.horizontal, 12).frame(
         width: ShelfPlacement.size.width, height: ShelfPlacement.size.height
       )
       .foregroundStyle(.primary)
       .tint(Color.studioAccent)
+      // Tint the receiving surface without dimming the title and drop targets.
+      .background(tint.opacity(hover.active ? 0.06 : 0), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
       .menuBarGlass(radius: 22)
       .overlay {
         if hover.active {
           RoundedRectangle(cornerRadius: 22, style: .continuous)
-            .fill(tint.opacity(0.08)).strokeBorder(tint, lineWidth: 2)
+            .strokeBorder(tint, lineWidth: 2)
             .allowsHitTesting(false)
         }
       }

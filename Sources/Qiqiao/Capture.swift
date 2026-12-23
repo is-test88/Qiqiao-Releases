@@ -7,7 +7,7 @@ enum Capture {
   }
   enum Mode { case area, window, windows, screen, text, qr }
   @concurrent static func recognize(_ image: CGImage) async throws -> Data {
-    try await ReadingWorker.run { Data(try ImageReading.words(image).utf8) }
+    try await ReadingWorker.run { Data(try ClipImageReader.Inspection.text.perform(image).reading.text.utf8) }
   }
   @MainActor static func copyText(_ image: CGImage, board: NSPasteboard, original: Int? = nil)
     async throws -> String

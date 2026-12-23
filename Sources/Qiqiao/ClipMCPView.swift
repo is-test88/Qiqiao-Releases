@@ -254,7 +254,7 @@ private struct ClipMCPSelection: View {
         changed = false
       } label: {
         Image(systemName: checked ? "checkmark.circle.fill" : "circle")
-          .font(.system(size: 17)).foregroundStyle(checked ? Color.honey : Color.ink)
+          .font(.system(size: 17)).foregroundStyle(checked ? Color.studioAccent : Color.ink)
           .frame(width: 28, height: 28).contentShape(Rectangle())
       }.buttonStyle(.plain).disabled(!checked && selected.count >= 50)
         .accessibilityLabel(checked ? "取消选中" : "选中此条纯文本")

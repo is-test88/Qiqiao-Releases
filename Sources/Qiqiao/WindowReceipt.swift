@@ -4,27 +4,31 @@ import Foundation
 @MainActor enum WindowReceipt: Equatable {
   case already, confirmed, stale, denied, cancelled, timedOut
 
-  static func perform(hidden: Bool, current: () -> Bool?, request: () -> Bool) async
+  static func perform(hidden: Bool, current: () -> Bool?, request: () -> Bool,
+                      fallback: () -> Bool = { false }) async
     -> WindowReceipt
   {
     await perform(
-      hidden: hidden, current: current, request: request, now: { ContinuousClock.now },
+      hidden: hidden, current: current, request: request, fallback: fallback, now: { ContinuousClock.now },
       wait: { try await Task.sleep(for: $0) })
   }
 
   static func perform(
-    hidden: Bool, current: () -> Bool?, request: () -> Bool,
+    hidden: Bool, current: () -> Bool?, request: () -> Bool, fallback: () -> Bool = { false },
     now: () -> ContinuousClock.Instant, wait: @MainActor (Duration) async throws -> Void
   ) async -> WindowReceipt {
     guard !Task.isCancelled else { return .cancelled }
     guard let initial = current() else { return .stale }
     guard initial != hidden else { return .already }
     guard !Task.isCancelled else { return .cancelled }
-    let deadline = now() + .milliseconds(1500)
-    guard request() else { return current() == nil ? .stale : .denied }
-
-    // Request acceptance can precede the actual state change. A single
-    // matching observation can also be transient during an app switch.
+    let start = now()
+    let deadline = start + .milliseconds(1500)
+    // AppKit can return false while a regular window is already changing
+    // visibility. Verify both return values. Never send a second request
+    // after observing the desired state, even if it was only transient.
+    var accepted = request()
+    var canRetry = !accepted
+    var observed = false
     var matched = false
     while !Task.isCancelled {
       let remaining = now().duration(to: deadline)
@@ -33,8 +37,18 @@ import Foundation
       guard !Task.isCancelled else { return .cancelled }
       guard now() <= deadline else { return .timedOut }
       guard let state = current() else { return .stale }
-      if state == hidden && matched { return .confirmed }
-      matched = state == hidden
+      if state == hidden {
+        if matched { return .confirmed }
+        matched = true
+        observed = true
+      } else {
+        matched = false
+        if !observed && canRetry && now() >= start + .milliseconds(250) {
+          canRetry = false
+          accepted = fallback()
+        }
+        if !observed && !accepted && now() >= start + .milliseconds(500) { return .denied }
+      }
     }
     return .cancelled
   }
@@ -44,7 +58,7 @@ import Foundation
     case .already: hidden ? "应用已处于隐藏状态" : "应用未隐藏"
     case .confirmed: hidden ? "已隐藏应用" : "已取消隐藏应用"
     case .stale: "目标已变化，请刷新"
-    case .denied: "应用未接受操作，请刷新后重试"
+    case .denied: hidden ? "应用仍在显示，请刷新后重试" : "应用仍处于隐藏状态，请刷新后重试"
     case .cancelled: "请刷新列表查看结果"
     case .timedOut: hidden ? "请刷新列表，查看应用是否已隐藏" : "请刷新列表，查看应用是否已显示"
     }

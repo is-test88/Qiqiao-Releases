@@ -134,6 +134,51 @@ private func reportSearch(_ name: String, _ times: [Duration]) {
   reportSearch("QQPANEL", times)
 }
 
+@Test func typingReusesOnlyTheLayoutAndNeverTheOldCommandTargets() async throws {
+  let entry = searchClip("进度记录")
+  let first = ClipRequest(generation: 6, text: "进")
+  let next = ClipRequest(generation: 6, text: "进行")
+  let result = await ClipSearch().page(first, entries: [entry])
+  let page = try #require(result)
+  #expect(first.canPreviewWhileTyping(next))
+  #expect(page.rows(for: next, entries: [entry]).isEmpty)
+  #expect(page.index(of: ClipVersion(entry), for: next, entries: [entry]) == nil)
+  #expect(!first.canPreviewWhileTyping(ClipRequest(generation: 7, text: "进")))
+  #expect(!first.canPreviewWhileTyping(ClipRequest(generation: 6, text: "进", criteria: ClipFilter(pinned: true))))
+  #expect(!first.canPreviewWhileTyping(ClipRequest(generation: 6, text: "进", clockRevision: 1)))
+  #expect(!first.canPreviewWhileTyping(ClipRequest(generation: 6, text: "进", now: .distantPast)))
+}
+
+@Test func firstMatchesStayInFinalOrderAcrossScopesAndRespectOCR() async throws {
+  let index = ClipSearch()
+  let entries = (0..<500).map { i -> Clip in
+    var clip = searchClip(i == 0 ? "图片" : "第\(i)期会议纪要", i.isMultiple(of: 2) ? "示例" : "文稿")
+    clip.pinned = i > 350 && i.isMultiple(of: 3)
+    return clip
+  }
+  let texts = [entries[0].id: "会议纪要"]
+  await index.replaceHistory(entries, generation: 7, texts: texts)
+  for criteria in [ClipFilter(), ClipFilter(kind: .text, source: "示例"), ClipFilter(pinned: true)] {
+    for query in ["hyjy", "会议"] {
+      let request = ClipRequest(generation: 7, text: query, criteria: criteria)
+      let page = try #require(await index.page(request, entries: entries))
+      #expect(page.complete && page.offsets.first == 351 + (criteria.source == nil ? 0 : 3))
+      for recent in [true, false] where !recent || !criteria.pinned {
+        let result = await ClipSearch.firstMatches(request, entries: entries, texts: texts, newestFirst: recent)
+        let first = try #require(result)
+        let expected = recent ? page.offsets.sorted() : page.offsets
+        #expect(!first.complete && first.removable == 0 && first.sources == page.sources)
+        #expect(expected.starts(with: first.offsets))
+        #expect(!recent || first.offsets.first == 0)
+        #expect(first.rows(for: ClipRequest(generation: 8, text: query), entries: entries).isEmpty)
+      }
+    }
+  }
+  let missing = await ClipSearch.firstMatches(
+    ClipRequest(generation: 7, text: "不存在"), entries: entries, texts: texts, newestFirst: false)
+  #expect(missing == nil)
+}
+
 @Test func staleAndCancelledPagesDoNotExposeNewHistory() async throws {
   let index = ClipSearch()
   let entries = [searchClip("旧记录"), searchClip("新记录")]
@@ -408,4 +453,84 @@ private func reportSearch(_ name: String, _ times: [Duration]) {
   #expect(await index.page(ClipRequest(generation: 1, text: "北京"), entries: entries) == nil)
   #expect(await index.find("bj", entries: entries, generation: 2) == [entries[0].id])
   #expect(await index.find("上海", entries: entries, generation: 2) == [entries[1].id])
+}
+
+@Test func warmSearchReconcilesAllInputsAndRecomputesOrder() async throws {
+  let index = ClipSearch()
+  var original = searchClip("共同标题", body: "第一版")
+  original.nickname = "旧别名"
+  let removed = searchClip("已移除")
+  var next = searchClip("共同内容")
+  let prior = [original, removed, next]
+  await index.updateImageTexts([original.id: "旧识别"], generation: 1)
+  #expect(await index.find("旧别名", entries: prior, generation: 1) == [original.id])
+  let body = Data("第二版".utf8)
+  var replaced = original.replacing(parts: [["public.utf8-plain-text": body]],
+                                    title: original.title, size: body.count)
+  replaced.nickname = "新别名"
+  next.pinned = true
+  let now = [replaced, next]
+  await index.invalidate(before: 2, keeping: now)
+  await index.updateImageTexts([original.id: "新识别"], generation: 2)
+  let page = try #require(await index.page(ClipRequest(generation: 2, text: "共同"), entries: now))
+  #expect(page.offsets == [1, 0] && page.removable == 1)
+  for term in ["旧别名", "第一版", "旧识别", "已移除"] {
+    #expect(await index.find(term, entries: now, generation: 2).isEmpty)
+  }
+  for term in ["新别名", "第二版", "新识别"] {
+    #expect(await index.find(term, entries: now, generation: 2) == [original.id])
+  }
+  // Relinking a file can replace only the payload while the ID, date and title stay unchanged.
+  let relink = replaced.replacing(parts: original.parts, title: original.title, size: original.size)
+  await index.invalidate(before: 3, keeping: [relink])
+  await index.invalidate(before: 4, keeping: [relink, next])
+  #expect(await index.find("第二版", entries: [relink, next], generation: 4).isEmpty)
+  #expect(await index.find("第一版", entries: [relink, next], generation: 4) == [relink.id])
+  #expect(await index.page(ClipRequest(generation: 3, text: "第一版"), entries: [relink]) == nil)
+}
+
+@Test func onlyCurrentOCRCanPublishDuringWarmRebuild() async {
+  let index = ClipSearch()
+  let batch = (0..<550).map { searchClip("第\($0)份中文记录") }
+  let id = batch[0].id
+  await index.updateImageTexts([id: "首次识别"], generation: 10)
+  let first = Task { await index.prepare(batch, generation: 10) }
+  await Task.yield()
+  await index.updateImageTexts([id: "最终识别"], generation: 10)
+  await first.value
+  #expect(await index.find("首次识别", entries: batch, generation: 10).isEmpty)
+  #expect(await index.find("最终识别", entries: batch, generation: 10) == [id])
+}
+
+@Test func numberedTitlesPreserveEverySyllableAndNumericBoundary() {
+  for transform: StringTransform in [.toLatin, .mandarinToLatin] {
+    var cache = NumberedPhrases()
+    for digit in ["0", "007", "1", "26", "2026", "999999"] {
+      for phrase in ["第#期项目汇总", "重庆#银行", "行李 # 个", "#号音乐会", "File #.pdf", "版本# / 22",
+                     "重新加载#ABC", "航班#Ｃａｆé", "会议#\u{301}记录", "西安#长安", "١٢#名称", "12#文件"] {
+        let name = phrase.replacingOccurrences(of: "#", with: digit)
+        func spelling(_ name: String) -> String? { name.applyingTransform(transform, reverse: false) }
+        #expect(cache.transform(name, using: spelling) == spelling(name))
+      }
+    }
+  }
+}
+
+@Test func switchingBetweenHanAndPhoneticQueriesKeepsRowsAndSources() async throws {
+  let search = ClipSearch()
+  let rows = (0..<300).map { searchClip("第\($0)期会议纪要", $0.isMultiple(of: 2) ? "Notes" : "示例") }
+  await search.replaceHistory(rows, generation: 2, texts: [:])
+  let first = try #require(await search.page(ClipRequest(generation: 2, text: "99期"), entries: rows))
+  #expect(first.offsets == [99, 199, 299])
+  async let phonetic = search.find("hyjy", entries: rows, generation: 2)
+  async let chinese = search.find("第199期", entries: rows, generation: 2)
+  let results = await (phonetic, chinese)
+  #expect(results.0 == Set(rows.map(\.id)))
+  #expect(results.1 == [rows[199].id])
+  let later = try #require(await search.page(first.request, entries: rows))
+  #expect(later.offsets == first.offsets && later.sources == first.sources)
+  await search.replaceHistory([], generation: 3, texts: [:])
+  await search.replaceHistory(rows, generation: 2, texts: [rows[0].id: "过期识别"])
+  #expect(await search.page(first.request, entries: rows) == nil)
+  #expect(await search.find("过期识别", entries: [], generation: 3).isEmpty)
 }

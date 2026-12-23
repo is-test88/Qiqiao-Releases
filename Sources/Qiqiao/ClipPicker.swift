@@ -468,8 +468,9 @@ final class PickerPanel: NSPanel {
   private var requestedSearch = false
   var canOrganize: Bool {
     active && !model.historyStorage.restoring && !model.historyStorage.locked
-      && !model.clipMigration.busy
+      && !model.clipMigration.busy && !showingFirstMatches
   }
+  var showingFirstMatches: Bool { page?.complete == false && page?.request == request }
 
   func select(_ item: Clip, previewing: Bool = false) {
     guard active,
@@ -650,8 +651,17 @@ final class PickerPanel: NSPanel {
 
   func refresh(_ key: ClipRequest) async {
     guard key == request, active else { return }
-    let result = await model.clipSearch.page(key, entries: model.history.entries)
+    let recent = !key.criteria.pinned && !key.criteria.starred && key.criteria.boardID == nil
+    let result = await model.historyPage(key, newestFirst: recent) { [weak self] first in
+      guard let self, self.canSearch, self.preview == nil, key == self.request,
+        self.page?.request.text != key.text else { return }
+      self.apply(first, for: key)
+    }
     guard active, !Task.isCancelled, key == request else { return }
+    apply(result, for: key)
+  }
+
+  private func apply(_ result: ClipPage?, for key: ClipRequest) {
     let previous = page?.request
     let sameSearch = previous?.text == key.text
       && previous?.criteria.kind == key.criteria.kind
@@ -665,15 +675,7 @@ final class PickerPanel: NSPanel {
       if oldRows.indices.contains(index) { positions[old] = ClipVersion(oldRows[index]) }
     }
     let wasReading = preview != nil
-    // The search index groups favorites first for management. Reuse its
-    // offsets in history order so a large collection cannot bury new copies.
-    if let result, !key.criteria.pinned, !key.criteria.starred, key.criteria.boardID == nil {
-      page = ClipPage(
-        request: key, offsets: result.offsets.sorted(), removable: result.removable,
-        sources: result.sources)
-    } else {
-      page = result
-    }
+    page = result
     let current = rows
     if let draft = renaming, !current.contains(where: ClipVersion(draft.source).matches) {
       work = nil
@@ -817,6 +819,7 @@ final class PickerPanel: NSPanel {
       }
     case 125, 126:
       if flags == .command, !rows.isEmpty {
+        if event.keyCode == 125 && showingFirstMatches { return true }
         index = event.keyCode == 125 ? rows.count - 1 : 0
         selected = rows[index].id
         if preview != nil { preview = ClipVersion(rows[index]) }
@@ -1113,7 +1116,11 @@ struct PickerList: View {
         }
         HStack(spacing: 8) {
           HStack(spacing: 5) {
-            Image(systemName: "magnifyingglass").foregroundStyle(Color.studioDetail)
+            if session.showingFirstMatches {
+              ProgressView().controlSize(.mini).accessibilityLabel("正在搜索全部记录")
+            } else {
+              Image(systemName: "magnifyingglass").foregroundStyle(Color.studioDetail)
+            }
             TextField("搜索", text: $session.query).help("支持拼音和来源 · ⌘F 聚焦，再按一次筛选")
               .textFieldStyle(.plain).focused($searching).font(.system(size: 13))
           }.padding(.horizontal, 8).frame(width: compact ? 110 : 176, height: 28)

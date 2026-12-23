@@ -186,7 +186,7 @@ struct ClipBatchView: View {
     } label: {
       HStack {
         Image(systemName: checked ? "checkmark.circle.fill" : "circle")
-          .foregroundStyle(checked ? Color.honey : Color.ink.opacity(0.6))
+          .foregroundStyle(checked ? Color.studioAccent : Color.clayDetail)
         Text(item.title).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
         if item.starred { Image(systemName: "star.fill").accessibilityLabel("已加星标") }
         Text(item.source).lineLimit(1).font(.caption).foregroundStyle(Color.clayCaption).frame(
@@ -194,7 +194,7 @@ struct ClipBatchView: View {
       }.clayRow().contentShape(Rectangle())
         .overlay(
           RoundedRectangle(cornerRadius: 12).strokeBorder(
-            checked ? Color.honey : cursor == item.id ? Color.ink.opacity(0.55) : .clear,
+            checked ? Color.studioAccent : cursor == item.id ? Color.ink.opacity(0.55) : .clear,
             lineWidth: 1.4))
     }.buttonStyle(.plain).accessibilityValue(checked ? "已选择" : "未选择")
       .accessibilityAddTraits(checked ? .isSelected : [])

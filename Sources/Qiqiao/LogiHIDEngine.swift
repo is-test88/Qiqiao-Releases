@@ -157,25 +157,34 @@
       ("com.naotaka.BetterMouse", "BetterMouse"),
     ]
 
+    private static let prefixes = competingBundles.map { ($0.prefix.lowercased(), $0.displayName) }
+
+    static func conflict(bundle: String, name: @autoclosure () -> String) -> String? {
+      let lower = bundle.lowercased()
+      if let match = prefixes.first(where: { lower.hasPrefix($0.0) }) { return match.1 }
+      let display = name()
+      let nameLower = display.lowercased()
+      if nameLower.contains("logi options") || nameLower.contains("logioptionsplus") || nameLower.contains("openlogi") {
+        return display
+      }
+      return nil
+    }
+
     static func activeConflict(running: [(bundle: String, name: String)]) -> String? {
       for app in running {
-        let lower = app.bundle.lowercased()
-        let nameLower = app.name.lowercased()
-        if let match = competingBundles.first(where: { lower.hasPrefix($0.prefix.lowercased()) }) {
-          return match.displayName
-        }
-        if nameLower.contains("logi options") || nameLower.contains("logioptionsplus") || nameLower.contains("openlogi") {
-          return app.name
-        }
+        if let found = conflict(bundle: app.bundle, name: app.name) { return found }
       }
       return nil
     }
 
     @MainActor static func liveConflict() -> String? {
-      let running = NSWorkspace.shared.runningApplications
-        .filter { !$0.isTerminated }
-        .map { (bundle: $0.bundleIdentifier ?? "", name: $0.localizedName ?? "") }
-      return activeConflict(running: running)
+      // Avoid requesting dynamic process state for every unrelated utility
+      // on every mouse button press. Always revalidate potential conflicts.
+      for app in NSWorkspace.shared.runningApplications {
+        if let found = conflict(bundle: app.bundleIdentifier ?? "", name: app.localizedName ?? ""),
+          !app.isTerminated { return found }
+      }
+      return nil
     }
   }
 

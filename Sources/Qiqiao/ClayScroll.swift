@@ -189,7 +189,7 @@ struct ClayScroll<Content: View>: View {
     ScrollView(axes) {
       content
         .padding(.trailing, axes == .vertical ? gutter : 0)
-        .padding(.bottom, axes == .horizontal && horizontal ? gutter : 0)
+        .padding(.bottom, axes == .horizontal ? gutter : 0)
         .background(WheelLink(target: wheel, mapsVerticalWheel: mapsVerticalWheel).frame(width: 0, height: 0))
     }
       .scrollIndicators(.never)

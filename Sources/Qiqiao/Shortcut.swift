@@ -116,6 +116,9 @@ struct ReservedShortcut: Hashable {
   private var keys: [QuickAction: @MainActor () -> Void] = [:]
   private(set) var bindings: [QuickAction: Chord] = [:]
   private(set) var conflicts: [QuickAction: Chord] = [:]
+  func activeLabel(for action: QuickAction) -> String? {
+    conflicts[action] == nil ? bindings[action]?.label : nil
+  }
   var enabled: Bool { !pairs.isEmpty || !keys.isEmpty }
   var invoke: ((QuickAction) -> Void)?
   private struct Pair {

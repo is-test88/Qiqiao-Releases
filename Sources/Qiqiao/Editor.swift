@@ -3,6 +3,10 @@ import UniformTypeIdentifiers
 
 @MainActor @Observable final class EditorActivity {
   var progress: String?
+  let redactions = EditorRedactions()
+  #if PREVIEW_FIXTURES
+    @ObservationIgnored var appliedMasks = 0
+  #endif
   @ObservationIgnored var copiedPNG: Data?
 }
 
@@ -47,7 +51,7 @@ struct Editor: View {
   @State private var choosing = false
   @State private var requestID: UUID?
   @State private var moveTask: Task<Void, Never>?
-  private var reviewing: Bool { choosing || pending != nil || incompatible != nil }
+  private var reviewing: Bool { choosing || pending != nil || incompatible != nil || redactions.active }
   private var frame: EditorFrame {
     EditorFrame(image: image, area: revised ? currentArea : selection?.area,
                 shadow: revised ? currentShadow : selection?.shadow ?? false,
@@ -104,6 +108,7 @@ struct Editor: View {
   }
 
   private func dismissReview() {
+    redactions.cancel()
     moveTask?.cancel()
     moveTask = nil
     requestID = nil
@@ -126,9 +131,7 @@ struct Editor: View {
   @State private var showBeautify = false
   @State private var measuring = false
   @State private var ruler: EditorRulerMeasurement?
-  @State private var redactionSuggestions: [RedactionSuggestion] = []
-  @State private var findingRedactions = false
-  @State private var showSuggestions = false
+  private var redactions: EditorRedactions { activity.redactions }
   private var original: CGSize { CGSize(width: image.width, height: image.height) }
   private var exportDimensions: CGSize { canvasStyle.outputSize(for: original) }
   private func modify(_ edit: (inout Mark) -> Void) {
@@ -281,14 +284,11 @@ struct Editor: View {
           .keyboardShortcut(commands.shortcut("z", modifiers: [.command, .shift]))
           .panelHint("重做上一步标注 · ⇧⌘Z")
         Divider().frame(height: 18)
-        Button(findingRedactions ? "查找中…" : "查找遮挡", systemImage: "eye.slash.circle") {
+        Button("查找遮挡", systemImage: "eye.slash.circle") {
           findRedactionAreas()
         }
-        .disabled(findingRedactions || !commands.acceptsTools)
+        .disabled(!commands.acceptsTools)
         .panelHint("主动识别图中手机号、邮箱、密钥等可遮挡区域，确认后再应用")
-        .popover(isPresented: $showSuggestions) {
-          redactionSuggestionPopover
-        }
         Button("美化", systemImage: "sparkles.rectangle.stack") {
           showBeautify.toggle()
         }
@@ -516,7 +516,14 @@ struct Editor: View {
       .frame(minWidth: 740, minHeight: 360)
       .background(Color.cream)
       .overlay {
-        if let pending {
+        if redactions.active {
+          EditorRedactionReview(session: redactions) {
+            let chosen = redactions.takeSelection()
+            guard !chosen.isEmpty else { return }
+            history.change { $0.append(contentsOf: chosen) }
+            error = "已添加 \(chosen.count) 处实色遮挡，可按 ⌘Z 撤销"
+          }
+        } else if let pending {
           SelectionReview(frame: pending, cancel: dismissReview, accept: { applyFrame(pending) })
         } else if let incompatible {
           VStack(spacing: 14) {
@@ -581,6 +588,7 @@ struct Editor: View {
       #if PREVIEW_FIXTURES
         .onAppear {
           if CommandLine.arguments.contains("--editor-quick") { showQuick = true }
+          if CommandLine.arguments.contains("--editor-redactions") { findRedactionAreas() }
           if let (point, _) = colorPreview { copyColor(point, in: CGSize(width: 1, height: 1)) }
         }
       #endif
@@ -594,6 +602,10 @@ struct Editor: View {
         }
       }
       .onChange(of: marks) { _, _ in
+        #if PREVIEW_FIXTURES
+          activity.appliedMasks = masks.count
+        #endif
+        redactions.cancel()
         if let selected, marks.indices.contains(selected),
           history.captionCovered(marks[selected], size: original)
         {
@@ -624,7 +636,7 @@ struct Editor: View {
         reading.clear()
       }
       .onDisappear {
-        if moveTask != nil { dismissReview() }
+        dismissReview()
         exportTask?.cancel()
         reading.clear()
       }
@@ -776,62 +788,9 @@ struct Editor: View {
   }
 
   private func findRedactionAreas() {
-    guard !findingRedactions else { return }
-    findingRedactions = true
+    guard commands.acceptsTools else { return }
     error = ""
-    let snapshot = image
-    Task {
-      defer { findingRedactions = false }
-      do {
-        let found = try await EditorRedactionFinder.find(in: snapshot)
-        redactionSuggestions = found
-        if found.isEmpty {
-          error = "未发现常见的可遮挡区域，可手动使用实色遮挡"
-        } else {
-          showSuggestions = true
-        }
-      } catch {
-        self.error = "未能识别可遮挡区域，可手动使用实色遮挡"
-      }
-    }
-  }
-
-  private var redactionSuggestionPopover: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      HStack {
-        Text("可遮挡区域建议（\(redactionSuggestions.count) 处）").font(.headline)
-        Spacer()
-        Button("关闭") { showSuggestions = false }
-      }
-      ScrollView {
-        VStack(alignment: .leading, spacing: 6) {
-          ForEach($redactionSuggestions) { $item in
-            Toggle(isOn: $item.selected) {
-              Text("\(item.category.rawValue) · (\(Int(item.unitRect.minX * original.width)), \(Int(item.unitRect.minY * original.height)))")
-            }
-          }
-        }
-      }.frame(maxHeight: 180)
-      HStack {
-        Button("清空建议") {
-          redactionSuggestions.removeAll()
-          showSuggestions = false
-        }
-        Spacer()
-        Button("应用所选遮挡") {
-          let chosen = redactionSuggestions.filter(\.selected).map { $0.asMark() }
-          if !chosen.isEmpty {
-            history.change { $0.append(contentsOf: chosen) }
-            error = "已添加 \(chosen.count) 处实色遮挡，可 ⌘Z 撤销"
-          }
-          showSuggestions = false
-        }
-        .buttonStyle(ClayButton(primary: true))
-        .disabled(!redactionSuggestions.contains(where: \.selected))
-      }
-    }
-    .padding(14)
-    .frame(width: 300)
+    redactions.begin(image, marks: marks) { error = $0 }
   }
 
   private var beautifyPopover: some View {

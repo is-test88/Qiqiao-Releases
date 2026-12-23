@@ -136,16 +136,25 @@ extension Clip {
     return parts[0][SheetBlocks.tag].flatMap(SheetBlocks.init)
   }
 
-  // The pasteboard service retains a full copy even after CFRelease. Confine its
-  // lifetime to a single request. Never expose a general clipboard-reading CLI.
-  static func sheetWorker(_ arguments: [String]) -> Never {
+  static var launchedBySameExecutable: Bool {
     func path(_ pid: pid_t) -> String? {
       var bytes = [CChar](repeating: 0, count: 4096)
       guard proc_pidpath(pid, &bytes, 4096) > 0 else { return nil }
       return String(decoding: bytes.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
-    guard arguments.count == 3, let parent = path(getppid()), parent == path(getpid()),
+    guard let parent = path(getppid()) else { return false }
+    return parent == path(getpid())
+  }
+
+  // The pasteboard service retains a full copy even after CFRelease. Confine its
+  // lifetime to a single request. Never expose a general clipboard-reading CLI.
+  static func sheetWorker(_ arguments: [String]) -> Never {
+    guard arguments.count == 3, launchedBySameExecutable,
       let version = Int(arguments[2]) else { exit(64) }
+    // Only the one-shot reader can time out. Its exit closes the pipe even
+    // when the provider stalls inside a synchronous pasteboard call.
+    signal(SIGALRM, SIG_DFL)
+    alarm(12)
     let board = NSPasteboard(name: .init(arguments[1]))
     guard let parts = payload(board, version: version, sourceID: "com.microsoft.Excel"),
       let data = try? PropertyListEncoder().encode(parts), board.changeCount == version else { exit(1) }
@@ -159,9 +168,6 @@ extension Clip {
     child.arguments = ["--sheet-reader", name, String(version)]
     child.standardOutput = pipe
     do { try child.run() } catch { return nil }
-    let timeout = DispatchWorkItem { if child.isRunning { child.terminate() } }
-    DispatchQueue.global().asyncAfter(deadline: .now() + 12, execute: timeout)
-    defer { timeout.cancel() }
     let data = try? pipe.fileHandleForReading.readToEnd()
     child.waitUntilExit()
     guard child.terminationStatus == 0, let data,

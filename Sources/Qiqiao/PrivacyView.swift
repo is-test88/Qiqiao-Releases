@@ -6,8 +6,8 @@ struct PrivacyView: View {
     guard let file = Bundle.main.url(forResource: "Privacy", withExtension: "txt"),
       let text = try? String(contentsOf: file, encoding: .utf8)
     else { return [("隐私说明", "暂时无法读取说明，请检查应用资源。")] }
-    return text.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n\n")
-      .compactMap { section in
+    var contents = text.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n\n")
+      .compactMap { section -> (title: String, body: String)? in
         let parts = section.split(separator: "\n", maxSplits: 1)
         guard parts.count == 2 else { return nil }
         let title = String(parts[0])
@@ -20,9 +20,28 @@ struct PrivacyView: View {
         if title == "系统权限" && !AppEnvironment.sandboxed {
           body = "辅助功能用于操作菜单栏、切换窗口和粘贴。" + body
         }
-        return (title, body)
+        return (title, paragraphs(body))
       }
+    // People often arrive from “查看权限与说明”. Keep the exact disclosure
+    // and expose the system actions immediately after the introduction.
+    if let permissions = contents.firstIndex(where: { $0.title == "系统权限" }), permissions > 1 {
+      let section = contents.remove(at: permissions)
+      contents.insert(section, at: 1)
+    }
+    return contents
   }()
+
+  private static func paragraphs(_ text: String) -> String {
+    guard text.count > 100 else { return text }
+    var lines = [String]()
+    var remaining = text[...]
+    while remaining.count > 90, let stop = remaining.dropFirst(48).firstIndex(of: "。") {
+      lines.append(String(remaining[...stop]))
+      remaining = remaining[remaining.index(after: stop)...]
+    }
+    if !remaining.isEmpty { lines.append(String(remaining)) }
+    return lines.joined(separator: "\n\n")
+  }
 
   var body: some View {
     WorkspacePage {

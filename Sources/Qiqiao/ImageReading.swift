@@ -1,13 +1,13 @@
 import Vision
 
-struct ImageReading: Sendable, Equatable {
+struct ImageReading: Sendable, Equatable, Codable {
   var text = ""
   var codes: [String] = []
   var issue: String?
   var empty: Bool { text.isEmpty && codes.isEmpty }
 
-  static func words(_ image: CGImage, rows: Range<Double> = 0..<1) throws -> String {
-    let original = try recognize(image, rows: rows)
+  static func words(_ image: CGImage, rows: Range<Double> = 0..<1, background: Bool = false) throws -> String {
+    let original = try recognize(image, rows: rows, background: background)
     // Vision sometimes confuses digits in dense Retina captures. Keep the
     // original layout and spelling, and only reconcile independent digit runs.
     guard image.width >= 800, image.height >= 800,
@@ -23,7 +23,7 @@ struct ImageReading: Sendable, Equatable {
       context.interpolationQuality = .high
       context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
       guard let copy = context.makeImage() else { return nil }
-      return try recognize(copy, rows: rows)
+      return try recognize(copy, rows: rows, background: background)
     }
     do {
       guard let first = try reduced(0.75),
@@ -55,9 +55,10 @@ struct ImageReading: Sendable, Equatable {
     return output
   }
 
-  private static func recognize(_ image: CGImage, rows: Range<Double>) throws -> String {
+  private static func recognize(_ image: CGImage, rows: Range<Double>, background: Bool) throws -> String {
     try Task.checkCancellation()
     let request = VNRecognizeTextRequest()
+    request.preferBackgroundProcessing = background
     request.recognitionLevel = .accurate
     request.recognitionLanguages = ["zh-Hans", "en-US"]
     try VNImageRequestHandler(cgImage: image).perform([request])
@@ -69,7 +70,7 @@ struct ImageReading: Sendable, Equatable {
     }.joined(
       separator: "\n")
   }
-  private static func payloads(_ image: CGImage) throws -> [String] {
+  static func payloads(_ image: CGImage) throws -> [String] {
     try Task.checkCancellation()
     let request = VNDetectBarcodesRequest()
     request.symbologies = [.qr]
@@ -78,7 +79,15 @@ struct ImageReading: Sendable, Equatable {
     return (request.results ?? []).compactMap(\.payloadStringValue).filter { !$0.isEmpty }
   }
   @concurrent static func screenCodes(_ image: CGImage) async throws -> ImageReading {
-    try await ReadingWorker.run { ImageReading(codes: try payloads(image)) }
+    try await ReadingWorker.run { try ClipImageReader.Inspection.codes.perform(image).reading }
+  }
+  static func shelfReading(_ image: CGImage) -> ImageReading {
+    var reading = ImageReading()
+    do { reading.text = try words(image) } catch { reading.issue = "文字识别失败" }
+    do { reading.codes = try payloads(image) } catch {
+      reading.issue = reading.issue == nil ? "二维码识别失败" : "识别失败，请换张图片重试"
+    }
+    return reading
   }
   @concurrent static func read(_ file: URL) async throws -> ImageReading {
     try await read(ShelfImageInput(file))
@@ -89,11 +98,7 @@ struct ImageReading: Sendable, Equatable {
       let image: CGImage
       do { image = try ShelfImages(format: .jpeg).pixels(file) } catch let e as ShelfImages.Failure
       { return ImageReading(issue: e.message) } catch { return ImageReading(issue: "无法读取图片") }
-      var reading = ImageReading()
-      do { reading.text = try words(image) } catch { reading.issue = "文字识别失败" }
-      do { reading.codes = try payloads(image) } catch {
-        reading.issue = reading.issue == nil ? "二维码识别失败" : "识别失败，请换张图片重试"
-      }
+      let reading = try ClipImageReader.Inspection.shelf.perform(image).reading
       do { try file.verify() }
       catch let e as ShelfImages.Failure { return ImageReading(issue: e.message) }
       return reading
