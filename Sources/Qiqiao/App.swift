@@ -1432,6 +1432,12 @@ enum WorkspaceSheetPolicy {
     } else {
       #if !PREVIEW_FIXTURES
         FirstUse.shared.onStart = { [weak self] in self?.openStatusSettings() }
+        FirstUse.shared.onExplore = { [weak self] in
+          guard let self, !isTerminating, !model.busy, model.editing == nil,
+            NSApp.modalWindow == nil, !revealActiveSheetIfPresent() else { return }
+          model.select(.shelf)
+          show()
+        }
         FirstUse.shared.offer()
         Task { [weak self] in await self?.model.pins.restoreSavedPins() }
       #endif

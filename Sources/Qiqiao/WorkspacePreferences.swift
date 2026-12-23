@@ -315,9 +315,20 @@ struct ShelfCornerScreen: View {
 struct WheelSampleTape: View {
   var width: CGFloat = 248
   var height: CGFloat = 155
+  @State private var resetID = 0
+  @State private var moved = false
+
   var body: some View {
-    WheelTapeSurface(spacing: width >= 380 ? 128 : 200)
+    WheelTapeSurface(spacing: width >= 380 ? 128 : 200, resetID: resetID) {
+      moved = $0
+    }
       .frame(width: width, height: height)
+      .overlay {
+        LinearGradient(stops: [
+          .init(color: .studioPanel, location: 0), .init(color: .clear, location: 0.09),
+          .init(color: .clear, location: 0.91), .init(color: .studioPanel, location: 1),
+        ], startPoint: .leading, endPoint: .trailing).allowsHitTesting(false)
+      }
       .background(Color.studioPanel)
       .overlay {
         ZStack {
@@ -336,6 +347,20 @@ struct WheelSampleTape: View {
         RoundedRectangle(cornerRadius: 10).strokeBorder(Color.studioLine).allowsHitTesting(false)
       )
       .accessibilityElement(children: .ignore).accessibilityLabel("试滚纸带，可横向和纵向滚动")
+      .overlay(alignment: .topTrailing) {
+        if moved {
+          Button {
+            resetID &+= 1
+            moved = false
+          } label: {
+            Image(systemName: "arrow.counterclockwise").font(.system(size: 11, weight: .semibold))
+              .frame(width: 26, height: 26).foregroundStyle(Color.studioAccent)
+              .background(Color.studioPanel, in: Circle())
+              .overlay(Circle().strokeBorder(Color.studioLine)).contentShape(Circle())
+          }.buttonStyle(.plain).padding(5).accessibilityLabel("纸带回到起点")
+            .panelHint("纸带回到起点，方便比较前后手感")
+        }
+      }
   }
 }
 
@@ -354,12 +379,20 @@ enum WheelTapePattern {
   }
 }
 
-private struct WheelTapeSurface: NSViewRepresentable {
+struct WheelTapeSurface: NSViewRepresentable {
   let spacing: CGFloat
+  let resetID: Int
+  let movement: (Bool) -> Void
   func makeNSView(context: Context) -> Tape { Tape(frame: .zero) }
   func updateNSView(_ view: Tape, context: Context) {
+    view.movement = movement
+    if view.resetID != resetID {
+      view.resetID = resetID
+      view.reset()
+    }
     if view.spacing != spacing {
-      view.reset(spacing: spacing)
+      view.offset.x *= spacing / view.spacing
+      view.spacing = spacing
       view.needsDisplay = true
     }
   }
@@ -368,12 +401,23 @@ private struct WheelTapeSurface: NSViewRepresentable {
     override var isFlipped: Bool { true }
     var spacing: CGFloat = 200
     var offset = CGPoint.zero
+    var resetID = 0
+    var movement: (Bool) -> Void = { _ in }
     private let places = ["山麓", "松林", "溪谷", "湖面", "浅滩", "灯塔", "海岸"]
     private let times = ["拂晓", "晨光", "正午", "午后", "黄昏", "入夜"]
     private let numbers = (1...99).map { String(format: "    %02d", $0) }
-    func reset(spacing: CGFloat) {
-      self.spacing = spacing
+    private let skies: [NSImage?] = {
+      let icons = ["sunrise.fill", "sun.horizon.fill", "sun.max.fill", "cloud.sun.fill", "sunset.fill", "moon.stars.fill"]
+      let colors: [NSColor] = [.systemOrange, .systemOrange, .systemOrange, .systemTeal, .systemRed, .systemIndigo]
+      return zip(icons, colors).map { name, color in
+        let config = NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
+          .applying(.init(paletteColors: [color]))
+        return NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config)
+      }
+    }()
+    func reset() {
       offset = .zero
+      needsDisplay = true
     }
     override func scrollWheel(with event: NSEvent) {
       // Observe the actual routed event. Applying the global speed or easing
@@ -383,7 +427,11 @@ private struct WheelTapeSurface: NSViewRepresentable {
     }
     private func move(_ dx: CGFloat, _ dy: CGFloat) {
       guard dx != 0 || dy != 0 else { return }
+      let atStart = offset == .zero
       offset = WheelTapePattern.wrapped(CGPoint(x: offset.x + dx, y: offset.y + dy), spacing: spacing)
+      // Scrolling stays in AppKit. SwiftUI only hears about leaving or
+      // returning to the starting point, never about each displacement.
+      if atStart != (offset == .zero) { movement(offset != .zero) }
       needsDisplay = true
     }
     override func draw(_ dirtyRect: NSRect) {
@@ -406,14 +454,20 @@ private struct WheelTapeSurface: NSViewRepresentable {
           let h: CGFloat = tick == 5 ? 8 : tick == 0 ? 6 : 3
           ticks.appendRect(CGRect(x: origin.x + CGFloat(mark) * 20 + 10, y: y, width: 1, height: h))
         }
-        let time = times[WheelTapePattern.index(i, count: times.count)]
+        let phase = WheelTapePattern.index(i, count: times.count)
         let number = numbers[WheelTapePattern.index(i, count: numbers.count)]
         for col in columns {
           let x = origin.x + (CGFloat(col) + 0.5) * spacing
           let place = places[WheelTapePattern.index(col, count: places.count)]
-          let text = (place + " · " + time + number) as NSString
+          let text = (place + " · " + times[phase] + number) as NSString
           let size = text.size(withAttributes: attributes)
-          text.draw(at: CGPoint(x: x - size.width / 2, y: y + 21 - size.height / 2), withAttributes: attributes)
+          let left = x - size.width / 2 + 10
+          if let sky = skies[phase] {
+            let frame = NSRect(x: left - 19, y: y + 21 - sky.size.height / 2,
+              width: sky.size.width, height: sky.size.height)
+            sky.draw(in: frame, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+          }
+          text.draw(at: CGPoint(x: left, y: y + 21 - size.height / 2), withAttributes: attributes)
         }
       }
       NSColor.secondaryLabelColor.withAlphaComponent(0.45).setFill()

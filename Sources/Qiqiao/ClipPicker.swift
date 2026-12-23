@@ -955,6 +955,59 @@ struct PickerList: View {
     }
   }
 
+  private func clearSearch() {
+    session.query = ""
+    searching = true
+  }
+
+  @ViewBuilder private var emptyResults: some View {
+    if session.model.historyStorage.locked {
+      VStack(spacing: 6) {
+        Text("剪贴板存档暂不可用").font(.headline)
+        Text("请先在七巧设置中检查存档。").foregroundStyle(Color.clayCaption)
+      }
+    } else if !session.query.isEmpty {
+      VStack(spacing: 10) {
+        Text(session.filter.emptyTitle(in: session.model.history.boards)).font(.headline)
+          .lineLimit(1).truncationMode(.middle)
+        HStack {
+          if session.filter != ClipFilter() {
+            Button("在全部历史中搜索") { session.filter = ClipFilter(); searching = true }
+              .buttonStyle(PanelAction(primary: true))
+          }
+          Button("清除搜索", action: clearSearch).buttonStyle(PanelAction())
+        }
+      }
+    } else if let id = session.filter.boardID, !session.model.history.entries.contains(where: { $0.boardID == id }) {
+      Text("可从历史拖入卡片").foregroundStyle(Color.clayCaption)
+    } else if session.filter.starred, !session.model.history.entries.contains(where: { $0.starred }) {
+      Text("点卡片上的星星即可加星标").foregroundStyle(Color.clayCaption)
+    } else if session.model.history.entries.isEmpty {
+      HStack(spacing: 16) {
+        PaperIllustration(scene: .house, unit: 8).frame(width: 60)
+        VStack(alignment: .leading, spacing: 5) {
+          Text(session.model.recording ? "等待下一次复制" : "记录已暂停").font(.headline)
+          if session.model.recording {
+            Text("符合记录范围的内容会出现在这里。").foregroundStyle(Color.clayCaption)
+          } else if let until = session.model.resumeTime {
+            Text("将在 " + until.formatted(date: .omitted, time: .shortened) + " 自动恢复")
+              .foregroundStyle(Color.clayCaption)
+          } else {
+            Text("恢复后，七巧会按你的设置记录复制内容。").foregroundStyle(Color.clayCaption)
+          }
+        }
+        if !session.model.recording {
+          Button("恢复记录") { session.model.setRecording(true) }.buttonStyle(PanelAction(primary: true))
+        }
+      }
+    } else {
+      VStack(spacing: 10) {
+        Text("没有匹配的记录")
+        if session.filter != ClipFilter() { Button("清除筛选") { session.filter = ClipFilter() } }
+      }
+    }
+  }
+
   var body: some View {
     let request = session.request
     let rows = session.rows
@@ -1001,24 +1054,11 @@ struct PickerList: View {
           if session.model.historyStorage.restoring || session.page?.request != request {
             Spacer()
             ProgressView().controlSize(.small)
+              .accessibilityLabel(session.model.historyStorage.restoring ? "正在载入剪贴板历史" : "正在搜索记录")
             Spacer()
           } else if rows.isEmpty {
             Spacer()
-            if !session.query.isEmpty {
-              Text("没有匹配的记录").font(.headline)
-              Button("清除搜索") { session.query = ""; searching = true }.buttonStyle(PanelAction())
-            } else if let id = session.filter.boardID, !session.model.history.entries.contains(where: { $0.boardID == id }) {
-              Text("可从历史拖入卡片").foregroundStyle(Color.clayCaption)
-            } else if session.filter.starred, !session.model.history.entries.contains(where: { $0.starred }) {
-              Text("点卡片上的星星即可加星标").foregroundStyle(Color.clayCaption)
-            } else if session.model.history.entries.isEmpty && !session.model.recording {
-              Text("尚未记录剪贴板").font(.headline)
-              Text("开启后，下一次复制的内容会出现在这里。").foregroundStyle(Color.clayCaption)
-              Button("记录新复制") { session.model.setRecording(true) }.buttonStyle(PanelAction(primary: true))
-            } else {
-              Text(session.query.isEmpty && session.filter == ClipFilter() ? "还没有记录" : "没有匹配的记录")
-              if session.filter != ClipFilter() { Button("清除筛选") { session.filter = ClipFilter() } }
-            }
+            emptyResults
             Spacer()
           } else {
             ScrollViewReader { reader in
@@ -1123,6 +1163,12 @@ struct PickerList: View {
             }
             TextField("搜索", text: $session.query).help("支持拼音和来源 · ⌘F 聚焦，再按一次筛选")
               .textFieldStyle(.plain).focused($searching).font(.system(size: 13))
+            if !session.query.isEmpty {
+              Button(action: clearSearch) {
+                Image(systemName: "xmark.circle.fill").foregroundStyle(Color.studioDetail)
+                  .frame(width: 18, height: 26).contentShape(Rectangle())
+              }.buttonStyle(.plain).accessibilityLabel("清除搜索").panelHint("清除搜索")
+            }
           }.padding(.horizontal, 8).frame(width: compact ? 110 : 176, height: 28)
             .background(.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 8))
             .disabled(session.draft != nil || session.renaming != nil)

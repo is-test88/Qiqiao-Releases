@@ -67,22 +67,28 @@ private func ocrSample(_ text: String) throws -> CGImage {
   let board = NSPasteboard.withUniqueName()
   defer { board.releaseGlobally() }
   let session = ReadingSession()
-  var note = ""
+  var received: [Capture.ReadingResult] = []
   let image = try ocrSample("Hello World")
   let beforeSelection = board.changeCount
   board.clearContents()
   board.setString("changed during selection", forType: .string)
-  session.scan(image, qr: false, board: board, original: beforeSelection) { note = $0 }
+  session.scan(image, qr: false, board: board, original: beforeSelection) { received.append($0) }
   await session.task?.value
-  #expect(note.contains("未覆盖") && board.string(forType: .string) == "changed during selection")
-  note = ""
-  session.scan(image, qr: false, board: board) { note = $0 }
+  #expect(board.string(forType: .string) == "changed during selection")
+  session.scan(image, qr: false, board: board) { received.append($0) }
   board.clearContents()
   board.setString("new", forType: .string)
   let count = board.changeCount
   await session.task?.value
-  #expect(note.contains("未覆盖"))
   #expect(!session.active && board.changeCount == count)
+  #expect(received.count == 2)
+  for outcome in received {
+    guard case .pending(let text, let message) = outcome else {
+      Issue.record("剪贴板已变更，识别结果应等待用户确认")
+      continue
+    }
+    #expect(message.contains("未覆盖") && text.contains("Hello"))
+  }
   session.scan(image, qr: false, board: board) { _ in Issue.record("late result") }
   let old = session.task
   session.close()
@@ -281,4 +287,31 @@ private func ocrSample(_ text: String) throws -> CGImage {
   _ = try await view.stillTask?.value
   #expect(calls == 2)
   view.discardStill()
+}
+
+@MainActor @Test func screenReadingRetriesBlankAreasWithoutChangingTheClipboard() async throws {
+  let board = NSPasteboard.withUniqueName()
+  defer { board.releaseGlobally() }
+  let session = ReadingSession()
+  let blank = try ocrSample("")
+  let stamp = try #require(Clip.writePlain("已有内容", to: board))
+  var results: [Capture.ReadingResult] = []
+  for qr in [false, true] {
+    session.scan(blank, qr: qr, board: board) { results.append($0) }
+    await session.task?.value
+    #expect(!session.active && session.rows.isEmpty && board.changeCount == stamp)
+  }
+  #expect(results.count == 2)
+  for (index, outcome) in results.enumerated() {
+    guard case .retry(let reason) = outcome else {
+      Issue.record("空白选区不应产生复制结果")
+      continue
+    }
+    #expect(reason.contains(index == 0 ? "文字" : "二维码"))
+  }
+  let image = try ocrSample("Hello World")
+  session.scan(image, qr: false, board: board) { results.append($0) }
+  await session.task?.value
+  #expect(results.last == .copied)
+  #expect(board.string(forType: .string)?.contains("Hello") == true)
 }

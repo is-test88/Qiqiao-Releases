@@ -136,32 +136,59 @@ struct StudioScale: View {
 struct CycleStyleChooser: View {
   @Binding var style: CycleStyle
   let apps: Bool
+  @State private var selection = 1
+  @FocusState private var focused: Bool
+  @Environment(\.clayQuiet) private var quiet
+  @Environment(\.accessibilityReduceMotion) private var reduce
+
+  private static let samples = [
+    (icon: "folder.fill", name: "访达", title: "下载", color: Color.blue),
+    (icon: "safari.fill", name: "浏览器", title: "旅行手记", color: Color.teal),
+    (icon: "calendar", name: "日历", title: "星期六", color: Color.red),
+  ]
+  private func step(_ delta: Int) {
+    let count = Self.samples.count
+    selection = (selection + delta + count) % count
+  }
 
   var body: some View {
     HStack(spacing: 20) {
-      HStack(spacing: 8) {
-        ForEach(0..<3) { i in
-          HStack(spacing: 6) {
-            if style != .title {
-              Image(systemName: ["folder.fill", "safari.fill", "calendar"][i])
-                .font(.system(size: style == .icon ? 23 : 16))
-            }
-            if style != .icon {
-              VStack(alignment: .leading, spacing: 5) {
-                Capsule().frame(width: style == .detail ? 38 : 56, height: 4)
-                if style == .detail { Capsule().opacity(0.46).frame(width: 24, height: 3) }
-              }
-            }
-          }.padding(.horizontal, 8).frame(height: 40)
-            .foregroundStyle(i == 1 ? Color.studioAccent : Color.studioDetail)
-            .background { if i == 1 { StudioGlass(surface: .selection) } }
+      HStack(spacing: 0) {
+        ForEach(Self.samples.indices, id: \.self) { i in
+          Button {
+            selection = i
+            focused = true
+          } label: {
+            example(i).frame(maxWidth: .infinity).frame(height: 48).contentShape(Rectangle())
+          }.buttonStyle(.plain).focusable(false)
         }
-      }.frame(maxWidth: .infinity).frame(height: 64)
-        .background(Color.studioPanel, in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.studioLine))
-        .accessibilityHidden(true)
+      }
+      .background {
+        GeometryReader { frame in
+          let width = frame.size.width / CGFloat(Self.samples.count)
+          StudioGlass(surface: .selection)
+            .frame(width: width, height: 48)
+            .offset(x: width * CGFloat(selection))
+            .animation(reduce || quiet ? nil : .snappy(duration: 0.21), value: selection)
+        }.allowsHitTesting(false)
+      }
+      .padding(7)
+      .background(Color.studioPanel, in: RoundedRectangle(cornerRadius: 14))
+      .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.studioLine).allowsHitTesting(false))
+      .focusable().focused($focused)
+      .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
+        guard press.modifiers.intersection([.command, .option, .shift, .control]).isEmpty else { return .ignored }
+        step(press.key == .rightArrow ? 1 : -1)
+        return .handled
+      }
+      .accessibilityElement(children: .ignore).accessibilityLabel("切换器预览")
+      .accessibilityValue(apps ? Self.samples[selection].name : Self.samples[selection].title)
+      .accessibilityHint("仅切换示例，不会打开应用")
+      .accessibilityAdjustableAction { step($0 == .increment ? 1 : -1) }
+      .help("点按或用左右方向键试切换，不会离开七巧")
       VStack(alignment: .leading, spacing: 8) {
-        Text("切换器样式 · 示意").font(.callout).foregroundStyle(Color.studioDetail)
+        Text(focused ? "切换器样式 · ← → 试切换" : "切换器样式 · 点按左侧试切换")
+          .font(.callout).foregroundStyle(Color.studioDetail)
         Picker("切换器样式", selection: $style) {
           Text("完整列表").tag(CycleStyle.detail)
           Text(apps ? "仅应用名" : "仅标题").tag(CycleStyle.title)
@@ -169,5 +196,26 @@ struct CycleStyleChooser: View {
         }.pickerStyle(.segmented).labelsHidden().frame(width: 242)
       }
     }
+  }
+
+  private func example(_ i: Int) -> some View {
+    let sample = Self.samples[i]
+    let selected = selection == i
+    return HStack(spacing: 5) {
+      if style != .title {
+        Image(systemName: sample.icon)
+          .foregroundStyle(selected ? Color.studioAccent : sample.color)
+          .font(.system(size: style == .icon ? 23 : 16, weight: .medium))
+      }
+      if style != .icon {
+        VStack(alignment: .leading, spacing: 2) {
+          Text(style == .title && !apps ? sample.title : sample.name)
+            .font(.system(size: 12, weight: selected ? .semibold : .medium))
+          if style == .detail && !apps {
+            Text(sample.title).font(.system(size: 10.5)).foregroundStyle(Color.studioDetail)
+          }
+        }.foregroundStyle(selected ? Color.studioAccent : Color.studioInk)
+      }
+    }.lineLimit(1)
   }
 }

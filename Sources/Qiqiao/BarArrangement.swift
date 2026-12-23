@@ -60,6 +60,7 @@ struct BarArrangement: View {
   @State private var chips: [UUID: CGRect] = [:]
   @State private var drag: Drag?
   @State private var choosing: UUID?
+  @State private var edited: UUID?
   private struct Drag {
     let id: UUID
     let location: CGPoint
@@ -209,8 +210,14 @@ struct BarArrangement: View {
         }
         HStack {
           if c.loading { ProgressView().controlSize(.small) }
-          Text(c.trusted ? "拖动或点按应用换组，系统图标除外" : "拖动或点按应用即可换组")
-            .font(.callout).foregroundStyle(Color.studioDetail)
+          if let edited, c.barLibrary.revision == edited, c.barLibrary.canUndo {
+            Button("撤销换组或排序", systemImage: "arrow.uturn.backward") { model.undoBarEdit(edited) }
+              .disabled(c.loading || model.divider.arranging || c.choosingBarFile)
+              .panelHint("撤销刚才的分组更改")
+          } else {
+            Text(c.trusted ? "拖动或点按应用换组，系统图标除外" : "拖动或点按应用即可换组")
+              .font(.callout).foregroundStyle(Color.studioDetail)
+          }
           Spacer()
           Button("找回图标", systemImage: "magnifyingglass") { model.runFromPreferences(.findBar) }
             .panelHint("按名称查找菜单栏图标，不更改分组")
@@ -225,8 +232,18 @@ struct BarArrangement: View {
           if let marker = drag.insertion?.marker {
             insertionLine.position(marker)
           }
-          Text(row.name).lineLimit(1).padding(7).background(.regularMaterial, in: Capsule())
-            .position(x: drag.location.x, y: drag.location.y - (BarRules.isOwner(row.bundle) ? 0 : 39))
+          HStack(spacing: 5) {
+            Text(row.name).lineLimit(1).frame(maxWidth: 92).fixedSize(horizontal: false, vertical: true)
+            if let slot = drag.insertion {
+              Image(systemName: "arrow.right").font(.caption)
+              Text(slot.section.rawValue).fontWeight(.semibold).foregroundStyle(Color.studioAccent)
+            } else {
+              Text(BarRules.isOwner(row.bundle) ? "仅限本行" : "松开取消").foregroundStyle(Color.studioDetail)
+            }
+          }.font(.callout).padding(.horizontal, 10).padding(.vertical, 7).fixedSize()
+            .background(.regularMaterial, in: Capsule())
+            .position(x: min(max(112, drag.location.x), max(112, (lanes[.always]?.maxX ?? 540) - 110)),
+                      y: drag.location.y - 39)
             .allowsHitTesting(false).accessibilityHidden(true)
         }
       }
@@ -333,7 +350,8 @@ struct BarArrangement: View {
         systemImage: section == .always
           ? "pin" : section == .ordinary ? "chevron.left.2" : "eye.slash"
       )
-      .font(.system(size: 13, weight: .medium)).foregroundStyle(Color.studioDetail)
+      .font(.system(size: 13, weight: .medium))
+      .foregroundStyle(drag?.insertion?.section == section ? Color.studioAccent : Color.studioDetail)
       .frame(width: 94, alignment: .leading)
       .overlay(alignment: .trailing) { Divider().frame(height: 22).accessibilityHidden(true) }
       .accessibilityValue("\(rows.count) 个应用")
@@ -342,7 +360,7 @@ struct BarArrangement: View {
           insertionLine
           Text("松开放入").foregroundStyle(Color.studioAccent)
         } else {
-          Text(c.loading ? "正在查找…" : "暂无应用").foregroundStyle(Color.studioDetail)
+          Text(c.loading ? "正在查找…" : "把应用拖到这里").foregroundStyle(Color.studioDetail)
         }
         Spacer()
       } else {
@@ -353,7 +371,8 @@ struct BarArrangement: View {
               let fixed = row.bundle.lowercased().hasPrefix("com.apple.")
               let count = grouped[row.bundle.lowercased()]?.count ?? 1
               let choices = BarEntryChoices(model: model, row: row,
-                filter: Binding(get: { c.barQuery }, set: { c.barQuery = $0 }), allowRemoval: true)
+                filter: Binding(get: { c.barQuery }, set: { c.barQuery = $0 }), allowRemoval: true,
+                didEdit: { edited = $0 })
               Group {
                 HStack(spacing: 4) {
                   if own {
@@ -458,8 +477,15 @@ struct BarArrangement: View {
       }
     }.padding(.horizontal, 12).frame(height: 58)
       .background(
-        Color.studioDetail.opacity(0.065), in: RoundedRectangle(cornerRadius: 9)
+        drag?.insertion?.section == section ? Color.foldOrange.opacity(0.11) : Color.studioDetail.opacity(0.065),
+        in: RoundedRectangle(cornerRadius: 9)
       )
+      .overlay {
+        if drag?.insertion?.section == section {
+          RoundedRectangle(cornerRadius: 9).strokeBorder(Color.studioAccent, lineWidth: 1.4)
+            .allowsHitTesting(false)
+        }
+      }
       .contentShape(Rectangle())
       .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("bar-lanes")) } action: {
         lanes[section] = $0

@@ -42,9 +42,9 @@ import Testing
   do {
     try await ShotCountdown.run(
       seconds: 3,
-      show: { value, cancel in
+      show: { value, choose in
         values.append(value)
-        click = cancel
+        click = { choose(.cancel) }
       },
       hide: {
         hidden += 1
@@ -91,4 +91,49 @@ import Testing
     Issue.record("计时异常被忽略")
   } catch { #expect(error is TimerError) }
   #expect(hidden == 1)
+}
+
+@MainActor @Test func earlyShutterStillClearsThePanelAndHonorsOuterCancellation() async throws {
+  var ticks: [Int] = []
+  var hidden = false
+  var cleared = false
+  try await ShotCountdown.run(
+    seconds: 10,
+    show: { remaining, choose in
+      ticks.append(remaining)
+      if remaining == 8 {
+        choose(.capture)
+        choose(.cancel)
+      }
+    }, hide: { hidden = true },
+    sleep: { duration in
+      if duration == .milliseconds(100) {
+        #expect(hidden)
+        cleared = true
+      }
+      try Task.checkCancellation()
+    })
+  #expect(ticks == [10, 9, 8])
+  #expect(cleared)
+
+  var hides = 0
+  let task = Task { @MainActor in
+    try await ShotCountdown.run(
+      seconds: 3, show: { _, choose in
+        choose(.capture)
+        withUnsafeCurrentTask { $0?.cancel() }
+      }, hide: { hides += 1 }, sleep: { _ in try Task.checkCancellation() })
+  }
+  await #expect(throws: CancellationError.self) { try await task.value }
+  #expect(hides == 1)
+}
+
+@MainActor @Test func cancelIsFinalEvenIfTheShutterIsClickedAgain() async {
+  await #expect(throws: CancellationError.self) {
+    try await ShotCountdown.run(
+      seconds: 5, show: { _, choose in
+        choose(.cancel)
+        choose(.capture)
+      }, hide: {}, sleep: { _ in try Task.checkCancellation() })
+  }
 }

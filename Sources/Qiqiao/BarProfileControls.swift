@@ -2,6 +2,14 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 extension Catalog {
+  // Moving a scanned icon only changes group membership and order. A
+  // rescan would discard the existing targets (and the next drag's anchors).
+  func applyArrangement(_ next: BarRules) {
+    applyRules(next)
+    rules = next
+    section = .always
+  }
+
   func reloadLayout(section destination: BarSection? = nil) {
     let next = barLibrary.layouts.selected?.rules ?? BarRules()
     applyRules(next)
@@ -164,6 +172,7 @@ struct BarEntryChoices: View {
   let row: Target
   @Binding var filter: String
   var allowRemoval = false
+  var didEdit: ((UUID) -> Void)?
   func edit(_ destination: BarSection, revision: UUID, _ transform: (BarRules) throws -> BarRules) {
     let c = model.catalog
     guard destination == .always || !BarRules.isOwner(row.bundle) else { return }
@@ -186,14 +195,11 @@ struct BarEntryChoices: View {
         return
       }
       if model.configuring {
-        // Grouping changes membership, not the identity of the scanned AX items.
-        // Keep the live rows and glyphs stable for the next drag.
-        c.applyRules(rules)
-        c.rules = rules
-        c.section = .always
+        c.applyArrangement(rules)
       } else {
         c.reloadLayout(section: destination)
       }
+      didEdit?(c.barLibrary.revision)
       model.arrangeStatusItems()
       filter = ""
     } catch { model.say("分组过大或名称无效，已保留原方案") }
@@ -217,6 +223,22 @@ struct BarEntryChoices: View {
         edit(.always, revision: revision) { $0.removing(bundle: bundle) }
       }
     }
+  }
+}
+
+extension Model {
+  /// A button left on screen must never undo a newer edit from another menu.
+  func undoBarEdit(_ revision: UUID) {
+    guard configuring, tab == .bar, query.isEmpty, catalog.isBar, !catalog.loading,
+      !catalog.barStorage.blocksList, !catalog.choosingBarFile, !divider.arranging,
+      catalog.collectionPlan == nil, catalog.barLibrary.canUndo, catalog.barLibrary.revision == revision,
+      catalog.barLibrary.layouts.selected?.rules == catalog.rules else {
+      say("分组已变化或正在处理，请重新选择")
+      return
+    }
+    catalog.barLibrary.undo()
+    catalog.applyArrangement(catalog.barLibrary.layouts.selected?.rules ?? BarRules())
+    arrangeStatusItems()
   }
 }
 

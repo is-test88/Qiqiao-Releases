@@ -519,30 +519,66 @@ if(lightbox&&lbImg){
  lightbox.addEventListener('click',e=>{if(e.target===lightbox)lightbox.close()})
 }
 
-/* 8. Post-Download "Golden 10 Seconds" Drawer + 1-Click SHA Copy + Non-Mac Helper */
+/* 8. A link click tells us the requested format, not whether the transfer succeeded. */
 const dlDrawer=qs('.dl-drawer')
+let lastDownload
 all('[data-dl]').forEach(link=>{
  link.addEventListener('click',()=>{
-  if(dlDrawer)dlDrawer.hidden=false
+  if(!dlDrawer)return
+  lastDownload=link
+  const format=link.dataset.dl
+  dlDrawer.querySelector('[data-open-package]').textContent=format==='zip'?'解压 ZIP':'打开 DMG'
+  dlDrawer.querySelectorAll('[data-format]').forEach(btn=>{btn.hidden=btn.dataset.format!==format})
+  dlDrawer.querySelector('.copy-fallback')?.remove()
+  dlDrawer.hidden=false
  })
 })
-all('[data-dl-close]').forEach(btn=>{
- btn.addEventListener('click',()=>{if(dlDrawer)dlDrawer.hidden=true})
+function closeDownload(){
+ if(!dlDrawer||dlDrawer.hidden)return
+ const restore=dlDrawer.contains(document.activeElement)
+ dlDrawer.hidden=true
+ if(restore)lastDownload?.focus({preventScroll:true})
+}
+all('[data-dl-close]').forEach(btn=>btn.addEventListener('click',closeDownload))
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'&&!e.defaultPrevented&&!qs('dialog[open]'))closeDownload()
 })
 
-function copyText(text,btn,okLabel){
- const prev=btn.textContent
- navigator.clipboard?.writeText(text).then(()=>{
+// Keep a selectable copy when the browser cannot write to the clipboard.
+const copyAttempts=new WeakMap()
+async function copyText(text,btn,okLabel){
+ const prev=copyAttempts.get(btn)
+ const attempt={label:prev?.label??btn.textContent}
+ copyAttempts.set(btn,attempt)
+ btn.parentElement.querySelector('.copy-fallback')?.remove()
+ try{
+  await navigator.clipboard.writeText(text)
+  if(copyAttempts.get(btn)!==attempt)return
   btn.textContent=okLabel
-  setTimeout(()=>{btn.textContent=prev},2200)
- }).catch(()=>{})
+ }catch{
+  if(copyAttempts.get(btn)!==attempt||btn.closest('[hidden]'))return
+  btn.textContent='请手动复制'
+  const field=document.createElement('input')
+  field.className='copy-fallback'
+  field.readOnly=true
+  field.value=text
+  field.setAttribute('aria-label','请手动复制'+(btn.dataset.sha?'校验命令':'官网链接'))
+  btn.after(field)
+  field.select()
+ }
+ setTimeout(()=>{
+  if(copyAttempts.get(btn)===attempt){
+   btn.textContent=attempt.label
+   copyAttempts.delete(btn)
+  }
+ },2200)
 }
 
 all('[data-copy-verify]').forEach(btn=>{
  btn.addEventListener('click',()=>{
   const file=btn.dataset.copyVerify
   const sha=btn.dataset.sha
-  const cmd='shasum -a 256 ~/Downloads/'+file+' | grep -q '+sha+' && echo "✅ 校验通过" || echo "❌ 校验不一致"'
+  const cmd='(cd ~/Downloads && echo "'+sha+'  '+file+'" | shasum -a 256 -c -)'
   copyText(cmd,btn,'✓ 已复制命令')
  })
 })
@@ -554,31 +590,20 @@ qs('[data-copy-url]')?.addEventListener('click',e=>{
  copyText(location.origin+location.pathname,e.currentTarget,'✓ 链接已复制')
 })
 
-/* 9. Finale Star Constellation Card (GitHub & Gitee) */
+/* 9. Keep the burst local. Only the repository can confirm a Star. */
 const starCard=qs('[data-star-card]')
 const starThanks=qs('[data-star-thanks]')
 if(starCard){
- const markStarred=(platform,burst)=>{
-  starCard.dataset.starred='true'
-  if(starThanks){
-   starThanks.textContent=platform==='gitee'
-    ?'✦ 收到你的 Gitee 星光啦！感谢你替这只小鸟照亮了一段夜路。'
-    :'✦ 收到你的 GitHub 星光啦！感谢你替这只小鸟照亮了一段夜路。'
-  }
-  if(burst){
-   starCard.dataset.burst='false'
-   void starCard.offsetWidth
-   starCard.dataset.burst='true'
-  }
-  try{localStorage.setItem('qiqiao-starred',platform||'github')}catch{}
- }
- try{
-  const prev=localStorage.getItem('qiqiao-starred')
-  if(prev)markStarred(prev,false)
- }catch{}
  all('[data-star-link]').forEach(link=>{
   link.addEventListener('mouseenter',()=>{starCard.dataset.hovering='true'})
   link.addEventListener('mouseleave',()=>{starCard.dataset.hovering='false'})
-  link.addEventListener('click',()=>markStarred(link.dataset.starLink,true))
+  link.addEventListener('click',()=>{
+   const site=link.dataset.starLink==='gitee'?'Gitee':'GitHub'
+   if(starThanks)starThanks.textContent='在 '+site+' 仓库里点一下 Star，就能给小鸟添一颗星。'
+   starCard.dataset.visited='true'
+   starCard.dataset.burst='false'
+   void starCard.offsetWidth
+   starCard.dataset.burst='true'
+  })
  })
 }

@@ -1,14 +1,12 @@
-[![七巧，灵感来了，别停。点击下载 48 秒音乐短片（1080p，60 帧）](assets/pulse.jpg)](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.0-309/Qiqiao.mp4)
+[![七巧 · Mac 效率工具七合一。一个就够了。点击访问七巧官网](assets/seven-tools.png)](https://qiqiao-azx.pages.dev/)
 
-# 七巧
+# 七巧｜一个就够了。
 
-**七件工具，一个入口。**
+**[下载七巧 1.0.9 DMG](https://qiqiao-azx.pages.dev/updates/350/Qiqiao-1.0.9-universal.dmg)** / [首次安装图解](#install-help) / [ZIP](https://qiqiao-azx.pages.dev/updates/350/Qiqiao-1.0.9-universal.zip) / [下载《别停》高清版 / 1080p / 60 帧](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.0-309/Qiqiao.mp4) / [轻量版 / 720p](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.0-309/Qiqiao-720p.mp4) / [动图速览](assets/overview.gif?v=pulse)
 
-**[下载七巧 1.0.8 DMG](https://qiqiao-azx.pages.dev/updates/349/Qiqiao-1.0.8-universal.dmg)** / [首次安装图解](#install-help) / [ZIP](https://qiqiao-azx.pages.dev/updates/349/Qiqiao-1.0.8-universal.zip) / [下载《别停》高清版 / 1080p / 60 帧](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.0-309/Qiqiao.mp4) / [轻量版 / 720p](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.0-309/Qiqiao-720p.mp4) / [动图速览](assets/overview.gif?v=pulse)
+滚动截长图，找回复制过的文字，按标题切换窗口。发邮件时，拖着文件晃一晃，把散在几个文件夹里的附件放上暂存架，最后一起拖进邮件。
 
-一张海报，两份附件，五扇窗口。你只是想约朋友去海边。
-
-菜单栏里有只叫七巧的小鸟，带着七件 Mac 工具。框出集合点，晃出暂存架，切回刚才的窗口。写到一半的通知，接着写。
+七巧把七件常用的 Mac 工具放进一个菜单栏图标，免费开源。截图识字和剪贴板搜索都在本机完成。在七巧主窗口按 **⌘K** 搜「刚才复制的」或「下载时不睡眠」，也可以输入 **⇧⌘V** 查这组按键在七巧里的用途。
 
 [截图取色](#tool-1) / [暂存架](#tool-2) / [窗口切换](#tool-3) / [剪贴板](#tool-4) / [菜单栏](#tool-5) / [鼠标增强](#tool-6) / [保持唤醒](#tool-7)
 
@@ -28,7 +26,9 @@
 
 也能从图里提取文字、取色。长截图可以从页面中间开始，向上、向下滚动，七巧自动拼接。选区中心放在要滚动的窗口里，点工具栏上的上箭头或下箭头可自动滚动，再点一次切回手动。
 
-点「复制」后，七巧会等页面停稳再拼好末段。如果提示「未接上」，点「继续」并往回滚到已经截过的内容。只需要已截到的部分时，点「复制部分」。
+长截图点「复制」后，七巧会等页面停稳再拼好末段。如果提示「未接上」，点「继续」并往回滚到已经截过的内容。只需要已截到的部分时，点「复制部分」。
+
+用延时截图拍菜单时，准备好就点「现在截」。识别文字或取色期间又复制了别的内容？七巧会保留新内容，等你决定是否复制识别结果。
 
 截图里有邮箱、手机号等信息时，点「查找遮挡」。在原图上点击编号，或在右侧勾选要遮住的区域。确认后一次添加实色遮挡，按 **⌘Z** 可整批撤销。发图前请再核对一遍，漏掉的地方可以手动遮住。
 
@@ -45,6 +45,8 @@
 **拖着文件轻晃指针**，把海报放在浮出来的暂存架上，松手。再去拿路线图。等邮件写好，两份附件一起拖进去。
 
 ![把海报和路线图暂存在一起，再一次拖入新邮件](assets/shelf.gif?v=pulse)
+
+要列一份附件清单？选中这几份文件，点「操作」里的「复制名称清单」。每行一个文件名，带扩展名，不带本机路径。
 
 清空架子，原文件还在原处。几张图片也能拼成长图或导出 PDF。
 
@@ -81,6 +83,8 @@
 ![在剪贴板历史中双击集合时间，把文字贴回通知](assets/paste.gif?v=pulse)
 
 在卡片上滚动鼠标滚轮就能左右浏览。空格预览，常用内容可以加星、分组。按 **⇧⌘C** 进入连续粘贴，依次选择卡片，点「开始连续粘贴」。在目标应用里每按一次 **⌘V** 粘贴一条，浮窗会标出当前条目和剩余数量。
+
+在星标或分组里没找到时，可以带着关键词去全部历史里找。暂停记录时，仍能手动拖入一条，自动记录会继续暂停。
 
 右键点击卡片可选「粘贴」或「粘贴为文本」。后者只影响本次粘贴，历史记录保持不变。
 
@@ -144,13 +148,15 @@
 
 ## 开始使用
 
-[七巧官网](https://qiqiao-azx.pages.dev/) / [1.0.8 正式版（构建 349）发布说明](https://qiqiao-azx.pages.dev/updates/349/release.txt) / [GitHub 仓库](https://github.com/is-test88/Qiqiao-Releases) / [Gitee 仓库](https://gitee.com/fantasy0114/Qiqiao-Releases)
+[七巧官网](https://qiqiao-azx.pages.dev/) / [1.0.9 正式版（构建 350）发布说明](https://qiqiao-azx.pages.dev/updates/350/release.txt) / [GitHub 仓库](https://github.com/is-test88/Qiqiao-Releases) / [Gitee 仓库](https://gitee.com/fantasy0114/Qiqiao-Releases)
 
 ![把七巧拖到应用程序](assets/installer.png)
 
-**检查更新**　构建 310 及更早版本仍使用旧站。如果没有检测到新版，请从[新官网](https://qiqiao-azx.pages.dev/#download)下载，退出七巧后再替换。从七巧菜单打开「软件更新」，点「检查更新」。构建 310 起，安装包按系统地区优先从 Gitee 或 GitHub 下载，失败时自动切换线路。自动检查只提醒，下载由你决定。若提示无法确认签名一致，请核对来源和 SHA-256。点「保存到下载」后，再退出七巧并手动替换。构建 298 请在退出前先将新版复制到「下载」。旧版若无法连接 GitHub，可先[直接下载 ZIP](https://qiqiao-azx.pages.dev/updates/349/Qiqiao-1.0.8-universal.zip)。
+**藏在左上角的七巧板**　点一下七巧主窗口左上角的小鸟，按左右方向键翻看七种拼法。想把小船、游鱼或小猫放进自己的文稿？点复制按钮，就能带走一张透明贴纸。
 
-**签名与安装**　七巧未经 Apple Developer ID 签名或公证，macOS 可能阻止首次打开。构建 344 采用固定自签名证书。从旧版切换时，可能需要在「隐私与安全性」中重新授权一次。你可以从下方源码自行构建。请保留系统安全设置。
+**检查更新**　构建 310 及更早版本仍使用旧站。如果没有检测到新版，请从[新官网](https://qiqiao-azx.pages.dev/#download)下载，退出七巧后再替换。从七巧菜单打开「软件更新」，点「检查更新」。构建 310 起，安装包按系统地区优先从 Gitee 或 GitHub 下载，失败时自动切换线路。自动检查只提醒，下载由你决定。若提示无法确认签名一致，请核对来源和 SHA-256。点「保存到下载」后，再退出七巧并手动替换。构建 298 请在退出前先将新版复制到「下载」。旧版若无法连接 GitHub，可先[直接下载 ZIP](https://qiqiao-azx.pages.dev/updates/350/Qiqiao-1.0.9-universal.zip)。
+
+**签名与安装**　七巧未经 Apple Developer ID 签名或公证，macOS 可能阻止首次打开。当前版本使用固定自签名证书。从旧版切换时，可能需要在「隐私与安全性」中重新授权一次。你可以从下方源码自行构建。请保留系统安全设置。
 
 **首次运行**　公开版使用独立的应用标识，不会自动读取开发版的数据。已有内部版本的用户请先导出剪贴板备份，退出旧版，再打开新版导入。暂存架请先保存需要的文件和内容。
 
@@ -183,7 +189,7 @@
 
 ### 第一次使用，怎样开启权限？
 
-首次正常启动时，如果还有权限未开启，七巧会显示「欢迎使用七巧」。两项权限可以按需开启，也可以选「稍后设置」。
+欢迎页可以选「先试试暂存架」。暂存文件和保持唤醒都能先用，等要截图或切换窗口时再开对应权限。两项权限都开启后，点「开始使用」。
 
 ![七巧首次使用引导](assets/first-use.png)
 
@@ -203,7 +209,7 @@
 <details>
 <summary><strong>装好后，先从哪儿开始？</strong></summary>
 
-右键点击菜单栏里的七巧小鸟，打开「七巧设置」。按 **⌘K** 搜索功能，支持中文和拼音首字母。用 **↑ ↓** 选中结果，按 **回车** 打开。按 **Esc** 返回搜索结果，再按一次清空搜索。
+右键点击菜单栏里的七巧小鸟，打开「七巧设置」。在七巧主窗口按 **⌘K** 搜索功能，支持中文和拼音首字母。用 **↑ ↓** 选中结果，按 **回车** 打开。按 **Esc** 返回搜索结果，再按一次清空搜索。
 
 全局快捷键可以调整，实际生效情况取决于系统授权和快捷键占用。拖着文件轻晃指针就能叫出暂存架，也可以到「暂存架」里新建空架。
 
@@ -267,15 +273,15 @@ python3 -B scripts/package-release.py --local dist/七巧.app
 如需生成带纸飞机背景的 DMG，请在独立 Python 环境安装 `dmgbuild==2.0.0`，在仓库根目录执行以下命令。官方打包时省略 `-D local=1`。
 
 ```sh
-dmgbuild -D local=1 -s scripts/dmg-settings.py "七巧 1.0.8" dist/Qiqiao-1.0.8-universal.dmg
+dmgbuild -D local=1 -s scripts/dmg-settings.py "七巧 1.0.9" dist/Qiqiao-1.0.9-universal.dmg
 ```
 
 下载 DMG 或 ZIP 和对应的 `.sha256` 文件，放在同一目录下，可以用以下命令核对文件完整性。
 
 ```sh
-shasum -a 256 -c Qiqiao-1.0.8-universal.dmg.sha256
+shasum -a 256 -c Qiqiao-1.0.9-universal.dmg.sha256
 # 如果下载的是 ZIP，改用下面一行
-shasum -a 256 -c Qiqiao-1.0.8-universal.zip.sha256
+shasum -a 256 -c Qiqiao-1.0.9-universal.zip.sha256
 ```
 
 ## 许可、致谢与隐私

@@ -81,12 +81,7 @@ struct PasteQueue {
 }
 extension Model {
   func copyForPaste(_ item: Clip, format: PasteFormat = .automatic) -> Int? {
-    #if PREVIEW_FIXTURES
-      let board = fixtureCopyBoard ?? NSPasteboard.general
-    #else
-      let board = NSPasteboard.general
-    #endif
-    return writeForPaste(item, format: format, to: board)
+    writeForPaste(item, format: format, to: copyDestination)
   }
 
   func writeForPaste(_ item: Clip, format: PasteFormat, to board: NSPasteboard, promote: Bool = true) -> Int? {

@@ -350,6 +350,23 @@ struct ShelfMenuRequest {
     return true
   }
 
+  /// A name list can be pasted into a message without exposing folder paths.
+  /// Keep duplicates in shelf order. Never substitute a scratch UUID for text.
+  @MainActor func copyNames(in model: Model, pending: Bool) {
+    guard validate(in: model, pending: pending) else { return }
+    guard files.allSatisfy({ $0.isFileURL && model.shelf.accesses[$0]?.content == nil }) else {
+      model.say("请选择文件或文件夹，再复制名称")
+      return
+    }
+    let names = files.map {
+      $0.lastPathComponent.components(separatedBy: .newlines).joined(separator: " ")
+    }
+    guard let version = Clip.writePlain(names.joined(separator: "\n"), to: model.shelfActionRunner.services.board())
+    else { model.say("未能复制名称，请重试"); return }
+    model.markCopy(version: version)
+    model.say(names.count == 1 ? "已复制文件名" : "已复制 \(names.count) 个名称，每行一个")
+  }
+
   @MainActor func startReading(in model: Model, pending: Bool) {
     guard validate(in: model, pending: pending) else { return }
     model.reading.begin(files, shelf: model.shelf)
@@ -504,6 +521,16 @@ struct ShelfBrowser: View {
       } label: {
         Label(action.title, systemImage: model.shelfActions.symbol(action))
       }.disabled(urls.isEmpty || pending)
+      if action == .paths, !urls.isEmpty, urls.allSatisfy({ model.shelf.accesses[$0]?.content == nil }) {
+        let request = ShelfMenuRequest(model: model, origin: origin, selection: Set(urls))
+        Button {
+          request.copyNames(in: model, pending: pending)
+        } label: {
+          Label(urls.count == 1 ? "复制文件名" : "复制名称清单", systemImage: "list.bullet.clipboard")
+        }.disabled(pending)
+          .help("按架上顺序每行一个名称，保留扩展名，不含所在文件夹路径")
+          .accessibilityHint("只复制名称，按架上顺序每行一项")
+      }
       if action == .duplicate, let shortcut = model.shelfActionRunner.shortcut {
         Button {
           run(.duplicate, urls, outputID: shortcut.id)

@@ -137,3 +137,33 @@ import Testing
     }
   }
 }
+
+@MainActor @Test func shelfNameListKeepsOrderAndDuplicatesButNeverCopiesDirectories() async throws {
+  try await withTextCopy { model, board, file in
+    model.select(.shelf)
+    let root = file.deletingLastPathComponent()
+    let copy = root.appendingPathComponent("另一份/文件.txt")
+    let note = root.appendingPathComponent("两行\n备注.md")
+    model.shelf = Shelf(urls: [file, note, copy])
+    let origin = model.deck.selected
+    let request = ShelfMenuRequest(model: model, origin: origin, selection: [copy, file, note])
+    request.copyNames(in: model, pending: false)
+    #expect(board.string(forType: .string) == "文件.txt\n两行 备注.md\n文件.txt")
+    #expect(board.data(forType: .fileURL) == nil)
+    #expect(model.shelf.urls == [file, note, copy])
+    #expect(model.note == "已复制 3 个名称，每行一个")
+    let written = board.changeCount
+    model.shelf.urls.reverse()
+    request.copyNames(in: model, pending: false)
+    #expect(board.changeCount == written)
+    let fresh = ShelfMenuRequest(model: model, origin: origin, selection: [copy])
+    fresh.copyNames(in: model, pending: true)
+    #expect(board.changeCount == written)
+    let content = try ShelfAccess.materialize(.text("仅本次"))
+    model.shelf = Shelf(urls: [file, content.url], accesses: [content.url: content.access])
+    let mixed = ShelfMenuRequest(model: model, origin: origin, selection: [])
+    mixed.copyNames(in: model, pending: false)
+    #expect(board.changeCount == written)
+    #expect(!model.note.hasPrefix("已复制"))
+  }
+}

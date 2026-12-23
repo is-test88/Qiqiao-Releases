@@ -31,6 +31,20 @@ func interactionBenchmarkSearch() async throws {
   }
   timings.report("feature.typing")
   #expect(total > 0)
+  let keys = Shortcut(reserved: { [] }, registerQuickKey: { _, _, _ in {} })
+  defer { keys.stop() }
+  try #require(keys.bind(.pasteList, .pasteMigration, persist: false) == nil)
+  let lookups = queries + ["⇧⌘V", "cmd + shift + v", "⌥ Tab", "窗口太多"]
+  timings = Latencies()
+  var matched = 0
+  for i in 0..<700 {
+    let start = ContinuousClock.now
+    let result = Feature.search(lookups[i % lookups.count], shortcuts: keys)
+    timings.record(start)
+    if result.first?.binding != nil { matched += 1 }
+  }
+  timings.report("feature.typingWithBindings")
+  #expect(matched == 150)
   timings = Latencies()
   let windows = (0..<120).map { i in
     Target(pid: pid_t(i % 5 + 1), name: "文稿 \(i % 5)", detail: "第\(i)期会议纪要与项目复盘", appOnly: false)

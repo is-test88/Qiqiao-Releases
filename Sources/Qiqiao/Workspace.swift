@@ -65,7 +65,7 @@ struct WorkspaceNavigation<Search: View>: View {
   var body: some View {
     VStack(spacing: 0) {
       HStack(spacing: 10) {
-        Bird().frame(width: 34, height: 34)
+        SidebarBird(model: model)
         Text("七巧").font(StudioTitle.font("七巧", size: 25)).tracking(0.8)
         Spacer(minLength: 0)
       }.padding(.horizontal, 8).frame(height: WorkspaceWindow.headerHeight)
@@ -88,7 +88,8 @@ struct WorkspaceNavigation<Search: View>: View {
               .overlay(alignment: .trailing) {
                 if tab == .awake && model.power.active {
                   Circle().fill(.green).frame(width: 7, height: 7)
-                    .padding(.trailing, 8).accessibilityLabel("正在唤醒")
+                    .padding(.trailing, 8).accessibilityLabel("正在唤醒，" + model.power.sessionSummary)
+                    .help(model.power.sessionSummary)
                 } else if tab == .paste && !active && model.clipEditor?.hasChanges == true {
                   Image(systemName: "pencil").font(.caption).padding(.trailing, 8)
                     .accessibilityLabel("有未完成的编辑").help("返回剪贴板继续编辑")

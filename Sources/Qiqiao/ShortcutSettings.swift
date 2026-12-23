@@ -3,7 +3,7 @@ import SwiftUI
 struct ShortcutSettings: View {
   let model: Model
   let back: () -> Void
-  private let initialFocus: QuickAction?
+  private let initialFocus: ShortcutRowID?
   @Environment(\.clayQuiet) private var quiet
   @State private var failure = ""
   @State private var action: QuickAction
@@ -11,12 +11,19 @@ struct ShortcutSettings: View {
   @State private var query = ""
   @State private var filter: ShortcutFilter = .all
   @FocusState private var searchFocused: Bool
-  init(model: Model, focus: QuickAction? = nil, back: @escaping () -> Void) {
+  init(model: Model, focus: ShortcutRowID? = nil, back: @escaping () -> Void) {
     self.model = model
     self.back = back
     self.initialFocus = focus
-    let initial = focus ?? model.shortcut.firstConflict ?? .pasteList
-    _action = State(initialValue: initial)
+    switch focus {
+    case .action(let item):
+      _action = State(initialValue: item)
+      _expanded = State(initialValue: item)
+    case .module(let module):
+      _action = State(initialValue: module.primaryAction)
+    default:
+      _action = State(initialValue: model.shortcut.firstConflict ?? .pasteList)
+    }
   }
   @State private var chord = QuickAction.panel.suggestion
 
@@ -165,10 +172,13 @@ struct ShortcutSettings: View {
       .buttonStyle(.bordered)
       .toggleStyle(.switch)
       .onAppear {
-        if let target = initialFocus {
-          if let group = ShortcutGroup.allCases.first(where: { $0.actions.contains(target) }) {
+        guard let target = initialFocus else { return }
+        if case .module(let module) = target {
+          if let group = ShortcutGroup.allCases.first(where: { $0.module == module }) {
             proxy.scrollTo(group, anchor: .top)
           }
+        } else {
+          proxy.scrollTo(target, anchor: .center)
         }
       }
     }
@@ -554,7 +564,7 @@ struct ShortcutSettings: View {
 
   private var filteredGroups: [FilteredSection] {
     let manager = model.shortcut
-    let tokens = SearchTokens(raw: normalizedQuery)
+    let tokens = ShortcutSearchTerms(raw: normalizedQuery)
     return ShortcutGroup.allCases.compactMap { group in
       let matchedActions = group.actions.filter { item in
         matchesFilter(item, manager: manager)
@@ -581,11 +591,13 @@ struct ShortcutSettings: View {
   }
 
   private func matchesQuery(
-    _ item: QuickAction, group: ShortcutGroup, tokens: SearchTokens, manager: Shortcut
+    _ item: QuickAction, group: ShortcutGroup, tokens: ShortcutSearchTerms, manager: Shortcut
   ) -> Bool {
     guard !tokens.isEmpty else { return true }
     let binding = manager.bindings[item]
     let conflict = manager.conflicts[item]
+    if let chord = tokens.chord { return chord == binding || chord == conflict }
+    if tokens.cycle != nil { return false }
     var haystack = [item.purpose, item.title, group.title].joined(separator: " ")
     if let binding { haystack += " " + binding.label + " 已启用" }
     if let conflict { haystack += " " + conflict.label + " 冲突" }
@@ -593,26 +605,34 @@ struct ShortcutSettings: View {
     return tokens.matches(haystack)
   }
 
-  private func matchesCycleTab(tokens: SearchTokens, manager: Shortcut) -> Bool {
+  private func matchesCycleTab(tokens: ShortcutSearchTerms, manager: Shortcut) -> Bool {
     switch filter {
     case .all: break
     case .enabled: guard manager.cycling else { return false }
     case .conflicts: guard manager.cycleConflict else { return false }
     }
     guard !tokens.isEmpty else { return true }
+    if let cycle = tokens.cycle { return cycle.letter == "TAB" }
+    if tokens.chord != nil { return false }
     var haystack = "窗口切换 循环切换窗口 ⌥ Tab Option Tab"
     if manager.cycleConflict { haystack += " 冲突" }
     if manager.cycling { haystack += " 已启用" } else { haystack += " 未设置 未启用" }
     return tokens.matches(haystack)
   }
 
-  private func matchesCycleGroups(tokens: SearchTokens, manager: Shortcut) -> Bool {
+  private func matchesCycleGroups(tokens: ShortcutSearchTerms, manager: Shortcut) -> Bool {
     switch filter {
     case .all: break
     case .enabled: guard manager.activeBindingCount > 0 else { return false }
     case .conflicts: guard !manager.bindingConflicts.isEmpty || manager.bindingsDamaged else { return false }
     }
     guard !tokens.isEmpty else { return true }
+    if let cycle = tokens.cycle {
+      guard manager.cycleBindings.contains(where: { $0.letter == cycle.letter }) else { return false }
+      let conflict = manager.bindingConflicts.contains(cycle.letter)
+      return filter == .all || (filter == .conflicts ? conflict : !conflict)
+    }
+    if tokens.chord != nil { return false }
     let letters = manager.cycleBindings.map { "⌥" + $0.letter }.joined(separator: " ")
     var haystack = "窗口切换 额外切换组合 切换组合 ⌥ 字母 " + letters
     if !manager.bindingConflicts.isEmpty || manager.bindingsDamaged { haystack += " 冲突" }
@@ -626,7 +646,8 @@ private enum ShortcutFilter: Hashable, Sendable {
   case all, enabled, conflicts
 }
 
-private enum ShortcutRowID: Hashable, Sendable {
+enum ShortcutRowID: Hashable, Sendable {
+  case module(Module)
   case action(QuickAction)
   case cycleTab
   case cycleGroups
@@ -662,10 +683,10 @@ enum ShortcutGroup: String, CaseIterable, Identifiable, Sendable {
   }
 }
 
-private struct SearchTokens {
+struct ShortcutSearchTerms {
   let parts: [String]
   init(raw: String) {
-    let mapped = raw
+    let mapped = raw.folding(options: .widthInsensitive, locale: nil)
       .replacingOccurrences(of: "command", with: "⌘", options: .caseInsensitive)
       .replacingOccurrences(of: "cmd", with: "⌘", options: .caseInsensitive)
       .replacingOccurrences(of: "option", with: "⌥", options: .caseInsensitive)
@@ -677,6 +698,35 @@ private struct SearchTokens {
     parts = mapped.split(whereSeparator: { $0.isWhitespace || $0 == "+" }).map(String.init)
   }
   var isEmpty: Bool { parts.isEmpty }
+
+  var keycap: String? {
+    if let chord { return chord.label }
+    guard let cycle else { return nil }
+    return (cycle.reverse ? "⇧⌥" : "⌥") + (cycle.letter == "TAB" ? " Tab" : cycle.letter)
+  }
+
+  // Accept modifier names in either order, but never match just a letter
+  // or a subset of the keys of a longer shortcut.
+  var chord: Chord? {
+    let joined = parts.joined().uppercased()
+    guard let last = joined.last, Chord.letters.contains(String(last)) else { return nil }
+    let prefix = joined.dropLast()
+    guard let modifier = Chord.modifiers.first(where: {
+      $0.count == prefix.count && Set($0) == Set(prefix)
+    }) else { return nil }
+    return Chord(modifier: modifier, letter: String(last))
+  }
+
+  /// Window cycling reserves the reverse direction as well as the forward key.
+  var cycle: (letter: String, reverse: Bool)? {
+    let value = parts.joined().uppercased()
+    let modifiers = value.prefix { $0 == "⌥" || $0 == "⇧" }
+    guard ["⌥", "⇧⌥", "⌥⇧"].contains(String(modifiers)) else { return nil }
+    let letter = String(value.dropFirst(modifiers.count))
+    guard letter == "TAB" || Chord.letters.contains(letter) else { return nil }
+    return (letter, modifiers.count == 2)
+  }
+
   func matches(_ haystack: String) -> Bool {
     parts.allSatisfy { haystack.localizedCaseInsensitiveContains($0) }
   }

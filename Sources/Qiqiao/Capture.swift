@@ -9,17 +9,27 @@ enum Capture {
   @concurrent static func recognize(_ image: CGImage) async throws -> Data {
     try await ReadingWorker.run { Data(try ClipImageReader.Inspection.text.perform(image).reading.text.utf8) }
   }
+  enum ReadingResult: Equatable {
+    case copied
+    case pending(String, issue: String)
+    case retry(String)
+  }
+
   @MainActor static func copyText(_ image: CGImage, board: NSPasteboard, original: Int? = nil)
-    async throws -> String
+    async throws -> ReadingResult
   {
     let original = original ?? board.changeCount
     let data = try await recognize(image)
     try Task.checkCancellation()
-    guard !data.isEmpty else { return "未识别到文字" }
-    guard original == board.changeCount else { return "剪贴板已有新内容，未覆盖" }
+    guard !data.isEmpty else { return .retry("未识别到文字，请框选清晰的文字区域") }
+    guard original == board.changeCount else {
+      return .pending(String(decoding: data, as: UTF8.self), issue: "剪贴板已有新内容，未覆盖")
+    }
     let version = board.clearContents()
-    guard board.setData(data, forType: .string), board.changeCount == version else { return "复制失败" }
-    return "已复制识别文字"
+    guard board.setData(data, forType: .string), board.changeCount == version else {
+      return .pending(String(decoding: data, as: UTF8.self), issue: "已识别文字，未能复制")
+    }
+    return .copied
   }
   static func hex(_ color: NSColor) -> String? {
     guard let rgb = color.usingColorSpace(.sRGB) else { return nil }
@@ -41,13 +51,8 @@ extension Model {
       let sampled = color.flatMap(Capture.hex)
       Task { @MainActor in
         self.busy = false
-        guard let hex = sampled else { return }
-        let board = NSPasteboard.general
-        guard board.changeCount == original else {
-          self.shotNotice("剪贴板已有新内容，未覆盖")
-          return
-        }
-        self.shotNotice(Clip.writePlain(hex, to: board) != nil ? "已复制 " + hex : "复制失败")
+        guard let hex = sampled, let color = ClipColor.parse(hex) else { return }
+        self.shotResult.sampled(color, original: original, board: .general)
       }
     }
   }

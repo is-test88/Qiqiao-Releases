@@ -18,7 +18,7 @@ struct Panel: View {
   @State private var retryImages: Feature.Route?
   @State private var feedbackOpen = false
   @State private var bindingsFromModule = false
-  @State private var shortcutFocus: QuickAction?
+  @State private var shortcutFocus: ShortcutRowID?
   @Environment(\.accessibilityReduceMotion) var reduce
   #if PREVIEW_FIXTURES
     @State private var editingShortcuts =
@@ -93,14 +93,14 @@ struct Panel: View {
     #endif
   }
 
-  private func openBindings(_ action: QuickAction? = nil) {
+  private func openBindings(_ row: ShortcutRowID? = nil) {
     model.query = ""
     model.pasteTarget = nil
     model.editingStartup = false
     model.editingUpdate = false
     privacyOpen = false
-    bindingsFromModule = model.configuring
-    shortcutFocus = action
+    bindingsFromModule = !model.settings
+    shortcutFocus = row
     editingShortcuts = true
     model.settings = true
   }
@@ -110,6 +110,11 @@ struct Panel: View {
     if bindingsFromModule { model.settings = false }
     bindingsFromModule = false
     shortcutFocus = nil
+    // Back and Esc should return to the question that opened this editor.
+    // The user may have just reassigned the key, so resolve its result again.
+    if let visit, visit.item.route == .shortcuts, !visit.query.isEmpty {
+      restoreSearch(visit)
+    }
   }
 
   // Nested editors own their close action, including cancel and pending changes.
@@ -320,7 +325,7 @@ struct Panel: View {
                 }
               }.padding(14).frame(width: 406, height: 342)
             }
-          Button { openBindings(model.tab.primaryAction) } label: {
+          Button { openBindings(.module(model.tab)) } label: {
             Label("快捷键", systemImage: "keyboard")
           }.buttonStyle(ClayButton()).panelHint("查看" + model.tab.rawValue + "快捷键")
           #if PREVIEW_FIXTURES
@@ -361,7 +366,14 @@ struct Panel: View {
       // Keep the browser's selection, scroll position and Quick Look state while a drag hovers.
       .opacity(targeted ? 0 : 1)
       .overlay {
-        if targeted { ClayFolder(opened: true).allowsHitTesting(false) }
+        if targeted {
+          VStack(spacing: 12) {
+            ClayFolder(opened: true)
+            Text("松开放入「" + model.deck.current.name + "」")
+              .font(.headline).lineLimit(1).truncationMode(.middle)
+              .padding(.horizontal, 16)
+          }.allowsHitTesting(false)
+        }
       }
       .padding(.vertical, 6)
       .overlay(
@@ -384,7 +396,14 @@ struct Panel: View {
 
   var body: some View {
     panelContent.panelHintLayer()
-      .sheet(isPresented: $feedbackOpen) { IssueFeedbackSheet(composer: model.issueComposer) }
+      .sheet(isPresented: $feedbackOpen) {
+        IssueFeedbackSheet(composer: model.issueComposer) { number in
+          let board = model.copyDestination
+          guard let version = Clip.writePlain(number, to: board) else { return false }
+          model.markCopy(version: version)
+          return true
+        }
+      }
   }
 
   private func openFeedback() {
@@ -585,8 +604,12 @@ struct Panel: View {
   private func returnToResults() {
     guard canReturnToResults, let visit, workspace?.attachedSheet == nil,
       fieldEditor?.hasMarkedText() != true else { return }
-    restoringFeature = visit.item.id
+    restoreSearch(visit)
+  }
+
+  private func restoreSearch(_ visit: FeatureVisit) {
     model.query = visit.query
+    restoringFeature = matches.first { $0.id == visit.item.id }?.id
     functionFocused = true
     visitDismissed()
   }
@@ -671,7 +694,7 @@ struct Panel: View {
           .frame(width: 22, height: 28).contentShape(Rectangle())
       }.buttonStyle(.plain).foregroundStyle(Color.studioDetail)
         .accessibilityLabel("搜索全部功能").keyboardShortcut("k", modifiers: .command)
-        .panelHint("搜索功能 ⌘K · 支持拼音首字母")
+        .panelHint("搜索功能 ⌘K · 可以输入拼音首字母或快捷键，如 ⇧⌘V")
       TextField("搜索功能", text: $model.query, prompt: Text(functionFocused && windowActive ? "搜索功能" : ""))
         .textFieldStyle(.plain).focused($functionFocused)
         .clayPrompt("搜索功能", visible: model.query.isEmpty && !(functionFocused && windowActive))
@@ -740,7 +763,7 @@ struct Panel: View {
       }
   }
   private var availableFeatures: [Feature] {
-    let items = model.query.isEmpty ? Feature.directory : Feature.search(model.query)
+    let items = model.query.isEmpty ? Feature.directory : Feature.search(model.query, shortcuts: model.shortcut)
     return items.filter {
       ($0.route != .feedback || IssueService.endpoint != nil)
         && ($0.route != .update || model.updater.isSupported)
@@ -765,7 +788,7 @@ struct Panel: View {
     case .quick(let action):
       model.query = ""
       model.runFromPreferences(action)
-    case .shortcuts: openBindings()
+    case .shortcuts: openBindings(item.binding)
     case .startup: model.openStartup()
     case .update: model.openUpdate()
     case .feedback: openFeedback()
@@ -832,7 +855,7 @@ struct Panel: View {
       let results = availableFeatures
       VStack(alignment: .leading, spacing: 8) {
         HStack(spacing: 8) {
-          Text(results.isEmpty ? "没有匹配的功能，试试拼音首字母，或浏览下方工具" : "找到 \(results.count) 项功能")
+          Text(results.isEmpty ? "没找到这个功能。试试拼音首字母、快捷键，或从下方工具里找。" : "找到 \(results.count) 项功能")
             .font(WorkspaceType.detail).foregroundStyle(Color.studioDetail)
           if results.isEmpty {
             Spacer()
@@ -863,7 +886,7 @@ struct Panel: View {
       } else if (model.tab == .paste && model.historyStorage.restoring)
         || (model.tab == .shelf && model.shelfStorage.restoring)
       {
-        ProgressView("正在恢复…")
+        ProgressView(model.tab == .paste ? "正在载入剪贴板历史…" : "正在载入暂存架…")
       } else {
         switch model.tab {
         case .shelf: shelf
@@ -1075,9 +1098,10 @@ struct Panel: View {
       } else {
         Button { model.pick() } label: {
           VStack(spacing: 10) {
-            Image(systemName: "tray.and.arrow.down").font(.system(size: 36, weight: .light)).foregroundStyle(Color.studioAccent)
+            PaperIllustration(scene: .boat, unit: 11)
             Text("拖到这里，或点按添加文件").font(.headline)
-            Text("文件、图片、文字和链接  ·  ⌘V 粘贴").foregroundStyle(.secondary)
+            Text("文件、图片、文字和链接  ·  ⌘V 粘贴").foregroundStyle(Color.studioDetail)
+            Text("拖入访达文件时，原件会留在原处。").font(.caption).foregroundStyle(Color.studioDetail)
           }.frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.studioPanel, in: RoundedRectangle(cornerRadius: 14))
             .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.studioLine, style: StrokeStyle(lineWidth: 1, dash: [6, 4])))
@@ -1207,8 +1231,10 @@ struct Panel: View {
       Image(systemName: "ellipsis.circle")
     }.clayMenu().fixedSize().accessibilityLabel("更多历史操作").panelHint("导入、导出与本机访问")
   }
-  private var clipDrop: some View {
-    ClipDropTarget(model: model) {
+  private var clipDrop: some View { dropTarget(empty: false) }
+
+  private func dropTarget(empty: Bool) -> some View {
+    ClipDropTarget(model: model, empty: empty) {
       criteria = ClipFilter()
       filter = ""
       selectedClip = model.history.entries.first?.id
@@ -1401,17 +1427,22 @@ struct Panel: View {
       Image(systemName: board ? "folder" : "magnifyingglass")
         .font(.system(size: 26, weight: .medium)).foregroundStyle(Color.studioDetail)
         .accessibilityHidden(true)
-      Text(board ? "此收藏板中没有匹配的记录" : "没有匹配的历史记录").font(.headline)
-      Text(board ? "在记录的更多操作里，可以把它加入收藏板。" :
+      Text(criteria.emptyTitle(in: model.history.boards)).font(.headline)
+        .lineLimit(1).truncationMode(.middle)
+      Text(!filter.isEmpty && criteria != ClipFilter() ? "可以保留关键词，换到全部历史再找一次。" :
+        board && criteria == ClipFilter(boardID: criteria.boardID) ? "在记录的更多操作里，可以把它加入收藏板。" :
         filter.isEmpty ? "试试其他时间、类型或来源。" : "试试更短的关键词、拼音首字母或应用名。")
         .font(WorkspaceType.detail).foregroundStyle(Color.studioDetail)
       HStack {
-        if !filter.isEmpty {
-          Button("清除搜索") { filter = ""; historySearchFocus = UUID() }
+        if !filter.isEmpty && criteria != ClipFilter() {
+          Button("在全部历史中搜索") { criteria = ClipFilter(); historySearchFocus = UUID() }
             .buttonStyle(ClayButton(primary: true))
         }
-        if criteria != ClipFilter() {
-          Button("显示全部记录") { criteria = ClipFilter(); filter = "" }
+        if !filter.isEmpty {
+          Button("清除搜索") { filter = ""; historySearchFocus = UUID() }
+            .buttonStyle(ClayButton(primary: criteria == ClipFilter()))
+        } else if criteria != ClipFilter() {
+          Button("显示全部记录") { criteria = ClipFilter() }
         }
       }.padding(.top, 4)
     }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1538,14 +1569,7 @@ struct Panel: View {
           }
         }
         if model.history.entries.isEmpty {
-          Spacer()
-          clipDrop
-          Text(
-            (model.recording ? "等待下一次复制" : "记录已暂停")
-              + (model.historyStorage.enabled ? " · 已开启本地保存" : " · 退出即清空")
-          ).font(.headline)
-          Text("跳过带保密标记的内容，无法识别所有密码。复制敏感信息前请暂停。").font(.caption)
-          Spacer()
+          dropTarget(empty: true)
         } else {
           // Reuse the existing card views while a keystroke is in flight.
           // Only the matching page can supply actions or keyboard targets.

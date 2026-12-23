@@ -160,7 +160,7 @@ struct PanelAction: ButtonStyle {
     var body: some View {
       label.font(.system(size: 12, weight: .medium))
         .padding(.horizontal, 9).frame(minHeight: 26)
-        .foregroundStyle(primary ? Color.white : Color.primary)
+        .foregroundStyle(primary ? Color.white : Color.studioInk)
         .background {
           let shape = RoundedRectangle(cornerRadius: 8)
           let over = enabled && hover

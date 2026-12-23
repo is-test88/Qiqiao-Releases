@@ -62,6 +62,16 @@ struct ClipFilter: Equatable {
   var starred = false
   var source: String?
   var boardID: UUID?
+
+  func emptyTitle(in boards: [ClipBoard]) -> String {
+    if let boardID, let board = boards.first(where: { $0.id == boardID }) {
+      return "「" + board.name + "」里没有匹配的记录"
+    }
+    if starred { return "星标中没有匹配的记录" }
+    if pinned { return "固定记录中没有匹配项" }
+    return "没有匹配的历史记录"
+  }
+
   func accepts(_ clip: Clip, during bounds: Range<Date>?) -> Bool {
     (boardID == nil || boardID == clip.boardID) && (!pinned || clip.pinned) && (!starred || clip.starred)
       && (source == nil || source == clip.source)

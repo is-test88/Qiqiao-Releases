@@ -12,6 +12,8 @@ struct AwakeControls: View {
   }
   @State private var timing = Timing.minutes
   @State private var minutes = "45"
+  @State private var hovering: Int?
+  @FocusState private var focusedDuration: Int?
   #if PREVIEW_FIXTURES
     @State private var options =
       CommandLine.arguments.contains("--snapshot")
@@ -53,6 +55,19 @@ struct AwakeControls: View {
     WorkspacePage {
       VStack(spacing: 0) {
         sessionHeader
+          .overlay(alignment: .topTrailing) {
+            if let duration = proposedDuration {
+              TimelineView(.everyMinute) { clock in
+                Label(WakePreview.label(minutes: duration, active: model.power.active, now: clock.date),
+                  systemImage: duration == 0 ? "infinity" : "clock")
+                  .font(.system(size: 12, weight: .medium)).monospacedDigit()
+                  .foregroundStyle(Color.studioInk)
+                  .padding(.horizontal, 10).padding(.vertical, 6)
+                  .background(Color.studioPanel.opacity(0.94), in: Capsule())
+                  .padding(14)
+              }.allowsHitTesting(false).accessibilityHidden(true)
+            }
+          }
         Divider()
         durationControls.padding(.horizontal, 16).padding(.vertical, 14)
       }.clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous)).workspaceSurface().featureTarget(visit?.target == .battery && !showBatteryRules && !model.power.autoAC ? .battery : .session)
@@ -164,6 +179,11 @@ struct AwakeControls: View {
       }
     }
   }
+  private var proposedDuration: Int? {
+    if custom { return timing == .minutes ? customMinutes : nil }
+    return hovering ?? focusedDuration
+  }
+
   private var customMinutes: Int? {
     guard let value = Int(minutes), (1...1440).contains(value) else { return nil }
     return value
@@ -252,16 +272,27 @@ struct AwakeControls: View {
         ForEach(WakeMenuTimes.options, id: \.self) { n in
           let title = n == 0 ? "持续" : WakeMenuTimes.label(n)
           let selected = model.power.selectedMinutes == n
-          Button { model.startPower(n, display: model.power.keepDisplay) } label: {
+          Button {
+            hovering = nil
+            model.startPower(n, display: model.power.keepDisplay)
+          } label: {
             Text(title).lineLimit(1).font(.callout.monospacedDigit()).frame(maxWidth: .infinity, minHeight: 34)
               .fontWeight(selected ? .semibold : .regular)
               .foregroundStyle(selected ? Color.studioAccent : Color.studioInk)
               .background(selected ? Color.foldOrange.opacity(0.15) : Color.studioDetail.opacity(0.09), in: Capsule())
               .overlay(Capsule().strokeBorder(selected ? Color.studioAccent : .clear))
               .contentShape(Capsule())
-          }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : []).accessibilityLabel((model.power.active ? "重新计时 " : "开始唤醒 ") + title).panelHint((model.power.active ? "重新计时 " : "开始唤醒 ") + title)
+          }.buttonStyle(.plain)
+            .focused($focusedDuration, equals: n)
+            .onHover { inside in
+              if inside { hovering = n } else if hovering == n { hovering = nil }
+            }
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityLabel((model.power.active ? "重新计时 " : "开始唤醒 ") + title)
+            .accessibilityHint(WakePreview.label(minutes: n, active: model.power.active, now: .now))
         }
         Button("自定义…") {
+          hovering = nil
           if timing == .deadline { time.refresh() }
           custom = true
         }.fixedSize()
@@ -269,6 +300,14 @@ struct AwakeControls: View {
     }
   }
 
+}
+
+@MainActor enum WakePreview {
+  static func label(minutes: Int, active: Bool, now: Date, calendar: Calendar = .current) -> String {
+    guard minutes > 0 else { return active ? "改为持续唤醒" : "持续唤醒，遵守电源规则" }
+    let end = now.addingTimeInterval(TimeInterval(minutes) * 60)
+    return (active ? "重新计时至 " : "预计至 ") + Power.cutoff(end, now: now, calendar: calendar)
+  }
 }
 
 private struct LaunchControls: View {

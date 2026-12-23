@@ -15,14 +15,16 @@ struct Feature: Identifiable {
   let detail: String
   let route: Route
   let aliases: [String]
+  let binding: ShortcutRowID?
 
   init(_ id: String, _ module: Module?, _ title: String, _ detail: String,
-       _ route: Route, _ words: String) {
+       _ route: Route, _ words: String, binding: ShortcutRowID? = nil) {
     self.id = id
     self.module = module
     self.title = title
     self.detail = detail
     self.route = route
+    self.binding = binding
     aliases = words.split(separator: " ").map(String.init)
   }
 
@@ -40,18 +42,18 @@ struct Feature: Identifiable {
     Feature("shot.screen", .capture, "主屏幕截图", "截取整个主屏幕", .quick(.shotScreen), "全屏截图 全屏幕"),
     Feature("shot.save", .capture, "快速保存截图", "设置标注后快速保存的位置", .settings(.capture), "保存目录 保存路径 保存文件夹"),
     Feature("shot.open", .capture, "打开图片进行标注", "从本机或剪贴板打开图片", .manage(.capture), "截图与标注 剪贴板图片 打开文件 编辑图片 透明阴影"),
-    Feature("shot.timing", .capture, "截图延时与尺寸", "调整框选尺寸、阴影和倒计时", .settings(.capture), "定时截图 延迟截图 截图阴影 窗口吸附"),
+    Feature("shot.timing", .capture, "截图延时与尺寸", "调整框选尺寸、阴影和倒计时", .settings(.capture), "定时截图 延迟截图 截图阴影 窗口吸附 截图倒计时 截菜单 截下拉菜单 过几秒截图"),
     Feature("shot.feedback", .capture, "截图完成反馈", "设置提示音、触控板触感与通知", .shotFeedback, "提示音 触感 通知"),
     Feature("shelf.pdf", .shelf, "图片转 PDF", "选择图片，按顺序每张一页", .pdf, "图片制成PDF 照片合成文档 图片转文档 图片合成文档 图片合成PDF"),
     Feature("shelf.join", .shelf, "多张图片拼长图", "选择至少两张图片，调整排列和间距", .collage, "拼图 拼长图 合并图片 图片拼接 拼接图片 上下接图"),
     Feature("shelf.convert", .shelf, "转换图片格式", "选择图片，缩放或去除拍摄信息", .convert, "转换格式 转格式 图片压缩 缩放 JPG JPEG PNG HEIC 去除EXIF 移除元数据 EXIF 去除拍摄信息"),
-    Feature("shelf.show", .shelf, "在桌面悬浮暂存架", "拖入文件，切换应用后再拖出", .quick(.shelf), "显示暂存架 浮窗"),
+    Feature("shelf.show", .shelf, "在桌面悬浮暂存架", "拖入文件，切换应用后再拖出", .quick(.shelf), "显示暂存架 浮窗 文件中转 临时放文件 跨窗口拖文件"),
     Feature("shelf.new", .shelf, "新建空暂存架", "打开新的空浮架", .quick(.newShelf), "新建空浮架 新建空架"),
     Feature("shelf.service", .shelf, "从访达加入暂存架", "在访达右键菜单的服务中选择加入七巧暂存架，也可直接拖入", .manage(.shelf), "访达服务 Finder 系统服务"),
     Feature("shelf.pick", .shelf, "添加文件到暂存架", "选择文件或文件夹", .folder, "添加文件夹"),
     Feature("shelf.paste", .shelf, "从剪贴板加入暂存架", "将文件、文字、图片或链接放到当前架", .importClipboard, "从剪贴板加入文件、文字、图片或链接到暂存架"),
     Feature("shelf.pasteNew", .shelf, "用剪贴板内容新建暂存架", "创建一个新的浮架", .quick(.clipboardShelf), "剪贴板新建浮架"),
-    Feature("shelf.files", .shelf, "管理暂存文件", "选中文件后点「操作」打包、复制路径或分享", .manage(.shelf), "管理文件 ZIP 压缩包 打包 复制路径 复制到 快速查看 压缩ZIP 文件夹"),
+    Feature("shelf.files", .shelf, "管理暂存文件", "选中文件后点「操作」打包、复制路径或分享", .manage(.shelf), "管理文件 ZIP 压缩包 打包 复制路径 复制文件名 复制名称清单 文件清单 复制到 快速查看 压缩ZIP 文件夹"),
     Feature("shelf.read", .shelf, "识别暂存图片", "选中图片，在操作中提取文字与二维码", .manage(.shelf), "图片识字 批量识别"),
     Feature("shelf.share", .shelf, "分享暂存文件", "在「操作」中选择分享方式", .manage(.shelf), "系统分享 隔空投送 AirDrop 打开方式"),
     Feature("shelf.actions", .shelf, "暂存架即时动作", "收藏、图标与排序", .shelfActions, "快捷操作 收藏动作"),
@@ -71,10 +73,10 @@ struct Feature: Identifiable {
     Feature("clip.client", .paste, "剪贴板本机客户端", "选择授权范围，查看连接状态", .client, "MCP 本地客户端"),
     Feature("clip.usage", .paste, "查看本地记录与占用", "统计历史及附件大小", .usage, "存储空间 占用空间"),
     Feature("clip.clear", .paste, "清理历史记录", "在「清理」中选择范围并确认", .manage(.paste), "删除记录 清空剪贴板 清空历史"),
-    Feature("clip.history", .paste, "历史与收藏板", "查找、收藏或管理已有记录", .manage(.paste), "管理历史 剪贴板管理 历史记录 收藏夹"),
+    Feature("clip.history", .paste, "历史与收藏板", "查找、收藏或管理已有记录", .manage(.paste), "管理历史 剪贴板管理 历史记录 收藏夹 刚才复制的 上一次复制 找回复制内容 复制过的东西"),
     Feature("clip.picker", .paste, "剪贴板历史", "从设置打开时仅复制", .quick(.pasteList), "历史卡片 剪贴板快速列表 快速列表"),
     Feature("clip.queue", .paste, "连续粘贴", "在剪贴板历史中选择粘贴顺序", .quick(.pasteStack), "粘贴队列 连粘 填表"),
-    Feature("bar.find", .bar, "找回图标", "按名称查找菜单栏图标", .manage(.bar), "全部图标 刘海 浏览全部图标与分组 图标不见了 找不到图标 查找图标 图标消失"),
+    Feature("bar.find", .bar, "找回图标", "按名称查找菜单栏图标", .manage(.bar), "全部图标 刘海 浏览全部图标与分组 图标不见了 找不到图标 查找图标 图标消失 图标找不到了 菜单栏图标不见了"),
     Feature("bar.layout", .bar, "排列菜单栏图标", "拖动到始终显示、收起或始终隐藏组", .settings(.bar), "始终显示 图标分组 常驻 一直显示 固定图标 排序 隐藏图标 分组"),
     Feature("bar.delay", .bar, "离开后自动收起", "调整菜单栏收起方式和延时", .settings(.bar), "自动收起 自动隐藏 收起延时 延迟收起"),
     Feature("bar.save", .bar, "保存菜单栏分组", "在「布局」中撤销、另存、导入或导出", .settings(.bar), "布局方案 分组备份 导入布局 导出布局 清空分组 删除布局 撤销排序"),
@@ -82,16 +84,16 @@ struct Feature: Identifiable {
     Feature("windows.scope", .windows, "只看本屏窗口", "在范围中选择指针所在屏幕", .manage(.windows), "本屏 当前屏幕 指针所在屏幕 只看当前屏 仅当前屏"),
     Feature("windows.tabs", .windows, "查找窗口标签页", "在目标窗口旁点「查标签页」，仅限应用公开的页面", .manage(.windows), "浏览器 浏览器标签 网页 页面 查标签页 网页标签 Tab 查看标签页 标签页搜索"),
     Feature("windows.restore", .windows, "恢复最小化窗口", "找到已最小化的窗口，选择恢复", .manage(.windows), "程序坞 Dock 恢复窗口 最小化"),
-    Feature("windows.find", .windows, "查找窗口", "按标题或应用名切换", .quick(.windows), "搜索窗口 切窗"),
+    Feature("windows.find", .windows, "查找窗口", "按标题或应用名切换", .quick(.windows), "搜索窗口 切窗 窗口太多 找不到窗口"),
     Feature("windows.style", .windows, "窗口切换设置", "主题与延时、导入导出", .windowProfile, "外观与显示延时 外观 主题 显示延时 导入导出 动画 光标跟随 指针跟随 仅标题 图标模式 重置设置"),
     Feature("windows.rules", .windows, "切换时跳过应用和窗口", "编辑窗口例外规则", .windowRules, "排除窗口 跳过应用"),
-    Feature("mouse.axis", .mouse, "滚轮反向", "单独调整鼠标滚动方向并试滚", .settings(.mouse), "反着滚 自然滚动 滚轮方向 滚轮增强 滚动方向与手感 反向滚动 试滚 鼠标快捷控制 快捷滚动"),
+    Feature("mouse.axis", .mouse, "滚轮反向", "单独调整鼠标滚动方向并试滚", .settings(.mouse), "反着滚 自然滚动 滚轮方向 滚轮增强 滚动方向与手感 反向滚动 滚轮反了 触控板不变 试滚 鼠标快捷控制 快捷滚动"),
     Feature("mouse.buttons", .mouse, "中键与侧键", "设置按键映射与快捷键", .wheelButtons, "录制按键 手动选择鼠标按键 侧键1 侧键2 鼠标按键 前进键 后退键 鼠标后退键 拇指键 按键映射 按键录制 打开文件 启动应用 应用覆盖 按键冲突"),
     Feature("mouse.apps", .mouse, "按应用设置滚轮", "让指定应用使用独立滚动规则", .wheelApps, "例外 排除 关闭平滑 应用规则 白名单 拖入应用"),
     Feature("mouse.devices", .mouse, "按设备设置滚轮", "按型号和连接方式调整", .wheelDevices, "设备规则 不同鼠标"),
     Feature("awake.duration", .awake, "选择唤醒时长", "选择时长或指定截止时间", .settings(.awake), "定时 到期 截止时间 自定义时长"),
     Feature("awake.half", .awake, "保持唤醒 30 分钟", "立即开始，沿用当前屏幕设置", .halfHour, "半小时 保持运行半小时 30分钟"),
-    Feature("awake.screen", .awake, "保持运行与允许息屏", "选择时长及是否保持屏幕亮起", .settings(.awake), "运行允许息屏 阻止休眠 阻止睡眠 防止睡眠 禁止休眠 保持清醒 不让电脑睡眠 防止休眠 不休眠 防睡眠 允许息屏 常亮 保持亮屏"),
+    Feature("awake.screen", .awake, "保持运行与允许息屏", "选择时长及是否保持屏幕亮起", .settings(.awake), "运行允许息屏 阻止休眠 阻止睡眠 防止睡眠 禁止休眠 电脑别睡 下载时不睡眠 屏幕别灭 屏幕一直亮 保持清醒 不让电脑睡眠 防止休眠 不休眠 防睡眠 允许息屏 常亮 保持亮屏"),
     Feature("awake.ac", .awake, "接电时唤醒", "查看接电启动和拔电结束规则", .settings(.awake), "接电自动开启 插电 拔电"),
     Feature("awake.stop", .awake, "查看或停止唤醒", "查看剩余时间，或提前结束唤醒", .settings(.awake), "请求 唤醒请求 防休眠 电脑唤醒中 为什么还醒着 停止唤醒 剩余时间 结束唤醒"),
     Feature("bar.mode", .bar, "选择菜单栏展开方式", "在「左击七巧」选择菜单、浮条或可用的菜单栏展开方式", .settings(.bar), "点击 单击 快捷菜单 聚合工具条 图标间距 平铺 展开方式"),
@@ -154,6 +156,48 @@ struct Feature: Identifiable {
 
   private static let entries = directory.map(Entry.init)
   @MainActor private static let spelling = TargetNameIndex()
+
+  /// Looking up a keystroke explains it. Opening that result edits the
+  /// binding, even for actions that would start a capture or replace a timer.
+  @MainActor static func search(_ query: String, shortcuts: Shortcut) -> [Feature] {
+    guard query.utf8.count <= 64 else { return search(query) }
+    let folded = query.folding(options: .widthInsensitive, locale: nil).lowercased()
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    // Keep Chinese queries and short pinyin fragments on the indexed path.
+    guard let first = folded.first, "⌥⌃⌘⇧".contains(first)
+      || ["cmd", "command", "alt", "opt", "ctrl", "control", "shift"].contains(where: folded.hasPrefix)
+    else { return search(query) }
+    let input = ShortcutSearchTerms(raw: folded)
+    var found: [Feature] = []
+    if let chord = input.chord {
+      for action in QuickAction.menuOrder {
+        let conflict = shortcuts.conflicts[action] == chord
+        guard conflict || shortcuts.bindings[action] == chord else { continue }
+        let hint = conflict ? "快捷键冲突，点按检查设置" : action.purpose + " · 查看或修改快捷键"
+        let module = ShortcutGroup.allCases.first { $0.actions.contains(action) }?.module
+        found.append(Feature("binding.\(action.rawValue)", module, action.title,
+          "\(chord.label) · \(hint)", .shortcuts, chord.label, binding: .action(action)))
+      }
+    }
+    if let cycle = input.cycle, let key = input.keycap {
+      let tab = cycle.letter == "TAB"
+      if tab || shortcuts.cycleBindings.contains(where: { $0.letter == cycle.letter }) {
+        let conflict = tab ? shortcuts.cycleConflict : shortcuts.bindingConflicts.contains(cycle.letter)
+        let hint = conflict ? "快捷键冲突，点按检查设置" :
+          tab && !shortcuts.cycleRequested ? "尚未开启" :
+          shortcuts.cyclePaused ? "已暂停，查看快捷键设置" : "查看或修改切换设置"
+        let id = tab ? "windows.cycle" : "windows.cycle.\(cycle.letter)"
+        found.append(Feature(id, .windows, cycle.reverse ? "反向循环切换" : "循环切换",
+          "\(key) · \(hint)", .shortcuts, key, binding: tab ? .cycleTab : .cycleGroups))
+      }
+    }
+    if found.isEmpty, let key = input.keycap {
+      // Do not claim the key is free. macOS or another app may still use it.
+      return [Feature("binding.unassigned.\(key)", nil, "查看全局快捷键",
+        "七巧没有为 \(key) 设置全局操作", .shortcuts, key)]
+    }
+    return found.isEmpty ? search(query) : found
+  }
 
   @MainActor static func search(_ query: String) -> [Feature] {
     let terms = query.folding(options: .widthInsensitive, locale: nil).lowercased()

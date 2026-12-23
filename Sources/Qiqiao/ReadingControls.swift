@@ -30,7 +30,7 @@ import SwiftUI
   }
   func scan(
     _ image: CGImage, qr: Bool, board: NSPasteboard, original: Int? = nil,
-    notice: @escaping (String) -> Void
+    complete: @escaping (Capture.ReadingResult) -> Void
   ) {
     close()
     total = 1
@@ -46,15 +46,15 @@ import SwiftUI
             task = nil
             return
           }
-          notice("没有识别到二维码，请框选完整图案")
+          complete(.retry("没有识别到二维码，请框选完整图案"))
         } else {
-          let message = try await Capture.copyText(image, board: board, original: original)
+          let result = try await Capture.copyText(image, board: board, original: original)
           try Task.checkCancellation()
-          notice(message)
+          complete(result)
         }
       } catch {
         guard !Task.isCancelled else { return }
-        notice(error is ReadingWorker.Failure ? "识别超时，请稍后重试" : "识别失败，请重新选取清晰的区域")
+        complete(.retry(error is ReadingWorker.Failure ? "本机识别超时，请稍后重试" : "本机识别未完成，请稍后重试"))
       }
       if !Task.isCancelled { close() }
     }
@@ -100,11 +100,7 @@ struct ReadingControls: View {
   private var capture: Bool { standalone != nil || model.tab == .capture }
 
   private func copy(_ value: String, receipt: String) {
-    #if PREVIEW_FIXTURES
-      let board = model.fixtureCopyBoard ?? NSPasteboard.general
-    #else
-      let board = NSPasteboard.general
-    #endif
+    let board = model.copyDestination
     guard let version = ReadingSession.write(value, to: board) else {
       model.say("复制失败")
       return

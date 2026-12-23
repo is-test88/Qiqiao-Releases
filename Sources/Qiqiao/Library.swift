@@ -836,6 +836,12 @@ struct Shelf {
   #if PREVIEW_FIXTURES
     @ObservationIgnored var fixtureCopyBoard: NSPasteboard?
   #endif
+  var copyDestination: NSPasteboard {
+    #if PREVIEW_FIXTURES
+      if let fixtureCopyBoard { return fixtureCopyBoard }
+    #endif
+    return .general
+  }
   var editingClipPrivacy = false
   private struct Watch {
     let board: NSPasteboard
@@ -1228,7 +1234,14 @@ struct Shelf {
     copyForPaste(item) != nil
   }
   func startPower(_ minutes: Int, display: Bool) {
-    say(power.start(minutes: minutes, display: display) ? "已开启保持唤醒" : "请检查电量保护或系统唤醒限制")
+    let wasActive = power.active
+    guard power.start(minutes: minutes, display: display) else {
+      say("未能启动，请检查电量保护或系统唤醒限制")
+      return
+    }
+    if let end = power.end {
+      say((wasActive ? "已重新计时至 " : "已开启唤醒至 ") + Power.cutoff(end))
+    } else { say("已开启持续唤醒") }
   }
   func stop() {
     clipMCP.invalidate()
