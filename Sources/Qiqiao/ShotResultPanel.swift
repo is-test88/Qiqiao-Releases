@@ -94,7 +94,7 @@ import SwiftUI
 
   // Keep the exact exported pixels for the lifetime of the action. A subsequent
   // copy in another app must neither replace this image nor be overwritten.
-  func copied(_ text: String, png: Data, model: Model) {
+  func copied(_ text: String, png: Data, model: Model, isScroll: Bool = false) {
     close()
     let panel = makeWindow(width: 350, height: 52)
     let target = model.deck.selected
@@ -106,7 +106,7 @@ import SwiftUI
         notice("暂存架已切换，未加入截图")
         return
       }
-      model.shelveScreenshot(png) { [weak self] message in
+      model.shelveScreenshot(png, isScroll: isScroll) { [weak self] message in
         guard let self, self.window == nil else { return }
         self.notice(message)
       }
@@ -269,7 +269,10 @@ struct CopyOfferView: View {
       case .color(let color, let issue):
         ClipColorSwatch(color: color).frame(width: 30, height: 30)
         VStack(alignment: .leading, spacing: 2) {
-          Text((issue == nil ? "已复制 " : "") + color.text(.hex)).font(.system(.body, design: .monospaced))
+          HStack(spacing: 5) {
+            if issue == nil { Text("已复制") }
+            Text(color.text(.hex)).font(.system(.body, design: .monospaced))
+          }
           if let issue { Text(issue).font(.caption).foregroundStyle(Color.studioDetail).fixedSize() }
         }
         Spacer(minLength: 2)

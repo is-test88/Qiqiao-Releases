@@ -83,7 +83,8 @@ import AppKit
   }
 
   static func take(windows: [WindowSurface], displays: [ShotDisplay], shadow: Bool,
-                   limitTo display: ShotDisplay? = nil) async throws
+                   limitTo display: ShotDisplay? = nil,
+                   preview: (([WindowShotPlan.Segment]) -> Void)? = nil) async throws
     -> CGImage
   {
     try Task.checkCancellation()
@@ -114,7 +115,7 @@ import AppKit
     let candidates = content.windows
     let surfaces = candidates.map { surface($0) }
     _ = try indices(for: windows, in: surfaces, ordered: false)
-    return try await execute(plan, check: check) { tile in
+    return try await execute(plan, check: check, preview: preview) { tile in
       let matches = content.displays.filter { $0.displayID == tile.display.id }
       guard matches.count == 1, let display = matches.first, display.frame == tile.display.quartz
       else { throw ShotError.changed }
@@ -136,6 +137,7 @@ import AppKit
 
   static func execute(
     _ plan: WindowShotPlan, check: () throws -> Void,
+    preview: (([WindowShotPlan.Segment]) -> Void)? = nil,
     capture: (WindowShotPlan.Tile) async throws -> CGImage?
   ) async throws -> CGImage {
     func validate() throws {
@@ -154,6 +156,10 @@ import AppKit
     }
     let image = try await plan.compose(images)
     try validate()
+    // Publish only after all display, window and session checks have passed.
+    if images.count > 1 {
+      preview?(zip(images, plan.tiles).map { WindowShotPlan.Segment(image: $0, destination: $1.destination) })
+    }
     return image
   }
 }

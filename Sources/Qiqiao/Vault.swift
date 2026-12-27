@@ -132,6 +132,55 @@ actor Vault {
   private func execute(_ db: OpaquePointer, _ sql: String) throws {
     guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else { throw StoreError.write }
   }
+
+  // SQLite increments this connection's data_version when another connection
+  // commits. A rollback of our own pages must leave it unchanged.
+  private static func dataVersion(_ db: OpaquePointer) -> Int64? {
+    var query: OpaquePointer?
+    defer { sqlite3_finalize(query) }
+    guard sqlite3_prepare_v2(db, "PRAGMA data_version", -1, &query, nil) == SQLITE_OK,
+      sqlite3_step(query) == SQLITE_ROW else { return nil }
+    return sqlite3_column_int64(query, 0)
+  }
+
+  // When there may not be room for a new archive and its rollback journal,
+  // keep a bounded, in-memory proof of the original file. A hot-journal
+  // recovery can itself advance SQLite's data_version. Use a separate file
+  // descriptor only outside the SQLite connection's lifetime (POSIX locks).
+  private func lowSpaceDigest(_ current: VaultRevision?) -> Data? {
+    guard let current, current.size <= Self.payloadBudget * 3 else { return nil }
+    let fd = open(directory.path, O_RDONLY | O_CLOEXEC | O_DIRECTORY)
+    guard fd >= 0 else { return nil }
+    defer { close(fd) }
+    guard LocalStorage.hasSpace(on: fd, for: Int(current.size) + Self.payloadBudget) == false,
+      !FileManager.default.fileExists(atPath: file.path + "-wal"),
+      !FileManager.default.fileExists(atPath: file.path + "-journal") else { return nil }
+    return try? ShelfFiles.digest(of: file)
+  }
+
+  private func recoverFailedWrite(_ db: OpaquePointer, original: VaultRevision?, dataVersion: Int64?,
+                                  fullVolume: inout VaultRevision?) {
+    // BEGIN succeeded and COMMIT did not. SQLite can already have rolled
+    // the transaction back (e.g. SQLITE_FULL or a ROLLBACK constraint).
+    // Issuing ROLLBACK again in that case would itself be an error.
+    let full = sqlite3_errcode(db) == SQLITE_FULL
+    var spilled: Int32 = 0, unused: Int32 = 0
+    let status = sqlite3_db_status(db, SQLITE_DBSTATUS_CACHE_SPILL, &spilled, &unused, 0)
+    if sqlite3_get_autocommit(db) == 0 {
+      guard sqlite3_exec(db, "ROLLBACK", nil, nil, nil) == SQLITE_OK else { return }
+    }
+    // A spill and its restoration change ctime even when not one byte
+    // changed. Refresh only after a successful rollback under our file lock,
+    // for the same database and with no intervening external commit.
+    // Re-enter SQLite before reading the filesystem. After a full volume
+    // the journal may still need to restore the original page count.
+    guard status == SQLITE_OK, spilled > 0, let original, let dataVersion,
+      let recoveredVersion = Self.dataVersion(db),
+      let restored = try? VaultRevision.read(file),
+      restored.device == original.device, restored.inode == original.inode, restored.size == original.size else { return }
+    if recoveredVersion == dataVersion { revision = restored }
+    else if full { fullVolume = restored }
+  }
   // Bind v3 shelf rows to their format. Even after a header downgrade, an
   // older reader must never decode content as a regular, missing bookmark.
   private func aad(_ id: String, contentArchive: Bool) -> Data {
@@ -157,60 +206,101 @@ actor Vault {
       return try loadLocked(now: now)
     }
   }
+
+  private static let inlineBudget = 8 << 20
+
+  private static func payloadSize(_ db: OpaquePointer) throws -> Int {
+    var statement: OpaquePointer?
+    defer { sqlite3_finalize(statement) }
+    guard sqlite3_prepare_v2(db, "SELECT IFNULL(SUM(length(payload)),0) FROM entries",
+            -1, &statement, nil) == SQLITE_OK, sqlite3_step(statement) == SQLITE_ROW
+    else { throw StoreError.damaged }
+    return Int(sqlite3_column_int64(statement, 0))
+  }
+
+  // The entries table has a rowid on every supported version. SQLite
+  // sorts the entire projection. For large stores, sort only metadata and
+  // read each encrypted BLOB in the same snapshot while its row is current.
+  private func readEntries(_ db: OpaquePointer, key: SymmetricKey, version: Int32, bytes: Int,
+                           visit: (String, Int64, Data) throws -> Void) throws {
+    guard (0...Self.payloadBudget).contains(bytes) else { throw StoreError.damaged }
+    let inline = bytes <= Self.inlineBudget
+    let last = inline ? "payload" : "rowid"
+    var order: OpaquePointer?
+    defer { sqlite3_finalize(order) }
+    let sql = "SELECT id,ordinal,length(payload),\(last) FROM entries ORDER BY ordinal"
+    guard sqlite3_prepare_v2(db, sql, -1, &order, nil) == SQLITE_OK else { throw StoreError.damaged }
+    var total = 0
+    while true {
+      let state = sqlite3_step(order)
+      if state == SQLITE_DONE { break }
+      guard state == SQLITE_ROW, let name = sqlite3_column_text(order, 0),
+        sqlite3_column_type(order, 1) == SQLITE_INTEGER,
+        sqlite3_column_type(order, 3) == (inline ? SQLITE_BLOB : SQLITE_INTEGER)
+      else { throw StoreError.damaged }
+      let id = String(cString: name)
+      let size = Int(sqlite3_column_int64(order, 2))
+      guard id.utf8.count == Int(sqlite3_column_bytes(order, 0)),
+        UUID(uuidString: id)?.uuidString == id || (kind == .history && version == 3 && id == "boards")
+          || (kind == .shelf && version >= 2 && id == "layout"),
+        size > 0, size <= bytes - total else { throw StoreError.damaged }
+      total += size
+      func read() throws -> Data {
+        if inline {
+          guard let data = sqlite3_column_blob(order, 3), sqlite3_column_bytes(order, 3) == size
+          else { throw StoreError.damaged }
+          return Data(bytes: data, count: size)
+        }
+        var blob: OpaquePointer?
+        guard sqlite3_blob_open(db, "main", "entries", "payload", sqlite3_column_int64(order, 3), 0,
+                &blob) == SQLITE_OK else { throw StoreError.damaged }
+        defer { sqlite3_blob_close(blob) }
+        guard sqlite3_blob_bytes(blob) == size else { throw StoreError.damaged }
+        var data = Data(count: size)
+        try data.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) in
+          guard sqlite3_blob_read(blob, buffer.baseAddress, Int32(size), 0) == SQLITE_OK
+          else { throw StoreError.damaged }
+        }
+        return data
+      }
+      let payload = try AES.GCM.open(
+        AES.GCM.SealedBox(combined: read()), using: key,
+        authenticating: aad(id, contentArchive: kind == .shelf && version == 3))
+      try visit(id, sqlite3_column_int64(order, 1), payload)
+    }
+    guard total == bytes else { throw StoreError.damaged }
+  }
+
   private func loadLocked(now: Date) throws -> LibrarySnapshot? {
     let k = try key ?? LocalStorage(directory: directory).key(kind.rawValue, create: false)
     key = k
     var out = LibrarySnapshot()
     var upgrade = false
     try database(create: false) { db, version in
-      var statement: OpaquePointer?
-      defer { sqlite3_finalize(statement) }
-      guard
-        sqlite3_prepare_v2(
-          db, "SELECT id,payload,ordinal FROM entries ORDER BY ordinal", -1, &statement, nil)
-          == SQLITE_OK
-      else { throw StoreError.damaged }
       var shelfRows = [ShelfLink]()
       var manifest: ContentManifest?
       var canonicalOrder = true
-      var total = 0
-      while true {
-        let state = sqlite3_step(statement)
-        if state == SQLITE_DONE { break }
-        guard state == SQLITE_ROW, let name = sqlite3_column_text(statement, 0),
-          let bytes = sqlite3_column_blob(statement, 1)
-        else { throw StoreError.damaged }
-        let id = String(cString: name)
-        let size = Int(sqlite3_column_bytes(statement, 1))
-        total += size
-        guard
-          UUID(uuidString: id)?.uuidString == id || (kind == .history && version == 3 && id == "boards")
-            || (kind == .shelf && version >= 2 && id == "layout"),
-          total <= Self.payloadBudget
-        else {
-          throw StoreError.damaged
-        }
-        let payload = try AES.GCM.open(
-          AES.GCM.SealedBox(combined: Data(bytes: bytes, count: size)), using: k,
-          authenticating: aad(id, contentArchive: kind == .shelf && version == 3))
-        let decoder = PropertyListDecoder()
+      let decoder = PropertyListDecoder()
+      // Pin one snapshot for the size check, the ordering and each BLOB.
+      try execute(db, "BEGIN")
+      try readEntries(db, key: k, version: version, bytes: Self.payloadSize(db)) { id, position, payload in
         if kind == .history {
           if id == "boards" {
             out.boards = try decoder.decode([ClipBoard].self, from: payload)
             known[id] = Stamp(pinned: false, date: nil, ordinal: 0)
-            continue
+            return
           }
           let clip = try decoder.decode(Clip.self, from: payload)
           guard Self.valid(clip, id: id) else { throw StoreError.damaged }
           known[id] = Stamp(
             pinned: clip.pinned, date: clip.created,
-            ordinal: Int(sqlite3_column_int64(statement, 2)), boardID: clip.boardID, nickname: clip.nickname, explicitStar: clip.explicitStar)
+            ordinal: Int(position), boardID: clip.boardID, nickname: clip.nickname, explicitStar: clip.explicitStar)
           if !clip.expired(at: now) {
             out.clips.append(clip)
             if version == 1 && out.clips.count > 100 { upgrade = true }
           }
         } else {
-          let ordinal = Int(sqlite3_column_int64(statement, 2))
+          let ordinal = Int(position)
           known[id] = Stamp(pinned: false, date: nil, ordinal: ordinal)
           if id == "layout" {
             if version == 3 {
@@ -237,6 +327,7 @@ actor Vault {
           }
         }
       }
+      try execute(db, "COMMIT")
       if kind == .history {
         guard (version == 3) == !out.boards.isEmpty, ClipBoard.valid(out.boards, entries: out.clips)
         else { throw StoreError.damaged }
@@ -306,50 +397,34 @@ actor Vault {
     return out
   }
   private static func valid(_ clip: Clip, id: String) -> Bool {
-    clip.validNickname && (clip.boardID == nil || clip.pinned) && clip.id.uuidString == id
-      && clip.size >= 0 && clip.size <= 16 * 1024 * 1024
-      && clip.parts.count <= 64 && clip.parts.allSatisfy(Clip.validColorPart)
-      && Clip.safe(clip.parts.flatMap { $0.keys })
+    guard clip.validNickname, clip.boardID == nil || clip.pinned, clip.id.uuidString == id,
+      clip.size >= 0, clip.size <= 16 * 1024 * 1024 else { return false }
+    return clip.contentKey.validForArchive
   }
 
   // Migration can supply an existing ID and timestamp for different content.
   // Read even the rows skipped by Stamp, on the same connection before COMMIT.
-  private func verifyHistory(_ snapshot: LibrarySnapshot, db: OpaquePointer, key: SymmetricKey) throws {
-    var statement: OpaquePointer?
-    defer { sqlite3_finalize(statement) }
-    guard sqlite3_prepare_v2(
-      db, "SELECT id,payload,ordinal FROM entries ORDER BY ordinal", -1, &statement, nil
-    ) == SQLITE_OK else { throw StoreError.write }
+  private func verifyHistory(_ snapshot: LibrarySnapshot, db: OpaquePointer, key: SymmetricKey,
+                             version: Int32, bytes: Int) throws {
     let decoder = PropertyListDecoder()
     var index = 0
     var sawBoards = false
     var lastOrdinal: Int64?
-    while true {
-      let state = sqlite3_step(statement)
-      if state == SQLITE_DONE { break }
-      guard state == SQLITE_ROW, let name = sqlite3_column_text(statement, 0),
-        let bytes = sqlite3_column_blob(statement, 1),
-        sqlite3_column_type(statement, 2) == SQLITE_INTEGER
-      else { throw StoreError.write }
-      let id = String(cString: name)
-      let size = Int(sqlite3_column_bytes(statement, 1))
-      let ordinal = sqlite3_column_int64(statement, 2)
-      let payload = try AES.GCM.open(
-        AES.GCM.SealedBox(combined: Data(bytes: bytes, count: size)), using: key,
-        authenticating: aad(id, contentArchive: false))
+    try readEntries(db, key: key, version: version, bytes: bytes) { id, ordinal, payload in
       if id == "boards" {
         guard !sawBoards, !snapshot.boards.isEmpty, ordinal == 0,
           try decoder.decode([ClipBoard].self, from: payload) == snapshot.boards
         else { throw StoreError.write }
         sawBoards = true
-        continue
+        return
       }
       guard index < snapshot.clips.count, lastOrdinal.map({ $0 < ordinal }) ?? true
       else { throw StoreError.write }
       let expected = snapshot.clips[index]
       let clip = try decoder.decode(Clip.self, from: payload)
       guard Self.valid(clip, id: id), clip.id == expected.id, clip.created == expected.created,
-        clip.explicitStar == expected.explicitStar, clip.nickname == expected.nickname, clip.parts == expected.parts, clip.title == expected.title, clip.source == expected.source,
+        clip.explicitStar == expected.explicitStar, clip.nickname == expected.nickname,
+        clip.contentKey == expected.contentKey, clip.title == expected.title, clip.source == expected.source,
         clip.size == expected.size, clip.pinned == expected.pinned, clip.boardID == expected.boardID
       else { throw StoreError.write }
       lastOrdinal = ordinal
@@ -414,12 +489,23 @@ actor Vault {
     let reuse = !create && ready && shelfRows?.canReuse(for: snapshot) == true
     let encoder = PropertyListEncoder()
     encoder.outputFormat = .binary
+    let before = lowSpaceDigest(current)
+    var fullVolume: VaultRevision?
     do {
       let (updated, newLinks) = try database(create: create) { db, version in
         var updated: [String: Stamp] = [:]
         var newLinks: [URL: ShelfLink] = [:]
-        try execute(db, "BEGIN IMMEDIATE")
-        defer { sqlite3_exec(db, "ROLLBACK", nil, nil, nil) }
+        // Spill encrypted dirty pages inside the existing transaction.
+        // Keep the journal and FULL synchronization in force throughout.
+        try execute(db, "PRAGMA cache_size=-512; PRAGMA cache_spill=ON; BEGIN IMMEDIATE")
+        let dataVersion = Self.dataVersion(db)
+        var committed = false
+        defer {
+          if !committed {
+            recoverFailedWrite(db, original: current, dataVersion: dataVersion, fullVolume: &fullVolume)
+          }
+        }
+        if !create, try VaultRevision.read(file) != current { throw StoreError.changed }
         func store<T: Encodable>(_ value: T, id: UUID?, index: Int, pinned: Bool) throws {
           let name = id?.uuidString ?? (kind == .history ? "boards" : "layout")
           let stamp = Stamp(
@@ -448,11 +534,25 @@ actor Vault {
               db, "INSERT OR REPLACE INTO entries VALUES ('\(name)',\(index),?)", -1, &stmt, nil)
               == SQLITE_OK
           else { throw StoreError.write }
-          try sealed.withUnsafeBytes { buf in
-            guard sqlite3_bind_blob(stmt, 1, buf.baseAddress, Int32(buf.count), nil) == SQLITE_OK,
-              sqlite3_step(stmt) == SQLITE_DONE
-            else { throw StoreError.write }
-            sqlite3_clear_bindings(stmt)
+          guard sealed.count <= Self.payloadBudget else { throw StoreError.write }
+          if sealed.count < 1 << 20 {
+            try sealed.withUnsafeBytes { buf in
+              defer { sqlite3_clear_bindings(stmt) }
+              guard sqlite3_bind_blob(stmt, 1, buf.baseAddress, Int32(buf.count), nil) == SQLITE_OK,
+                sqlite3_step(stmt) == SQLITE_DONE else { throw StoreError.write }
+            }
+          } else {
+            // Reserve inside the uncommitted row, avoiding another whole
+            // BLOB in the insert VM. A failed write or close rolls back.
+            guard sqlite3_bind_zeroblob(stmt, 1, Int32(sealed.count)) == SQLITE_OK,
+              sqlite3_step(stmt) == SQLITE_DONE, sqlite3_changes(db) == 1 else { throw StoreError.write }
+            var blob: OpaquePointer?
+            guard sqlite3_blob_open(db, "main", "entries", "payload", sqlite3_last_insert_rowid(db),
+                    1, &blob) == SQLITE_OK else { throw StoreError.write }
+            let written = sqlite3_blob_bytes(blob) == sealed.count && sealed.withUnsafeBytes {
+              sqlite3_blob_write(blob, $0.baseAddress, Int32($0.count), 0) == SQLITE_OK
+            }
+            guard sqlite3_blob_close(blob) == SQLITE_OK, written else { throw StoreError.write }
           }
         }
         if kind == .history {
@@ -515,16 +615,8 @@ actor Vault {
           try execute(db, "DELETE FROM entries WHERE id='\(name)'")
         }
         // Never commit an archive that would exceed our own restore limit.
-        var sizeQuery: OpaquePointer?
-        defer { sqlite3_finalize(sizeQuery) }
-        guard
-          sqlite3_prepare_v2(
-            db, "SELECT IFNULL(SUM(length(payload)),0) FROM entries", -1, &sizeQuery, nil)
-            == SQLITE_OK,
-          sqlite3_step(sizeQuery) == SQLITE_ROW,
-          sqlite3_column_int64(sizeQuery, 0) <= Self.payloadBudget
+        guard let bytes = try? Self.payloadSize(db), (0...Self.payloadBudget).contains(bytes)
         else { throw StoreError.write }
-        sqlite3_reset(sizeQuery)
         // Old builds cap the list at 100 and silently evict the rest on insert.
         // A v2 history keeps the same encrypted records but blocks v1-only readers.
         let required: Int32
@@ -535,10 +627,11 @@ actor Vault {
         }
         if version != required { try execute(db, "PRAGMA user_version=\(required)") }
         if verify {
-          do { try verifyHistory(snapshot, db: db, key: k) }
+          do { try verifyHistory(snapshot, db: db, key: k, version: required, bytes: bytes) }
           catch { throw StoreError.write }
         }
         try execute(db, "COMMIT")
+        committed = true
         return (updated, newLinks)
       }
       known = updated
@@ -549,6 +642,11 @@ actor Vault {
       ready = true
     } catch {
       if create { try? fm.removeItem(at: file) }
+      if let fullVolume, let before,
+        !fm.fileExists(atPath: file.path + "-wal"), !fm.fileExists(atPath: file.path + "-journal"),
+        (try? ShelfFiles.digest(of: file)) == before, (try? VaultRevision.read(file)) == fullVolume {
+        revision = fullVolume
+      }
       throw error
     }
     revision = try VaultRevision.read(file)

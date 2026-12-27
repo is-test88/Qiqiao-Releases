@@ -95,13 +95,17 @@ import AppKit
   }
 
   @concurrent private static func write(_ data: Data, to handle: FileHandle) async throws {
-    try Task.checkCancellation()
-    try handle.write(contentsOf: data)
+    let step = 1 << 20
+    for start in stride(from: data.startIndex, to: data.endIndex, by: step) {
+      try Task.checkCancellation()
+      try handle.write(contentsOf: data[start..<min(start + step, data.endIndex)])
+    }
     try handle.close()
   }
 
-  func show(_ image: CGImage, marks: [Mark], submitting: () -> Void) async throws {
-    try await handoff(image, marks: marks) { url in
+  func show(_ image: CGImage, marks: [Mark], style: EditorCanvasStyle = EditorCanvasStyle(),
+            isScroll: Bool = false, submitting: () -> Void) async throws {
+    try await handoff(image, marks: marks, style: style, isScroll: isScroll) { url in
       submitting()
       let options = NSWorkspace.OpenConfiguration()
       options.addsToRecentItems = false
@@ -113,10 +117,12 @@ import AppKit
     }
   }
 
-  func handoff(_ image: CGImage, marks: [Mark], openCopy: (URL) async throws -> Void) async throws {
+  func handoff(_ image: CGImage, marks: [Mark], style: EditorCanvasStyle = EditorCanvasStyle(),
+               isScroll: Bool = false, openCopy: (URL) async throws -> Void) async throws {
     try Task.checkCancellation()
     guard !closed else { throw CancellationError() }
-    let bytes = try await Flatten.png(image, marks: marks)
+    let bytes = try await EditorExport.encode(image, marks: marks, style: style, options: ShelfImages(),
+                                              isScroll: isScroll, storage: .delivery)
     try Task.checkCancellation()
     guard !closed else { throw CancellationError() }
     let url = directory.appendingPathComponent(UUID().uuidString + ".png")

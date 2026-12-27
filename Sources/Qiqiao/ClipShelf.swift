@@ -8,7 +8,7 @@ struct ClipShelf: Sendable {
   init?(_ item: Clip) {
     typealias Tag = NSPasteboard.PasteboardType
     let allowed: Set<String> = [Tag.fileURL.rawValue, Tag.URL.rawValue, Tag.string.rawValue]
-    guard (1...64).contains(item.parts.count), !item.expired(at: Date()),
+    guard item.compactText == nil, (1...64).contains(item.parts.count), !item.expired(at: Date()),
       item.parts.allSatisfy({ part in
         part[Tag.fileURL.rawValue] != nil && part.keys.allSatisfy(allowed.contains)
           && part.values.allSatisfy { $0.count <= 16 * 1024 }

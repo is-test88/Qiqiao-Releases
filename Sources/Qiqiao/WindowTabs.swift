@@ -272,24 +272,24 @@ struct WindowTabPage: View {
   let model: Model
   let row: Target
   @State private var query = ""
+  @State private var expanded = false
 
   private func tabButton(_ item: WindowTab, tabs: WindowTabs) -> some View {
     Button {
       tabs.choose(item, model: model)
     } label: {
       HStack(spacing: 10) {
-        Text(String(item.index)).monospacedDigit().foregroundStyle(Color.clayCaption)
+        Text(String(item.index)).foregroundStyle(Color.clayCaption)
           .frame(minWidth: 24)
         Text(item.title).lineLimit(1).truncationMode(.middle).help(item.title)
         Spacer()
-        if item.selected {
-          Label("上次选中", systemImage: "checkmark.circle.fill")
-            .font(.callout.weight(.medium)).foregroundStyle(Color.ink)
-            .help("刷新列表可查看最新选择")
-        }
+        Image(systemName: "checkmark").foregroundStyle(Color.studioAccent)
+          .frame(width: 16).opacity(item.selected ? 1 : 0)
+          .help("读取时选中，刷新可查看最新选择")
+          .accessibilityHidden(true)
       }.frame(minHeight: 30).clayRow()
         .contentShape(Rectangle())
-    }.buttonStyle(.plain).disabled(tabs.busy)
+    }.buttonStyle(SoftPress(raised: false)).disabled(tabs.busy)
       .accessibilityLabel("第 \(item.group) 组，第 \(item.index) 页，\(item.title)")
       .accessibilityValue(item.selected ? "读取时选中" : "")
       .accessibilityHint("选择标签页并切换到此窗口")
@@ -301,28 +301,36 @@ struct WindowTabPage: View {
     let matches = tabs.rows.filter { $0.matches(query) }
     VStack(spacing: 8) {
       HStack {
-        Button("返回窗口") { tabs.clear() }
-        Text(row.name + " · " + row.detail).lineLimit(1).truncationMode(.middle)
-          .help(row.name + " · " + row.detail)
-        Spacer()
-        if tabs.busy { ProgressView().controlSize(.small).accessibilityLabel("正在查找标签页") }
-        Button("刷新") { tabs.show(row, desktop: catalog.desktop) }.disabled(tabs.busy)
+        Button { tabs.clear() } label: { Label("返回列表", systemImage: "chevron.left") }.fixedSize()
+        Text(row.name).foregroundStyle(Color.studioDetail).lineLimit(1).truncationMode(.middle).help(row.name)
+        if !row.detail.isEmpty && row.detail != row.name {
+          Text(row.detail).lineLimit(1).truncationMode(.middle).help(row.detail)
+        }
+        Spacer(minLength: 0)
+        Button("刷新") { tabs.show(row, desktop: catalog.desktop) }.disabled(tabs.busy).fixedSize()
       }
-      ClaySearch(hint: "查找此窗口的标签页", query: $query)
-      if matches.isEmpty {
+      ClaySearch(hint: "查找标签页", query: $query)
+      if tabs.busy && tabs.rows.isEmpty {
+        TargetListPlaceholder(tabs: true)
+      } else if matches.isEmpty {
         Spacer()
-        Text(tabs.busy ? "正在读取标签页…" : tabs.rows.isEmpty
-          ? (tabs.failure ?? "无法读取此窗口的标签页，可返回列表切换窗口") : "没有匹配的标签页")
+        Text(tabs.rows.isEmpty ? (tabs.failure ?? "无法读取此窗口的标签页") : "没有匹配的标签页")
           .foregroundStyle(Color.clayCaption)
         Spacer()
       } else {
         ClayScroll {
           LazyVStack(alignment: .leading, spacing: 6) {
-            let groups = Dictionary(grouping: matches, by: \.group)
+            let visible = WindowResults.visible(matches, expanded: expanded, query: query)
+            let groups = Dictionary(grouping: visible, by: \.group)
             ForEach(groups.keys.sorted(), id: \.self) { group in
-              Text("第 \(group) 组").font(.headline).padding(.leading, 8)
-                .padding(.top, 6).accessibilityAddTraits(.isHeader)
+              if tabs.rows.first?.group != tabs.rows.last?.group {
+                Text("第 \(group) 组").font(.headline).padding(.leading, 8)
+                  .padding(.top, 6).accessibilityAddTraits(.isHeader)
+              }
               ForEach(groups[group] ?? []) { item in tabButton(item, tabs: tabs) }
+            }
+            if visible.count < matches.count {
+              Button("显示更多") { expanded = true }.accessibilityLabel("显示全部标签页")
             }
           }
         }

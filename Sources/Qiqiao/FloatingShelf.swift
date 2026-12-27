@@ -148,6 +148,8 @@ struct FloatingShelfCard: View {
   @ViewBuilder private var panelContent: some View {
     if let page = model.deck.pages.first(where: { $0.id == id }) {
       let files = page.shelf.chosen([])
+      let visible = Array(files.prefix(4))
+      let names = ShelfFileNames(visible, accesses: page.shelf.accesses)
       let tint = ClipBoard.Tint.allCases[page.color].color
       let progress = (model.contentPage ?? model.deck.selected) == id ? model.promiseProgress : nil
       let favorites = hover.active && !hover.contentOnly && progress == nil ? model.shelfActions.favorites : []
@@ -172,7 +174,7 @@ struct FloatingShelfCard: View {
             Text(status ? hover.feedback : page.name).font(.system(size: 13, weight: .semibold))
               .lineLimit(1).truncationMode(.middle).help(status ? hover.feedback : page.name)
             Spacer(minLength: 0)
-            if !page.shelf.urls.isEmpty {
+            if files.count != page.shelf.urls.count {
               Text("\(page.shelf.urls.count) 项").font(.caption.monospacedDigit()).foregroundStyle(Color.studioDetail)
             }
           }
@@ -201,7 +203,7 @@ struct FloatingShelfCard: View {
               .accessibilityHidden(true)
           }
         }
-        .help(files.prefix(4).map(\.lastPathComponent).joined(separator: "\n") + (files.count > 4 ? "\n共 \(files.count) 项" : ""))
+        .help(visible.map(names.title).joined(separator: "\n") + (files.count > 4 ? "\n共 \(files.count) 项" : ""))
         .accessibilityHint("点按展开，拖动中间纸叠可拖出可用文件")
         if showWarning {
           Text("临时文件仅本次可用，需导出")
@@ -212,9 +214,9 @@ struct FloatingShelfCard: View {
           ShelfPromiseStatus(model: model, received: progress)
         } else if !favorites.isEmpty {
           let selected = hover.armed ? hover.action : nil
-          Text(selected.map { "松手" + $0.title } ?? (hover.armed ? dropLabel : "停留选动作 · " + dropLabel))
+          Text(selected.map { "松手" + $0.title } ?? (hover.armed ? dropLabel : "停留选操作，" + dropLabel))
             .font(.system(size: 12, weight: .semibold, design: .rounded))
-            .lineLimit(1).frame(height: 18)
+            .lineLimit(1).minimumScaleFactor(0.85).frame(height: 18)
           HStack(spacing: ShelfActionStrip.spacing(favorites.count)) {
             ForEach(favorites) { action in
               Image(systemName: model.shelfActions.symbol(action))
@@ -426,7 +428,7 @@ struct FloatingShelfCard: View {
           accepted = model.runShelfAction(action, urls: urls, feedback: feedback)
         }
       } else {
-        accepted = model.acceptShelfDrop(board, to: .page(id), activate: false) { [weak self] text in
+        accepted = model.acceptShelfDrop(sender, to: .page(id), activate: false) { [weak self] text in
           self?.hover.report(text)
         }
         if accepted { hover.sent(model.note) } else { hover.report(model.note) }
@@ -662,11 +664,10 @@ private struct ShelfFan: View {
         if urls.isEmpty {
           ZStack(alignment: .bottom) {
             RoundedRectangle(cornerRadius: h * 0.13)
-              .fill(tint.opacity(0.28).gradient)
+              .fill(tint.opacity(0.28))
               .frame(width: h * 1.04, height: h * 0.50)
             let paper = RoundedRectangle(cornerRadius: h * 0.09)
-            paper.fill(.white.gradient)
-              .overlay(paper.strokeBorder(tint.opacity(0.32), lineWidth: 0.8))
+            paper.fill(.white)
               .overlay {
                 Image(systemName: receiving ? "plus" : "arrow.down")
                   .font(.system(size: h * 0.31, weight: .bold, design: .rounded))
@@ -675,11 +676,9 @@ private struct ShelfFan: View {
               .frame(width: h * 0.66, height: h * 0.72)
               .rotationEffect(.degrees(receiving ? 0 : -7))
               .offset(y: -h * 0.21)
-            ShelfPocket().fill(tint.gradient)
-              .overlay(ShelfPocket().stroke(.white.opacity(0.45), lineWidth: 0.7))
+            ShelfPocket().fill(tint)
               .frame(width: h * 1.16, height: h * 0.39)
           }
-          .shadow(color: tint.opacity(0.18), radius: 3, y: 2)
         } else {
           ForEach(urls.indices, id: \.self) { index in
             let position = CGFloat(index) - CGFloat(urls.count - 1) / 2

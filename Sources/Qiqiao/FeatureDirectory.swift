@@ -4,7 +4,7 @@ import Foundation
 struct Feature: Identifiable {
   enum Route: Hashable {
     case settings(Module), manage(Module), quick(QuickAction)
-    case shortcuts, startup, update, feedback, privacy, ignored, shotFeedback
+    case shortcuts, startup, update, feedback, privacy, ignored, shotFeedback, shotBatch
     case pdf, collage, convert, folder, importClipboard, shelfActions, shelfWatch
     case shelfHide, shelfExclude, shelfTrigger, wheelButtons, wheelApps, wheelDevices
     case windowRules, windowProfile, halfHour, historyImport, historyExport, client, usage
@@ -33,6 +33,7 @@ struct Feature: Identifiable {
   }
   static let directory: [Feature] = modules + [
     Feature("shot.area", .capture, "区域截图", "框选后标注，回车复制", .quick(.area), "截屏 框选 画箭头 打码 马赛克 标注"),
+    Feature("shot.batch", .capture, "连续截图", "跨应用收集多张图，排序后拖出、拼图或导出 PDF", .shotBatch, "连截 批量截图 资料采集 多图交付 压缩副本 保存并复制路径"),
     Feature("shot.long", .capture, "滚动截长图", "框选后向上或向下滚动", .quick(.shotLong), "长截图 滚动长截图 滚动截图 截全页 长图 网页截图 cjt"),
     Feature("shot.text", .capture, "提取文字", "框选屏幕上的文字", .quick(.ocr), "识字 截图识字 OCR 图片转文字 图片变文字 文字识别"),
     Feature("shot.color", .capture, "屏幕取色", "点击屏幕复制色值", .quick(.color), "吸管 色值 HEX 拾色器 取色器"),
@@ -44,7 +45,7 @@ struct Feature: Identifiable {
     Feature("shot.open", .capture, "打开图片进行标注", "从本机或剪贴板打开图片", .manage(.capture), "截图与标注 剪贴板图片 打开文件 编辑图片 透明阴影"),
     Feature("shot.timing", .capture, "截图延时与尺寸", "调整框选尺寸、阴影和倒计时", .settings(.capture), "定时截图 延迟截图 截图阴影 窗口吸附 截图倒计时 截菜单 截下拉菜单 过几秒截图"),
     Feature("shot.feedback", .capture, "截图完成反馈", "设置提示音、触控板触感与通知", .shotFeedback, "提示音 触感 通知"),
-    Feature("shelf.pdf", .shelf, "图片转 PDF", "选择图片，按顺序每张一页", .pdf, "图片制成PDF 照片合成文档 图片转文档 图片合成文档 图片合成PDF"),
+    Feature("shelf.pdf", .shelf, "导出 PDF", "选择图片，按顺序每张一页", .pdf, "图片转PDF 图片制成PDF 照片合成文档 图片转文档 图片合成文档 图片合成PDF"),
     Feature("shelf.join", .shelf, "多张图片拼长图", "选择至少两张图片，调整排列和间距", .collage, "拼图 拼长图 合并图片 图片拼接 拼接图片 上下接图"),
     Feature("shelf.convert", .shelf, "转换图片格式", "选择图片，缩放或去除拍摄信息", .convert, "转换格式 转格式 图片压缩 缩放 JPG JPEG PNG HEIC 去除EXIF 移除元数据 EXIF 去除拍摄信息"),
     Feature("shelf.show", .shelf, "在桌面悬浮暂存架", "拖入文件，切换应用后再拖出", .quick(.shelf), "显示暂存架 浮窗 文件中转 临时放文件 跨窗口拖文件"),
@@ -56,17 +57,17 @@ struct Feature: Identifiable {
     Feature("shelf.files", .shelf, "管理暂存文件", "选中文件后点「操作」打包、复制路径或分享", .manage(.shelf), "管理文件 ZIP 压缩包 打包 复制路径 复制文件名 复制名称清单 文件清单 复制到 快速查看 压缩ZIP 文件夹"),
     Feature("shelf.read", .shelf, "识别暂存图片", "选中图片，在操作中提取文字与二维码", .manage(.shelf), "图片识字 批量识别"),
     Feature("shelf.share", .shelf, "分享暂存文件", "在「操作」中选择分享方式", .manage(.shelf), "系统分享 隔空投送 AirDrop 打开方式"),
-    Feature("shelf.actions", .shelf, "暂存架即时动作", "收藏、图标与排序", .shelfActions, "快捷操作 收藏动作"),
+    Feature("shelf.actions", .shelf, "暂存架快捷操作", "收藏、图标与排序", .shelfActions, "暂存架即时动作 收藏动作"),
     Feature("shelf.watch", .shelf, "暂存架自动接收", "截图与文件夹监控", .shelfWatch, "文件夹监控 自动接收截图"),
     Feature("shelf.hide", .shelf, "暂存架浮窗自动收起", "拖出与闲置", .shelfHide, "自动关闭"),
-    Feature("shelf.ignore", .shelf, "暂存架拖动唤出 · 忽略应用", "选择拖动时不唤出浮窗的应用", .shelfExclude, "忽略应用"),
+    Feature("shelf.ignore", .shelf, "拖动时不唤出暂存架的应用", "选择拖动时不唤出浮窗的应用", .shelfExclude, "暂存架拖动唤出 忽略应用"),
     Feature("shelf.trigger", .shelf, "暂存架拖动唤出", "设置 Shift、摇动、刘海与屏幕角落", .shelfTrigger, "晃动 摇动 shift 热区"),
     Feature("clip.plain", .paste, "复制纯文本", "选中记录后按 ⇧↩ 去除格式", .manage(.paste), "纯文本粘贴 去格式 无格式粘贴 去除格式"),
     Feature("clip.line", .paste, "合并为一行", "选中多行文字，编辑副本后复制", .manage(.paste), "单行 去换行 合并多行 合并成一行 合并空白为单行"),
     Feature("clip.edit", .paste, "编辑剪贴板副本", "选中记录，在更多操作中编辑", .manage(.paste), "整理链接 移除查询参数 转换文本 去首尾空白 旋转图片 翻转图片"),
     Feature("clip.pause", .paste, "暂停或恢复记录", "在剪贴板设置或历史页顶部选择时长或恢复记录", .manage(.paste), "记录与保存 暂停5分钟 暂停30分钟 暂停到手动恢复 定时暂停 暂停记录 不记录 停止记录 暂停剪贴板 恢复记录"),
     Feature("clip.scope", .paste, "剪贴板记录范围", "选择记录所有可读取内容，或跳过应用标记为私密或临时的内容", .settings(.paste), "记录范围 记录所有 密码 验证码 私密 临时 敏感内容"),
-    Feature("clip.ignore", .paste, "剪贴板 · 忽略应用", "设置不记录这些应用的忽略列表", .ignored, "忽略列表 不记录这些应用 排除应用"),
+    Feature("clip.ignore", .paste, "剪贴板忽略的应用", "设置不记录这些应用的忽略列表", .ignored, "剪贴板忽略应用 忽略应用 忽略列表 不记录这些应用 排除应用"),
     Feature("clip.keep", .paste, "历史保留时间", "调整剪贴板保存天数", .settings(.paste), "自动清理普通记录 普通记录保留时间 保留周期 过期"),
     Feature("clip.import", .paste, "导入剪贴板数据", "打开迁移向导，选择来源", .historyImport, "导入历史 迁移剪贴板"),
     Feature("clip.export", .paste, "加密导出历史或收藏板", "选择要备份的记录", .historyExport, "备份历史 导出剪贴板"),
@@ -134,7 +135,7 @@ struct Feature: Identifiable {
     Feature("settings.keys", nil, "全局快捷键", "按工具查看或修改", .shortcuts, "热键 快捷键冲突"),
     Feature("settings.start", nil, "登录时打开七巧", "管理登录项", .startup, "开机启动 自启动"),
     Feature("settings.privacy", nil, "隐私与数据", "系统权限与本地保存", .privacy, "辅助功能 屏幕录制 权限"),
-    Feature("settings.feedback", nil, "关于七巧 · 问题反馈", "提交建议", .feedback, "建议 报错"),
+    Feature("settings.feedback", nil, "问题反馈", "提交建议", .feedback, "关于七巧 建议 报错"),
     Feature("settings.update", nil, "软件更新", "检查更新与新版本", .update, "升级 检查更新")
   ]
 
@@ -173,10 +174,10 @@ struct Feature: Identifiable {
       for action in QuickAction.menuOrder {
         let conflict = shortcuts.conflicts[action] == chord
         guard conflict || shortcuts.bindings[action] == chord else { continue }
-        let hint = conflict ? "快捷键冲突，点按检查设置" : action.purpose + " · 查看或修改快捷键"
+        let hint = conflict ? "快捷键冲突，点按检查设置" : action.purpose + "。点按可修改快捷键"
         let module = ShortcutGroup.allCases.first { $0.actions.contains(action) }?.module
         found.append(Feature("binding.\(action.rawValue)", module, action.title,
-          "\(chord.label) · \(hint)", .shortcuts, chord.label, binding: .action(action)))
+          "\(chord.label)　\(hint)", .shortcuts, chord.label, binding: .action(action)))
       }
     }
     if let cycle = input.cycle, let key = input.keycap {
@@ -188,7 +189,7 @@ struct Feature: Identifiable {
           shortcuts.cyclePaused ? "已暂停，查看快捷键设置" : "查看或修改切换设置"
         let id = tab ? "windows.cycle" : "windows.cycle.\(cycle.letter)"
         found.append(Feature(id, .windows, cycle.reverse ? "反向循环切换" : "循环切换",
-          "\(key) · \(hint)", .shortcuts, key, binding: tab ? .cycleTab : .cycleGroups))
+          "\(key)　\(hint)", .shortcuts, key, binding: tab ? .cycleTab : .cycleGroups))
       }
     }
     if found.isEmpty, let key = input.keycap {

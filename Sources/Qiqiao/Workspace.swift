@@ -81,16 +81,12 @@ struct WorkspaceNavigation<Search: View>: View {
                 .foregroundStyle(active ? Color.studioAccent : Color.studioDetail)
                 .frame(width: 22, height: 22).accessibilityHidden(true)
               Text(tab.rawValue).foregroundStyle(active ? Color.studioAccent : Color.studioInk)
-                .font(.system(size: 13.5, weight: active ? .semibold : .regular))
+                .font(.system(size: 13.5, weight: .medium))
                 .lineLimit(1).fixedSize()
               Spacer(minLength: 0)
             }.padding(.horizontal, 10).frame(height: 38)
               .overlay(alignment: .trailing) {
-                if tab == .awake && model.power.active {
-                  Circle().fill(.green).frame(width: 7, height: 7)
-                    .padding(.trailing, 8).accessibilityLabel("正在唤醒，" + model.power.sessionSummary)
-                    .help(model.power.sessionSummary)
-                } else if tab == .paste && !active && model.clipEditor?.hasChanges == true {
+                if tab == .paste && !active && model.clipEditor?.hasChanges == true {
                   Image(systemName: "pencil").font(.caption).padding(.trailing, 8)
                     .accessibilityLabel("有未完成的编辑").help("返回剪贴板继续编辑")
                 }
@@ -130,7 +126,7 @@ struct WorkspaceNavigation<Search: View>: View {
               .foregroundStyle(active ? Color.studioAccent : Color.studioDetail)
               .frame(width: 22, height: 22).accessibilityHidden(true)
             Text(model.settings ? "返回工具" : "七巧设置")
-              .font(.system(size: 13.5, weight: active ? .semibold : .regular))
+              .font(.system(size: 13.5, weight: .medium))
               .foregroundStyle(active ? Color.studioAccent : Color.studioInk).lineLimit(1)
             Spacer(minLength: 0)
             if !model.settings && model.updater.hasAvailableUpdate {
@@ -161,12 +157,9 @@ struct WorkspaceCapture: View {
       VStack(spacing: 7) {
         Image(systemName: symbol).font(.system(size: 20, weight: .medium)).foregroundStyle(Color.studioAccent)
         Text(title).font(.system(size: 13, weight: .medium)).lineLimit(1)
-        if let action, let key = model.shortcut.activeLabel(for: action) {
-          Text(key).font(.caption).foregroundStyle(Color.studioDetail)
-        }
-      }.frame(maxWidth: .infinity).frame(height: 78).contentShape(Rectangle())
+      }.frame(maxWidth: .infinity).frame(height: 66).contentShape(Rectangle())
     }.buttonStyle(SoftPress(radius: 9))
-      .panelHint((hint ?? title) + (action.flatMap { model.shortcut.activeLabel(for: $0) }.map { " · " + $0 } ?? ""))
+      .panelHint((hint ?? title) + (action.flatMap { model.shortcut.activeLabel(for: $0) }.map { "（" + $0 + "）" } ?? ""))
   }
 
   var body: some View {
@@ -174,6 +167,8 @@ struct WorkspaceCapture: View {
       WorkspaceGroup("截取屏幕") {
         HStack(spacing: 8) {
           tool("选取区域", "viewfinder", .area, hint: "自由选择时按住 Shift 点选多个窗口，回车合成") { model.capture(.area) }
+          tool(model.shotBatch.map { "本批 \($0.count) 张" } ?? "连续截图", "rectangle.stack",
+               hint: "截取多张图片后可排序、拖出或导出", run: model.openShotBatch)
           tool("单个窗口", "macwindow", .shotWindow) { model.capture(.window) }
           tool("多窗口合成", "macwindow.on.rectangle", .shotWindows, hint: "逐个点选窗口，回车合成。可能显示被遮挡的内容") { model.capture(.windows) }
             .accessibilityHint("逐个选择，回车合成。可能显示被遮挡的内容")
@@ -186,7 +181,7 @@ struct WorkspaceCapture: View {
           HStack(spacing: 8) {
             tool("提取文字", "text.viewfinder", .ocr) { model.capture(.text) }
             tool("识别二维码", "qrcode.viewfinder", .shotQR, hint: "只展示二维码内容，不自动打开链接") { model.capture(.qr) }
-            tool("取色", "eyedropper", .color, hint: "复制 sRGB HEX") { model.sample() }
+            tool("取色", "eyedropper", .color, hint: "复制十六进制颜色值") { model.sample() }
           }
         }
         WorkspaceGroup("打开并标注") {
@@ -612,23 +607,35 @@ struct WorkspaceCapture: View {
         print("workspace cards=queue-copy queue-preview retained=5 isolated")
         return
       }
+      // Double-click and copy promote the item. Resolve each subsequent
+      // click by identity in this four-card fixture's current order.
+      func slot(_ item: Clip) -> CGFloat? {
+        guard let index = model.history.entries.firstIndex(where: ClipVersion(item).matches) else { return nil }
+        return CGFloat(index) * 212
+      }
+      func copied(_ item: Clip) -> Bool {
+        board.string(forType: .string) == item.title && slot(item) == 0
+          && model.history.entries.count == rows.count
+          && Set(model.history.entries.map(\.id)) == Set(rows.map(\.id))
+      }
       await click(710, 321)
       guard board.changeCount == initial, model.clipPreview == nil else { exit(135) }
       await click(710, 321, count: 2)
-      guard board.string(forType: .string) == rows[2].title, model.clipPreview == nil else { exit(146) }
-      await click(583, 471)
-      guard board.string(forType: .string) == rows[1].title else { exit(136) }
+      guard copied(rows[2]), model.clipPreview == nil, let copySlot = slot(rows[1]) else { exit(146) }
+      await click(copySlot + 371, 471)
+      guard copied(rows[1]) else { exit(136) }
       await click(995, 585)
-      guard board.string(forType: .string) == rows[2].title else { exit(137) }
-      let copied = board.changeCount
-      await click(545, 471)
-      guard model.clipPreview?.matches(rows[1]) == true, board.changeCount == copied else { exit(138) }
+      guard copied(rows[2]), let previewSlot = slot(rows[1]) else { exit(137) }
+      let change = board.changeCount
+      await click(previewSlot + 333, 471)
+      guard model.clipPreview?.matches(rows[1]) == true, board.changeCount == change else { exit(138) }
       panel.cancelOperation(nil)
       try? await Task.sleep(for: .milliseconds(400))
       guard model.clipPreview == nil, panel.isVisible else { exit(145) }
       await click(915, 585)
-      guard model.clipPreview?.matches(rows[1]) == true, board.changeCount == copied else { exit(139) }
+      guard model.clipPreview?.matches(rows[1]) == true, board.changeCount == change else { exit(139) }
       print("workspace cards=select double-copy card-copy footer-copy card-preview footer-preview isolated")
+      print("workspace cards=recency text link text retained=4")
     }
 
     // Send only in-process clicks to the fixture's own panel. The archive
@@ -844,7 +851,9 @@ struct WorkspaceCapture: View {
       }
       model.select(.paste)
       panel.makeKeyAndOrderFront(nil)
-      NSApp.activate()
+      // This foreground-only preview starts as a menu app from a shell.
+      // Request foreground once, then abort on any subsequent loss of focus.
+      NSApp.activate(ignoringOtherApps: true)
       // App activation is asynchronous. Require actual foreground ownership before testing.
       var everActive = false
       for _ in 0..<30 {
@@ -865,6 +874,10 @@ struct WorkspaceCapture: View {
         print("workspace focus=initial-failed", "appActive", active,
           "key", key, "history", history,
           "visible", panel.isVisible, "space", panel.isOnActiveSpace)
+        print("workspace focus=system", "policy", NSApp.activationPolicy().rawValue,
+          "hidden", NSApp.isHidden, "front", NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid(),
+          "current", NSRunningApplication.current.isActive, "mouse", !panel.ignoresMouseEvents,
+          "occluded", !panel.occlusionState.contains(.visible))
         print("workspace focus=desktop", "reason", sample.reason, "session", sample.session,
           "onConsole", sample.onConsole.map(String.init) ?? "unknown",
           "locked", sample.locked.map(String.init) ?? "unknown", "displayActive", sample.displayActive,

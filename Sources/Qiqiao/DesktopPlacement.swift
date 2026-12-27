@@ -42,7 +42,7 @@ extension DesktopSnapshot {
           result[i].detail = "\(visible.count) 个可见窗口"
         } else if !changingOwners.contains(row.pid) && !indices.isEmpty && indices.allSatisfy({ state($0) == .offScreen }) {
           result[i].placement = .offScreen
-          result[i].detail = "仅屏外 · \(indices.count) 个窗口"
+          result[i].detail = "\(indices.count) 个窗口均在屏外"
         } else {
           result[i].detail = "窗口位置未知"
         }

@@ -144,7 +144,7 @@ struct ClipBatchView: View {
     HStack(spacing: 7) {
       Button("完成", action: close)
       let all = rows.count == batch.count && batch.count > 0
-      Button(all ? "取消全选" : "全选") {
+      SelectAllButton(clear: all) {
         if all { batch = ClipBatch() } else { batch.selectAll(rows) }
       }.disabled(!ready || rows.isEmpty)
       Text("已选 \(batch.count) / \(rows.count)").monospacedDigit().font(.callout)
@@ -162,7 +162,7 @@ struct ClipBatchView: View {
           Button("移到未归类收藏") { run(.change(.move(nil))) }
         }.clayMenu().fixedSize()
         Button("删除…", action: requestDeletion).disabled(batch.removable == 0)
-          .help("⌫ 确认删除未收藏记录")
+          .help("按 ⌫ 确认删除未收藏记录，收藏和原文件会保留")
         Button("合并文本") { run(.copy(plain: true)) }.help("用换行分隔所选文本")
         Button("原格式复制") { run(.copy(plain: false)) }.buttonStyle(ClayButton(primary: true))
       }.disabled(batch.count == 0 || !ready)
@@ -210,12 +210,12 @@ struct ClipBatchView: View {
         }.onChange(of: cursor) { _, id in if let id { reader.scrollTo(id) } }
       }
       HStack {
-        Text("按列表顺序处理 · 删除会保留收藏")
+        Text("按列表顺序处理，删除时保留收藏")
         Spacer()
         Text("↑↓ 移动   空格 选择   ⌘A 全选")
         if paste != nil {
           Button(model.alwaysPlain ? "粘贴合并文本 ↩" : "粘贴所选 ↩") { run(.paste(plain: model.alwaysPlain)) }
-            .disabled(batch.count == 0 || !ready).help("⇧↩ 合并纯文本 · ⌘C 仅复制")
+            .disabled(batch.count == 0 || !ready).help("⇧↩ 合并纯文本\n⌘C 仅复制")
         } else {
           Text(model.alwaysPlain ? "↩ / ⌘C 合并文本" : "↩ / ⌘C 原格式复制   ⇧↩ 合并文本")
         }

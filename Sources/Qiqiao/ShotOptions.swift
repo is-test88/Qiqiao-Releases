@@ -38,10 +38,14 @@ struct ShotArea: Equatable {
   let display: ShotDisplay
   let rect: CGRect
   let geometry: ShotGeometry
+  let pixelScale: CGFloat
 
-  init(_ rect: CGRect, on display: ShotDisplay) throws {
+  init(_ rect: CGRect, on display: ShotDisplay, pixelScale: CGFloat? = nil) throws {
     self.display = display
-    geometry = try ShotGeometry(selection: rect, display: display.frame.size, scale: display.scale)
+    self.pixelScale = pixelScale ?? display.scale
+    // A window spanning mixed-density displays is captured at its maximum
+    // backing scale. Keep edits on that pixel grid through the final crop.
+    geometry = try ShotGeometry(selection: rect, display: display.frame.size, scale: self.pixelScale)
     self.rect = CGRect(
       x: geometry.source.minX, y: display.frame.height - geometry.source.maxY,
       width: geometry.source.width, height: geometry.source.height)
@@ -76,6 +80,6 @@ struct ShotOptions {
     if delay > 0 { parts.append("延时 \(delay) 秒") }
     if shadow { parts.append("选区阴影") }
     if windowShadow { parts.append("窗口阴影") }
-    return parts.joined(separator: " · ")
+    return parts.joined(separator: "，")
   }
 }

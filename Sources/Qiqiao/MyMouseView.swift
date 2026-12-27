@@ -2,7 +2,17 @@
   import AppKit
   import SwiftUI
 
-  private enum MyMouseTab: String, CaseIterable, Identifiable {
+  private extension LogiDevice {
+    var pairedHosts: [LogiHostChannel] {
+      supportedHIDPP && capabilities.contains(.changeHost) ? hostChannels.filter(\.paired) : []
+    }
+
+    var showsDeviceInfo: Bool {
+      hardware.millivolts != nil || hardware.dpi != nil || slotIndex.map { (1...6).contains($0) } == true
+    }
+  }
+
+  private enum MyMouseTab: String, Identifiable {
     case buttons = "按键"
     case pointer = "指针与滚轮"
     case hosts = "主机与设备"
@@ -23,7 +33,7 @@
     let wheel: Wheel
     @Environment(\.dismiss) private var dismiss
     @State private var tab: MyMouseTab = .buttons
-    @State private var pendingHostChannel: LogiHostChannel?
+    @State private var pendingHost: LogiHostSwitch?
     @State private var editingSlot: LogiButtonSlot?
     @State private var hoveredSlot: LogiButtonSlot?
     @State private var draftDPI: Double = 1000
@@ -32,6 +42,17 @@
 
     private let buttonCoordinator = LogiButtonCoordinator.shared
     private let quickDPIOptions = [800, 1000, 1500, 2400, 3200, 4000]
+
+    private var availableTabs: [MyMouseTab] {
+      var tabs: [MyMouseTab] = [.buttons]
+      guard let device = controller.selectedDevice else { return tabs }
+      if device.supportedHIDPP && (device.canSetDPI || device.hardware.smartShiftMode != nil
+        || device.hardware.rate != nil || controller.canRestoreBaseline(for: device.id)) {
+        tabs.append(.pointer)
+      }
+      if device.showsDeviceInfo || !device.pairedHosts.isEmpty { tabs.append(.hosts) }
+      return tabs
+    }
 
     var body: some View {
       VStack(spacing: 0) {
@@ -45,10 +66,9 @@
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-        Divider().foregroundStyle(Color.studioLine)
-        footerBar
+        feedback
       }
-      .frame(width: 820, height: 550)
+      .frame(minWidth: 710, idealWidth: 820, maxWidth: 820, minHeight: 510, idealHeight: 550, maxHeight: 550)
       .background(Color.cream)
       .foregroundStyle(Color.ink)
       .buttonStyle(ClayButton())
@@ -64,26 +84,15 @@
         }
       }
       .onChange(of: controller.selectedDevice, initial: true) { _, dev in
+        pendingHost = nil
         guard let dev else { return }
         if let dpi = dev.hardware.dpi { draftDPI = Double(dpi) }
         if let mode = dev.hardware.smartShiftMode { draftSmartShift = mode }
         if let sens = dev.hardware.smartShiftSensitivity { draftSensitivity = Double(sens) }
       }
-      .alert(
-        "切换到通道 \(pendingHostChannel?.index ?? 1)？",
-        isPresented: Binding(
-          get: { pendingHostChannel != nil },
-          set: { if !$0 { pendingHostChannel = nil } }
-        )
-      ) {
-        Button("取消", role: .cancel) { pendingHostChannel = nil }
-        Button("确认切换") {
-          guard let channel = pendingHostChannel, let dev = controller.selectedDevice else { return }
-          pendingHostChannel = nil
-          Task { _ = await controller.switchHost(toChannel: channel.index, on: dev.id) }
-        }
-      } message: {
-        Text("切走后本机将暂时失去该鼠标输入。需要返回本机时，请按鼠标底部的 Easy-Switch 按钮切回原通道，回来后七巧会自动重新识别。")
+      .onChange(of: tab) { _, _ in pendingHost = nil }
+      .onChange(of: availableTabs) { _, tabs in
+        if !tabs.contains(tab) { tab = .buttons }
       }
     }
 
@@ -92,9 +101,6 @@
     private var headerBar: some View {
       HStack(spacing: 12) {
         HStack(spacing: 8) {
-          Image(systemName: "computermouse.fill")
-            .font(.system(size: 16, weight: .semibold))
-            .foregroundStyle(Color.studioAccent)
           if controller.devices.count > 1, let selected = controller.selectedDevice {
             Menu {
               ForEach(controller.devices) { dev in
@@ -118,45 +124,30 @@
         }
 
         if let dev = controller.selectedDevice {
-          HStack(spacing: 6) {
+          HStack(spacing: 12) {
             Text(dev.connection.rawValue)
-              .font(.caption)
-              .padding(.horizontal, 8).padding(.vertical, 3)
-              .background(Color.studioPanel, in: Capsule())
-              .overlay(Capsule().strokeBorder(Color.studioLine, lineWidth: 0.5))
-
-            if controller.readingDetails {
-              ProgressView().controlSize(.small)
-              Text("读取中…").font(.caption).foregroundStyle(Color.studioDetail)
-            } else if !dev.awake {
-              Label("移动鼠标唤醒", systemImage: "moon.zzz.fill")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.orange)
-                .padding(.horizontal, 8).padding(.vertical, 3)
-                .background(Color.orange.opacity(0.12), in: Capsule())
-            } else if let battery = dev.batteryPercent {
-              Label("\(battery)%", systemImage: dev.charging ? "bolt.fill" : "battery.100")
-                .font(.caption.monospacedDigit().weight(.medium))
-                .foregroundStyle(battery <= 20 ? .orange : Color.ink)
-                .padding(.horizontal, 8).padding(.vertical, 3)
-                .background(Color.studioPanel, in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.studioLine, lineWidth: 0.5))
+            if !dev.awake && !controller.readingDetails {
+              Text("移动鼠标唤醒").foregroundStyle(.orange)
+                .help("唤醒后若没有自动连接，请刷新设备")
+            } else if dev.awake, let battery = dev.batteryPercent {
+              Text(dev.charging ? "充电中 \(battery)%" : "电量 \(battery)%")
+                .monospacedDigit().foregroundStyle(battery <= 20 ? .orange : Color.studioDetail)
             }
-          }
+          }.font(.callout).foregroundStyle(Color.studioDetail)
         }
 
         Spacer()
 
         Button {
+          pendingHost = nil
           Task { await controller.refresh() }
         } label: {
           Label("刷新设备", systemImage: "arrow.clockwise")
         }
         .disabled(controller.busy)
 
-        Button("完成") { dismiss() }
-          .buttonStyle(ClayButton(primary: true))
-          .keyboardShortcut(.cancelAction)
+        Button("关闭") { dismiss() }
+          .keyboardShortcut(pendingHost == nil ? .cancelAction : nil)
       }
       .padding(.horizontal, 20)
       .padding(.vertical, 14)
@@ -167,7 +158,7 @@
 
     private var sidebarRail: some View {
       VStack(alignment: .leading, spacing: 6) {
-        ForEach(MyMouseTab.allCases) { item in
+        ForEach(availableTabs) { item in
           let selected = tab == item
           Button {
             tab = item
@@ -178,7 +169,7 @@
                 .frame(width: 18)
                 .foregroundStyle(selected ? Color.studioAccent : Color.studioDetail)
               Text(item.rawValue)
-                .font(.callout.weight(selected ? .semibold : .regular))
+                .font(.callout.weight(.medium))
                 .foregroundStyle(selected ? Color.ink : Color.studioDetail)
               Spacer()
             }
@@ -188,30 +179,12 @@
               RoundedRectangle(cornerRadius: 10)
                 .fill(selected ? Color.studioAccent.opacity(0.14) : Color.clear)
             )
-            .overlay(
-              RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(selected ? Color.studioAccent.opacity(0.35) : Color.clear, lineWidth: 1)
-            )
+            .contentShape(Rectangle())
           }
           .buttonStyle(.plain)
         }
 
         Spacer()
-
-        if !controller.devices.isEmpty {
-          VStack(alignment: .leading, spacing: 4) {
-            Text("已发现 \(controller.devices.count) 台")
-              .font(.caption2.weight(.medium))
-              .foregroundStyle(Color.studioDetail)
-            if buttonCoordinator.interceptorActive {
-              Label("侧键与手势键已接管", systemImage: "checkmark.circle.fill")
-                .font(.caption2)
-                .foregroundStyle(Color.studioAccent)
-            }
-          }
-          .padding(.horizontal, 8)
-          .padding(.bottom, 6)
-        }
       }
       .padding(12)
       .frame(width: 154)
@@ -224,19 +197,17 @@
       VStack(alignment: .leading, spacing: 12) {
         statusBanners
 
-        if controller.selectedDevice == nil {
-          emptyHardwareNotice(controller.readingDetails ? "正在查找鼠标…" : "未找到支持的罗技鼠标，请连接或唤醒后刷新。")
-        } else if controller.readingDetails && tab != .buttons {
-          VStack(spacing: 14) {
-            ProgressView()
-            Text(tab == .pointer ? "正在读取指针与滚轮设置…" : "正在读取主机与设备信息…")
-              .foregroundStyle(Color.studioDetail)
+        if controller.readingDetails && (controller.selectedDevice == nil || tab != .buttons) {
+          ProgressView("正在读取鼠标设置…").frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if controller.selectedDevice == nil {
+          if !controller.needsPermission && controller.conflictApp == nil {
+            emptyHardwareNotice(controller.statusMessage.isEmpty ? "连接或唤醒罗技鼠标后，点按「刷新设备」。" : controller.statusMessage)
           }
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          Spacer()
         } else {
           switch tab {
           case .buttons:
-            ScrollView { buttonsTab.frame(minHeight: (controller.selectedDevice?.visibleSlots.filter(\.onLeft).count ?? 0) > 4 ? 390 : 342) }
+            ScrollView { buttonsTab }
               .disabled(controller.readingDetails)
               .allowsHitTesting(!controller.readingDetails)
           case .pointer:
@@ -255,7 +226,7 @@
       if controller.needsPermission {
         HStack(spacing: 10) {
           Image(systemName: "hand.raised.fill").foregroundStyle(Color.studioAccent)
-          Text("需要「输入监控」权限才能自动发现并调节罗技鼠标硬件与手势键。")
+          Text("允许「输入监控」后即可设置鼠标。")
             .font(.callout)
           Spacer()
           Button("打开系统设置…") {
@@ -271,7 +242,7 @@
       if let conflict = controller.conflictApp {
         HStack(spacing: 10) {
           Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-          Text("检测到「\(conflict)」正在运行。为避免争抢硬件，七巧已自动暂停写入与手势键接管；退出该软件后刷新即可由七巧直控。")
+          Text("七巧已暂停调整鼠标和接收手势。退出「\(conflict)」后，请刷新设备。")
             .font(.caption)
         }
         .padding(10)
@@ -284,13 +255,14 @@
 
     private var buttonsTab: some View {
       VStack(alignment: .leading, spacing: 12) {
-        VStack(alignment: .leading, spacing: 3) {
-          Text("按键自定义")
-            .font(.subheadline.weight(.semibold))
-          Text(controller.readingDetails ? "正在读取可自定义按键，稍后即可设置动作。" : "点图中圆点或卡片设置动作。中键和侧键规则对所有鼠标生效。")
-            .font(.caption)
-            .foregroundStyle(Color.studioDetail)
-        }
+        HStack {
+          if controller.readingDetails {
+            ProgressView().controlSize(.small)
+            Text("正在读取按键…")
+          } else {
+            Text("中键和侧键设置对所有鼠标生效。")
+          }
+        }.frame(height: 20).font(.callout).foregroundStyle(Color.studioDetail)
 
         let device = controller.selectedDevice
         let shell = device?.shell ?? .generic
@@ -328,8 +300,7 @@
             }
           }
         }
-        .frame(minHeight: 255)
-        .background(Color.studioPanel.opacity(0.52), in: RoundedRectangle(cornerRadius: 16))
+        .frame(minHeight: controls.filter(\.onLeft).count > 4 ? 350 : 288)
         .onChange(of: device?.id) { _, _ in
           editingSlot = nil
           hoveredSlot = nil
@@ -337,12 +308,13 @@
         if let device, !device.hardware.gamingSlots.isEmpty {
           VStack(alignment:.leading,spacing:8) {
             Text("扩展按键").font(.subheadline.bold())
-            Text("编号来自鼠标上报的物理槽位。设置后七巧会临时接管板载模式，额外按键以最后设置的鼠标为准。恢复全部默认动作或退出七巧即可释放。")
+              .help("七巧会临时接管板载模式，恢复默认动作或退出七巧即可释放")
+            Text("扩展按键仅对最后设置的鼠标生效。")
               .font(.caption).foregroundStyle(Color.studioDetail)
             LazyVGrid(columns:[GridItem(.adaptive(minimum:170))]) {
               ForEach(device.hardware.gamingSlots,id: \.self) { key in
                 let current = buttonCoordinator.gameAction(key,device:device)
-                Menu("按键 \(key + 1) · \(current.title)") {
+                Menu("按键 \(key + 1)（\(current.title)）") {
                   ForEach(LogiButtonAction.allCases.filter { device.allows($0) }) { option in
                     Button(option.title) { buttonCoordinator.setGameAction(option,key:key,device:device) }
                   }
@@ -379,9 +351,9 @@
           return wheel.horizontal ? "水平滚动（已反向）" : "水平滚动"
         }
         if currentAction == .systemDefault && slot == .modeShift { return "设备默认" }
-        return currentAction == .systemDefault ? slot.defaultSummary : currentAction.title
+        return currentAction.title
       }()
-      let badge: String? = slot.isWheelSlot ? (wheel.smoothX ? "平滑" : nil) : currentAction.detailBadge
+      let detail = slot.isWheelSlot ? (wheel.smoothX ? "平滑" : nil) : currentAction.shortcutLabel
 
       return Button {
         editingSlot = slot
@@ -392,13 +364,7 @@
               .font(.caption2)
               .foregroundStyle(Color.studioDetail)
             Spacer()
-            if let badge {
-              Text(badge)
-                .font(.caption2.monospaced().weight(.medium))
-                .foregroundStyle(Color.studioAccent)
-                .padding(.horizontal, 5).padding(.vertical, 1)
-                .background(Color.studioAccent.opacity(0.12), in: Capsule())
-            }
+            if let detail { Text(detail).font(.caption).foregroundStyle(Color.studioDetail) }
           }
           HStack(spacing: 6) {
             Image(systemName: slot.isWheelSlot ? slot.systemImage : currentAction.icon)
@@ -415,15 +381,8 @@
         }
         .padding(.horizontal, 11)
         .padding(.vertical, 8)
-        .background(
-          RoundedRectangle(cornerRadius: 10)
-            .fill(Color.cream)
-            .shadow(color: .black.opacity(active ? 0.10 : 0.04), radius: active ? 6 : 2, y: 1)
-        )
-        .overlay(
-          RoundedRectangle(cornerRadius: 10)
-            .strokeBorder(active ? Color.studioAccent : Color.studioLine, lineWidth: active ? 1.5 : 0.75)
-        )
+        .background(active ? Color.studioAccent.opacity(0.09) : Color.studioPanel, in: RoundedRectangle(cornerRadius: 10))
+        .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
       .onHover { inside in hoveredSlot = inside ? slot : (hoveredSlot == slot ? nil : hoveredSlot) }
@@ -444,11 +403,9 @@
         @Bindable var w = wheel
         VStack(alignment: .leading, spacing: 10) {
           Text("拇指滚轮设置").font(.headline)
-          Toggle("横向滚动反向", isOn: $w.horizontal)
-          Toggle("横向平滑滚动", isOn: $w.smoothX)
-          Text("随主界面滚轮增强开关同步生效，不改变触控板方向。")
-            .font(.caption).foregroundStyle(Color.studioDetail)
-        }
+          StudioToggleRow("横向滚动反向", isOn: $w.horizontal)
+          StudioToggleRow("横向平滑滚动", isOn: $w.smoothX)
+        }.panelHint("启用滚轮增强后生效，触控板方向保持不变")
         .padding(14)
         .frame(width: 240)
         .background(Color.cream)
@@ -456,17 +413,7 @@
         let current = buttonCoordinator.action(for: slot, buttons: wheel.buttons,device:controller.selectedDevice)
         let options = LogiButtonAction.options(for: slot).filter { controller.selectedDevice?.allows($0) ?? !$0.hardwareAction }
         VStack(alignment: .leading, spacing: 6) {
-          HStack {
-            Text(slot.title).font(.headline)
-            Spacer()
-            if slot.requiresHIDPPDivert {
-              Text("HID++ 直连")
-                .font(.caption2)
-                .foregroundStyle(Color.studioAccent)
-                .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(Color.studioAccent.opacity(0.12), in: Capsule())
-            }
-          }
+          Text(slot.title).font(.headline)
           Divider()
           ScrollView {
             VStack(spacing: 3) {
@@ -482,21 +429,21 @@
                       .foregroundStyle(isSelected ? Color.studioAccent : Color.studioDetail)
                     Text(opt.title).font(.callout)
                     Spacer()
-                    if let badge = opt.detailBadge {
-                      Text(badge).font(.caption2.monospaced()).foregroundStyle(Color.studioDetail)
+                    if let key = opt.shortcutLabel {
+                      Text(key).font(.callout).foregroundStyle(Color.studioDetail)
                     }
-                    if isSelected {
-                      Image(systemName: "checkmark").font(.caption.bold()).foregroundStyle(Color.studioAccent)
-                    }
+                    Image(systemName: "checkmark").font(.caption.bold()).foregroundStyle(Color.studioAccent)
+                      .opacity(isSelected ? 1 : 0).accessibilityHidden(true)
                   }
                   .padding(.horizontal, 8)
                   .padding(.vertical, 6)
+                  .contentShape(Rectangle())
                   .background(
                     RoundedRectangle(cornerRadius: 7)
                       .fill(isSelected ? Color.studioAccent.opacity(0.12) : Color.clear)
                   )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plain).accessibilityAddTraits(isSelected ? .isSelected : [])
               }
             }
           }
@@ -511,7 +458,7 @@
             } label: {
               HStack {
                 Image(systemName: "ellipsis.circle")
-                Text("自定义快捷键、按应用覆盖或本机脚本…")
+                Text("自定义按键规则…")
                   .font(.caption)
               }
             }
@@ -532,29 +479,16 @@
       ScrollView {
         VStack(alignment: .leading, spacing: 14) {
           if let device = controller.selectedDevice {
-            if !device.awake {
-              HStack(spacing: 8) {
-                Image(systemName: "moon.zzz.fill").foregroundStyle(.orange)
-                Text("设备当前已休眠，请移动一下鼠标再点右上角「刷新设备」。")
-                  .font(.callout)
-              }
-              .padding(10)
-              .frame(maxWidth: .infinity, alignment: .leading)
-              .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
-            }
-
             if device.supportedHIDPP {
               if controller.canRestoreBaseline(for: device.id) {
-                Button("恢复改前设置") {
+                Button("恢复之前的设置") {
                   Task { _ = await controller.restoreBaseline(for: device.id) }
                 }.disabled(controller.busy || !device.awake || controller.conflictApp != nil)
               }
               if let rate = device.hardware.rate {
                 HStack {
-                  VStack(alignment:.leading) {
-                    Text("回报率").font(.subheadline.weight(.semibold))
-                    Text("更高的回报率会增加耗电和系统负载。").font(.caption).foregroundStyle(Color.studioDetail)
-                  }
+                  Text("回报率").font(.subheadline.weight(.semibold))
+                    .help("回报率越高，耗电和系统负载越高")
                   Spacer()
                   Menu("\(rate) Hz") {
                     ForEach(device.hardware.rates.keys.sorted(),id: \.self) { hz in
@@ -563,17 +497,11 @@
                   }.fixedSize().disabled(controller.busy || !device.awake || controller.conflictApp != nil)
                 }.padding(14).background(Color.studioPanel,in:RoundedRectangle(cornerRadius:12))
               }
-              if !device.canSetDPI && device.hardware.smartShiftMode == nil && device.hardware.rate == nil && device.awake {
-                emptyHardwareNotice("当前连接未报告可调的 DPI、回报率或滚轮模式。仍可在鼠标增强中调整滚动手感。")
-              }
               if device.canSetDPI {
                 VStack(alignment: .leading, spacing: 10) {
                   HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                      Text("硬件 DPI（指针灵敏度）").font(.subheadline.weight(.semibold))
-                      Text("范围 \(device.hardware.dpiMin)–\(device.hardware.dpiMax)，写入后自动从硬件回读确认")
-                        .font(.caption).foregroundStyle(Color.studioDetail)
-                    }
+                    Text("指针灵敏度").font(.subheadline.weight(.semibold))
+                      .help("可调范围 \(device.hardware.dpiMin)–\(device.hardware.dpiMax) DPI")
                     Spacer()
                     Text("\(Int(draftDPI)) DPI")
                       .font(.title3.monospacedDigit().weight(.semibold))
@@ -608,17 +536,16 @@
                       .disabled(controller.busy || !device.awake || controller.conflictApp != nil)
                     }
                     Spacer()
-                    Button("应用 DPI") {
+                    Button("应用灵敏度") {
                       Task { _ = await controller.applyDPI(Int(draftDPI), to: device.id) }
                     }
-                    .buttonStyle(ClayButton(primary: true))
                     .disabled(controller.busy || !device.awake || controller.conflictApp != nil)
                   }
 
                   Divider()
                   HStack(spacing: 8) {
-                    Text("按键循环预设档位：").font(.caption).foregroundStyle(Color.studioDetail)
-                    Text(buttonCoordinator.profile.dpiPresets.map(String.init).joined(separator: " / ") + " DPI")
+                    Text("按键循环档位").font(.caption).foregroundStyle(Color.studioDetail)
+                    Text(buttonCoordinator.profile.dpiPresets.map(String.init).joined(separator: "、") + " DPI")
                       .font(.caption.monospacedDigit().weight(.medium))
                     Spacer()
                     Button("加入当前值") {
@@ -629,7 +556,7 @@
                       buttonCoordinator.updateDPIPresets(list)
                     }
                     .font(.caption)
-                    Button("重置默认") {
+                    Button("重置档位") {
                       buttonCoordinator.updateDPIPresets([1000, 1500, 2400])
                     }
                     .font(.caption)
@@ -637,19 +564,12 @@
                 }
                 .padding(14)
                 .background(Color.studioPanel.opacity(0.7), in: RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.studioLine, lineWidth: 0.75))
               }
 
               if device.hardware.smartShiftMode != nil {
                 VStack(alignment: .leading, spacing: 10) {
-                  HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                      Text("SmartShift 电磁滚轮").font(.subheadline.weight(.semibold))
-                      Text("硬件滚轮棘轮/无极切换独立于七巧软件平滑滚动，不会叠加冲突")
-                        .font(.caption).foregroundStyle(Color.studioDetail)
-                    }
-                    Spacer()
-                  }
+                  Text("滚轮模式").font(.subheadline.weight(.semibold))
+                    .help("控制滚轮的机械阻力。平滑滚动可在鼠标增强里单独设置。")
 
                   Picker("模式", selection: $draftSmartShift) {
                     ForEach(LogiSmartShiftMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -674,19 +594,13 @@
                           mode: draftSmartShift, sensitivity: Int(draftSensitivity), to: device.id)
                       }
                     }
-                    .buttonStyle(ClayButton(primary: true))
                     .disabled(controller.busy || !device.awake || controller.conflictApp != nil)
                   }
                 }
                 .padding(14)
                 .background(Color.studioPanel.opacity(0.7), in: RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.studioLine, lineWidth: 0.75))
               }
-            } else {
-              emptyHardwareNotice(device.firmwareNote)
             }
-          } else {
-            emptyHardwareNotice("未发现支持 HID++ 硬件直控的罗技鼠标。通用滚轮增强与中键/侧键映射仍可正常使用。")
           }
         }
       }
@@ -696,85 +610,62 @@
 
     private var hostsTab: some View {
       ScrollView {
-        VStack(alignment: .leading, spacing: 14) {
-          if let device = controller.selectedDevice {
-            let paired = device.hostChannels.filter(\.paired)
-            if device.capabilities.contains(.changeHost) && !paired.isEmpty {
+        if let device = controller.selectedDevice {
+          let paired = device.pairedHosts
+          VStack(alignment: .leading, spacing: 18) {
+            if !paired.isEmpty {
+              VStack(alignment: .leading, spacing: 6) {
+                Text("已配对的主机").font(.subheadline.weight(.semibold))
+                ForEach(paired) { channel in hostRow(channel, device: device) }
+              }
+            }
+            if device.showsDeviceInfo {
               VStack(alignment: .leading, spacing: 10) {
-                Text("Easy-Switch 主机切换").font(.subheadline.weight(.semibold))
-                Text("仅列出已配对通道。切走后如需回到本机，按鼠标底部 Easy-Switch 按钮切回原通道即可自动重新识别。")
-                  .font(.caption).foregroundStyle(Color.studioDetail)
-
-                VStack(spacing: 8) {
-                  ForEach(paired) { ch in
-                    HStack(spacing: 12) {
-                      ZStack {
-                        Circle()
-                          .fill(ch.current ? Color.studioAccent : Color.cream)
-                          .frame(width: 28, height: 28)
-                          .overlay(Circle().strokeBorder(ch.current ? Color.studioAccent : Color.studioLine, lineWidth: 1))
-                        Text("\(ch.index)")
-                          .font(.callout.bold())
-                          .foregroundStyle(ch.current ? Color.white : Color.ink)
-                      }
-                      VStack(alignment: .leading, spacing: 2) {
-                        Text(ch.name).font(.callout.weight(.medium))
-                        Text(ch.current ? "当前连接主机" : "已配对 · 点击立即切换")
-                          .font(.caption).foregroundStyle(ch.current ? Color.studioAccent : Color.studioDetail)
-                      }
-                      Spacer()
-                      if ch.current {
-                        Text("当前")
-                          .font(.caption.weight(.medium))
-                          .foregroundStyle(Color.studioAccent)
-                          .padding(.horizontal, 10).padding(.vertical, 4)
-                          .background(Color.studioAccent.opacity(0.12), in: Capsule())
-                      } else {
-                        Button("切换到此主机") {
-                          pendingHostChannel = ch
-                        }
-                        .disabled(controller.busy || !device.awake || controller.conflictApp != nil)
-                      }
-                    }
-                    .padding(12)
-                    .background(Color.cream, in: RoundedRectangle(cornerRadius: 10))
-                    .overlay(
-                      RoundedRectangle(cornerRadius: 10)
-                        .strokeBorder(ch.current ? Color.studioAccent.opacity(0.6) : Color.studioLine, lineWidth: ch.current ? 1.2 : 0.6)
-                    )
-                  }
-                }
-              }
-              .padding(14)
-              .background(Color.studioPanel.opacity(0.7), in: RoundedRectangle(cornerRadius: 12))
-              .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.studioLine, lineWidth: 0.75))
+                Text("设备信息").font(.subheadline.weight(.semibold))
+                if let slot = device.slotIndex, (1...6).contains(slot) { infoRow("接收器通道", String(slot)) }
+                if let mv = device.hardware.millivolts { infoRow("电池电压", "\(mv) mV") }
+                if let dpi = device.hardware.dpi { infoRow("指针灵敏度", "\(dpi) DPI") }
+              }.padding(14).background(Color.studioPanel, in: RoundedRectangle(cornerRadius: 12))
             }
-
-            VStack(alignment: .leading, spacing: 8) {
-              Text("设备信息").font(.subheadline.weight(.semibold))
-              infoRow("型号", device.modelName)
-              if let mv = device.hardware.millivolts { infoRow("电池电压", "\(mv) mV") }
-              infoRow("连接方式", device.connection.rawValue + (device.slotIndex.map { " · 槽位 \($0)" } ?? ""))
-              infoRow("状态", device.awake ? "在线" : "已休眠")
-              if let battery = device.batteryPercent {
-                infoRow("电量", "\(battery)%\(device.charging ? "（充电中）" : "")")
-              }
-              if let dpi = device.hardware.dpi {
-                infoRow("当前硬件 DPI", "\(dpi) DPI")
-              }
-              Text(device.firmwareNote)
-                .font(.caption)
-                .foregroundStyle(Color.studioDetail)
-                .padding(.top, 4)
-            }
-            .padding(14)
-            .background(Color.studioPanel.opacity(0.7), in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.studioLine, lineWidth: 0.75))
-          } else {
-            emptyHardwareNotice("未发现罗技设备。连接 Logi Bolt / Unifying 接收器或蓝牙后点击「刷新设备」。")
           }
         }
       }
+    }
+
+    @ViewBuilder private func hostRow(_ channel: LogiHostChannel, device: LogiDevice) -> some View {
+      let request = LogiHostSwitch(channel, on: device)
+      let blocked = controller.busy || controller.conflictApp != nil || controller.needsPermission
+      let title = Text("\(channel.index)  \(channel.name)").lineLimit(1).truncationMode(.middle)
+      Group {
+        if channel.current {
+          HStack {
+            title
+            Spacer()
+            Text("当前主机").foregroundStyle(Color.studioDetail)
+          }.padding(.horizontal, 12)
+        } else if let request, pendingHost == request {
+          HStack(spacing: 10) {
+            title
+            Spacer()
+            Button("取消") { pendingHost = nil }.keyboardShortcut(.cancelAction)
+            Button("切换主机") {
+              guard pendingHost == request else { return }
+              pendingHost = nil
+              Task { _ = await controller.switchHost(request) }
+            }.buttonStyle(ClayButton(primary: true)).disabled(blocked)
+          }.padding(.horizontal, 12)
+        } else {
+          Button {
+            pendingHost = request
+          } label: {
+            HStack {
+              title
+              Spacer()
+              Text("切换到此主机…").foregroundStyle(Color.studioAccent)
+            }.frame(height: 44).padding(.horizontal, 12).contentShape(Rectangle())
+          }.buttonStyle(.plain).disabled(blocked || request == nil)
+        }
+      }.frame(height: 44).background(Color.studioPanel, in: RoundedRectangle(cornerRadius: 8))
     }
 
     private func infoRow(_ label: String, _ value: String) -> some View {
@@ -786,31 +677,20 @@
     }
 
     private func emptyHardwareNotice(_ text: String) -> some View {
-      VStack(spacing: 10) {
-        Image(systemName: "computermouse").font(.largeTitle).foregroundStyle(Color.studioDetail)
-        Text(text).font(.callout).foregroundStyle(Color.studioDetail).multilineTextAlignment(.center)
-      }
-      .frame(maxWidth: .infinity)
-      .padding(32)
-      .background(Color.studioPanel.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
+      Text(text).font(.callout).foregroundStyle(Color.studioDetail)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    // MARK: - Footer
-
-    private var footerBar: some View {
-      HStack {
-        Text(controller.readingDetails ? "正在读取硬件参数，若鼠标已休眠，请移动鼠标唤醒。" : controller.statusMessage.isEmpty ? "无需安装 Options+ 或外部工具，直接通过本机 HID++ 通信" : controller.statusMessage)
-          .font(.caption)
-          .foregroundStyle(Color.studioDetail)
-          .lineLimit(1)
-        Spacer()
-        Text("开源致谢：交互灵感参考 OpenLogi (MIT)")
-          .font(.caption2)
-          .foregroundStyle(Color.studioDetail.opacity(0.75))
-      }
-      .padding(.horizontal, 20)
-      .padding(.vertical, 10)
-      .background(Color.studioPanel.opacity(0.4))
+    private var feedback: some View {
+      let message = pendingHost != nil
+        ? "切换后此鼠标将断开与本机的连接。按鼠标底部的 Easy-Switch 键可切回。"
+        : controller.statusMessage
+      let show = pendingHost != nil || (controller.selectedDevice != nil && !controller.needsPermission
+        && controller.conflictApp == nil && !controller.readingDetails)
+      return Text(show ? message : "").font(.callout)
+        .foregroundStyle(pendingHost == nil ? Color.studioDetail : Color.ink)
+        .lineLimit(2).frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+        .padding(.horizontal, 20).padding(.bottom, 6)
     }
   }
 

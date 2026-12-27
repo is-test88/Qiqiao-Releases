@@ -38,10 +38,10 @@ struct ClipDraft: Identifiable {
   private static let supported = Set(
     [Tag.string, .URL, .html, .rtf].map(\.rawValue) + [Clip.nativeColorTag])
   static func supports(_ item: Clip) -> Bool {
-    ClipDraft(item) != nil
+    item.compactText != nil || ClipDraft(item) != nil
   }
   init?(_ item: Clip) {
-    guard item.parts.count == 1, let part = item.parts.first,
+    guard item.partCount == 1, let part = item.parts.first,
       part.keys.allSatisfy(Self.supported.contains), Clip.validColorPart(part),
       let data = part[Tag.URL.rawValue] ?? part[Tag.string.rawValue],
       let value = String(data: data, encoding: .utf8)

@@ -7,6 +7,25 @@ private func applications() -> [Target] {
   (1...9).map { Target(pid: pid_t($0), name: "App \($0)", detail: "打开应用", appOnly: true) }
 }
 
+@Test func tabSearchReachesDuplicateTitlesBeyondTheCollapsedList() {
+  let tabs = (1...(WindowResults.summaryLimit + 2)).map { index in
+    WindowTab(id: UUID(), group: 1, index: index, title: index == 1 ? "其他" : "文稿", selected: false)
+  }
+  let original = WindowResults.visible(tabs, expanded: false)
+  #expect(original.last?.id != tabs.last?.id)
+  let matches = tabs.filter { $0.matches("文稿") }
+  let search = WindowResults.visible(matches, expanded: false, query: "文稿")
+  #expect(search.map(\.id) == tabs.dropFirst().map(\.id))
+  #expect(WindowResults.visible(tabs, expanded: true).map(\.id) == tabs.map(\.id))
+}
+
+@Test func windowStateRemainsDistinctFromApplicationState() {
+  let window = Target(pid: 77, name: "文稿", detail: "第一节", appOnly: false, hidden: true, fullScreen: true)
+  let app = Target(pid: 77, name: "文稿", detail: "", appOnly: true, hidden: true, fullScreen: true)
+  #expect(window.windowMarkers == [.hidden, .fullScreen])
+  #expect(app.windowMarkers == [.hidden])
+}
+
 @Test func searchKeepsPendingReverseAndHoverPage() {
   let apps = applications()
   var list = CycleList()

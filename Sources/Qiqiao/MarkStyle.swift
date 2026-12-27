@@ -5,6 +5,7 @@ extension Ink {
 }
 
 struct MarkStyle: Codable, Equatable {
+  static let weights: [CGFloat] = [0.7, 1, 1.7]
   static let levels = [20, 38, 50, 75, 100]
   var pigment: Pigment = .red
   var weight: CGFloat = 1
@@ -17,7 +18,7 @@ struct MarkStyle: Codable, Equatable {
 
   func validated(for ink: Ink) -> Self {
     if ink == .redact { return Self(pigment: pigment) }
-    guard ink.allowsStyle, Self.levels.contains(percent), [0.7, 1, 1.7].contains(weight)
+    guard ink.allowsStyle, Self.levels.contains(percent), Self.weights.contains(weight)
     else { return Self.standard(ink) }
     var valid = self
     if ink == .highlight { valid.weight = 1 }
@@ -35,6 +36,28 @@ struct MarkStyle: Codable, Equatable {
     let value = validated(for: ink)
     saved[ink.rawValue] = value == Self.standard(ink) ? nil : value
     return (try? JSONEncoder().encode(saved)) ?? data
+  }
+}
+
+struct MarkWidthWheel {
+  private var accumulated: CGFloat = 0
+
+  // A wheel click is one step. Trackpads report small and inertial deltas;
+  // they must not run past the selected level once the fingers lift.
+  mutating func adjust(_ style: MarkStyle, delta: CGFloat, precise: Bool, momentum: Bool = false) -> MarkStyle? {
+    guard !momentum, delta.isFinite, delta != 0,
+          let index = MarkStyle.weights.firstIndex(of: style.weight) else { return nil }
+    if precise {
+      if accumulated.sign != delta.sign { accumulated = 0 }
+      accumulated += delta
+      guard abs(accumulated) >= 12 else { return nil }
+    }
+    accumulated = 0
+    let next = index + (delta > 0 ? 1 : -1)
+    guard MarkStyle.weights.indices.contains(next) else { return nil }
+    var result = style
+    result.weight = MarkStyle.weights[next]
+    return result
   }
 }
 

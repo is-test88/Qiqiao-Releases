@@ -88,13 +88,13 @@ struct WheelDeviceEditor: View {
 
   private func title(_ key: String) -> String {
     let devices = matches(key)
-    guard let device = devices.first else { return "离线或未扫描 · " + key }
-    if devices.count > 1 { return "同型号多只 · " + key }
-    return device.name.isEmpty ? key : device.name + " · " + key
+    guard let device = devices.first else { return "离线或未扫描（" + key + "）" }
+    if devices.count > 1 { return "同型号多只（" + key + "）" }
+    return device.name.isEmpty ? key : device.name + "（" + key + "）"
   }
 
   private var deviceMenu: some View {
-    Menu("已连接 · \(wheel.connectedDevices.count)") {
+    Menu("已连接 \(wheel.connectedDevices.count) 台") {
       Text("选择鼠标以添加或查看独立设置")
       Divider()
       ForEach(wheel.connectedDevices, id: \.id) { device in
@@ -102,7 +102,7 @@ struct WheelDeviceEditor: View {
           let duplicate = matches(key).count > 1
           let exists = wheel.deviceProfiles[key] != nil
           let action = duplicate ? "同型号多只，无法区分" : exists ? "查看设置" : "添加设置"
-          Button(action + " · " + title(key)) {
+          Button(action + " " + title(key)) {
             guard !wheel.enabled, matches(key).count == 1, matches(key).first?.id == device.id
             else { return }
             if wheel.deviceProfiles[key] == nil {
@@ -118,7 +118,7 @@ struct WheelDeviceEditor: View {
             selected = key
           }.disabled(duplicate)
         } else {
-          Text((device.name.isEmpty ? "未知鼠标" : device.name) + " · 无法识别，保持系统滚动")
+          Text((device.name.isEmpty ? "未知鼠标" : device.name) + "无法识别，保持系统滚动")
         }
       }
     }.clayMenu().fixedSize().disabled(wheel.connectedDevices.isEmpty)
@@ -135,7 +135,7 @@ struct WheelDeviceEditor: View {
       })
     return VStack(spacing: 12) {
       HStack(spacing: 10) {
-        Text("独立设置 · \(keys.count)/32").fixedSize()
+        Text("独立设置（\(keys.count)/32）").fixedSize()
         Menu {
           ForEach(keys, id: \.self) { item in
             Button {

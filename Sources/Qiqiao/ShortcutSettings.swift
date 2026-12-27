@@ -364,7 +364,7 @@ struct ShortcutSettings: View {
       if let binding { return "已启用，\(binding.label)" }
       return "未设置"
     }()
-    let subtitle = isExpanded ? nil : conflict.map { "\($0.label) 冲突未启用 · 点按更换或重试" }
+    let subtitle = isExpanded ? nil : conflict.map { "\($0.label) 冲突未启用，点按更换或重试" }
     return VStack(alignment: .leading, spacing: 0) {
       ShortcutRowHeader(
         title: item.purpose,
@@ -501,7 +501,7 @@ struct ShortcutSettings: View {
               .fixedSize()
           }
         } else {
-          Text("松开 ⌥ 确认 · 加 ⇧ 反向 · Esc 取消")
+          Text("松开 ⌥ 确认，按住 ⇧ 反向切换，按 Esc 取消")
             .font(.system(size: 12))
             .foregroundStyle(Color.studioDetail)
             .fixedSize(horizontal: false, vertical: true)

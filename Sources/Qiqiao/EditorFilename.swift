@@ -87,25 +87,28 @@ struct EditorFilenameControls: View {
         TextField("输入名称或插入日期", text: Binding(get: { filename.pattern }, set: filename.edit))
           .textFieldStyle(.plain).padding(.horizontal, 9).frame(height: 30).bed(10)
           .accessibilityLabel("文件名模板，不含扩展名")
+          .help("保存时记住模板。手动修改上方文件名只对本次生效")
         Menu("插入") {
           ForEach(["日期", "时间", "年", "月", "日", "时", "分", "秒"], id: \.self) { field in
             Button(field) { filename.edit(filename.pattern + "{" + field + "}") }
           }
-        }.clayMenu().fixedSize().panelHint("在模板末尾添加日期或时间字段")
+        }.clayMenu().fixedSize().help("在模板末尾添加日期或时间")
         Button("恢复默认") { filename.edit(EditorFilename.standard) }
       }
       HStack {
         if let stem = filename.stem {
           let preview = EditorExport.filename(stem, format: format)
-          Text("预览 · " + preview).lineLimit(1).truncationMode(.middle).help(preview)
+          Text("预览").foregroundStyle(.secondary)
+          Text(verbatim: preview).lineLimit(1).truncationMode(.middle).help(preview)
           Spacer()
-          Button("应用到文件名") { filename.apply() }.panelHint("替换上方手动填写的文件名")
+          Button("应用到文件名") { filename.apply() }.help("替换上方手动填写的文件名")
         } else {
           Text("请检查模板长度、日期字段和特殊字符，无需填写扩展名。")
             .font(.caption).foregroundStyle(Color(red: 0.65, green: 0.18, blue: 0.05))
         }
       }.frame(height: 28)
-      Text(filename.manual ? "已保留手动文件名。点“应用到文件名”可替换。" : "确认另存时记住模板。上方手动改名仅对本次生效。").font(.caption)
+      Text("已保留手动填写的文件名").font(.caption)
+        .opacity(filename.manual ? 1 : 0).accessibilityHidden(!filename.manual)
     }.buttonStyle(ClayButton())
   }
 }

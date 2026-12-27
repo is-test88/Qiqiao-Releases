@@ -11,6 +11,7 @@ enum ClipKind: String, CaseIterable {
   case multiple = "多项"
   func includes(_ clip: Clip) -> Bool {
     if self == .all { return true }
+    if clip.compactText != nil { return self == .text }
     if self == .multiple { return clip.parts.count > 1 }
     return clip.parts.contains { part in
       func has(_ type: NSPasteboard.PasteboardType) -> Bool { part[type.rawValue] != nil }
@@ -98,7 +99,7 @@ struct ClipRemoval {
     let title = String(item.title.unicodeScalars.prefix(180))
       .components(separatedBy: separators).filter { !$0.isEmpty }.joined(separator: " ")
     let excerpt = title.isEmpty ? "无标题" : String(title.prefix(36)) + (title.count > 36 ? "…" : "")
-    return excerpt + " · " + item.created.formatted(date: .numeric, time: .standard)
+    return excerpt + "（" + item.created.formatted(date: .numeric, time: .standard) + "）"
   }
 
   func contains(_ item: Clip) -> Bool {

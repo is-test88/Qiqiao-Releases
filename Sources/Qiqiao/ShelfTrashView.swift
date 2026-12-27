@@ -77,7 +77,7 @@ struct ShelfTrashView: View {
               Text(verbatim: "\(index + 1). " + url.lastPathComponent).fontWeight(.semibold)
               Text(verbatim: url.path).font(.system(size: 12, design: .monospaced))
             }.fixedSize(horizontal: false, vertical: true)
-              .frame(maxWidth: .infinity, alignment: .leading).clayRow()
+              .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 9).padding(.vertical, 4)
               .accessibilityElement(children: .combine)
           }
         }.padding(6)

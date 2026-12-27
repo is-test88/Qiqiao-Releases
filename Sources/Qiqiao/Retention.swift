@@ -10,11 +10,11 @@ private extension History {
     guard session.boards.isEmpty else { throw RestoreFailure.conflict }
     guard !session.entries.isEmpty else { return self }
     var byID = [UUID: Int]()
-    var byContent = [[Clip.Part]: Int]()
+    var byContent = [ClipPayload: Int]()
     var remaining = Self.byteLimit
     for (index, item) in entries.enumerated().reversed() {
       byID[item.id] = index
-      byContent[item.parts] = index
+      byContent[item.contentKey] = index
       remaining -= item.size
     }
     var merged = [Clip]()
@@ -23,9 +23,9 @@ private extension History {
     var room = Self.capacity - entries.count
     for item in session.entries {
       guard seen.insert(item.id).inserted, item.boardID == nil else { throw RestoreFailure.conflict }
-      if let index = byID[item.id] ?? byContent[item.parts] {
+      if let index = byID[item.id] ?? byContent[item.contentKey] {
         let old = entries[index]
-        guard old.parts == item.parts, old.size == item.size, matched.insert(index).inserted else {
+        guard old.contentKey == item.contentKey, old.size == item.size, matched.insert(index).inserted else {
           throw RestoreFailure.conflict
         }
         merged.append(Clip(
@@ -259,10 +259,16 @@ private extension History {
 extension Model {
   var hasHistoryToExport: Bool { !history.entries.isEmpty || !history.boards.isEmpty }
 
-  var needsSaveWarning: Bool {
+  enum UnsavedStore: Hashable { case history, shelf, bar }
+  var unsavedStores: Set<UnsavedStore> {
+    var result = Set<UnsavedStore>()
     // Recovery can fail before local saving has been enabled for this session.
-    if historyStorage.locked && hasHistoryToExport { return true }
-    return catalog.barStorage.unsaved
-      || [historyStorage, shelfStorage].contains { $0.enabled && !$0.error.isEmpty }
+    if (historyStorage.locked && hasHistoryToExport) || (historyStorage.enabled && !historyStorage.error.isEmpty) {
+      result.insert(.history)
+    }
+    if shelfStorage.enabled && !shelfStorage.error.isEmpty { result.insert(.shelf) }
+    if catalog.barStorage.unsaved { result.insert(.bar) }
+    return result
   }
+  var needsSaveWarning: Bool { !unsavedStores.isEmpty }
 }

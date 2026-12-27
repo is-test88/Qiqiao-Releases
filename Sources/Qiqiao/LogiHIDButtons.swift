@@ -20,7 +20,7 @@
     var title: String {
       switch self {
       case .middle: "中键单击"
-      case .modeShift: "灵敏度 / 模式切换"
+      case .modeShift: "模式切换"
       case .thumbWheel: "拇指滚轮"
       case .forward: "前进（侧键 5）"
       case .back: "后退（侧键 4）"
@@ -92,17 +92,6 @@
       self == .thumbWheel
     }
 
-    var defaultSummary: String {
-      switch self {
-      case .middle: "中键单击"
-      case .modeShift: "切换棘轮 / 无极"
-      case .thumbWheel: "水平滚动"
-      case .forward: "前进（侧键 5）"
-      case .back: "后退（侧键 4）"
-      case .gesture, .haptic, .tiltLeft, .tiltRight: "系统默认"
-      }
-    }
-
     static func from(cid: UInt16) -> LogiButtonSlot? {
       allCases.first { $0.cid == cid }
     }
@@ -137,14 +126,14 @@
       case .paste: "粘贴"
       case .missionControl: "调度中心"
       case .cycleDPI: "循环灵敏度预设"
-      case .toggleSmartShift: "切换棘轮 / 无极"
-      case .qiqiaoClipboard: "七巧 · 剪贴板历史"
-      case .qiqiaoCapture: "七巧 · 区域截图"
+      case .toggleSmartShift: "切换滚轮模式"
+      case .qiqiaoClipboard: "七巧剪贴板历史"
+      case .qiqiaoCapture: "七巧区域截图"
       case .disabled: "禁用此键"
       }
     }
 
-    var detailBadge: String? {
+    var shortcutLabel: String? {
       switch self {
       case .closeTab: "⌘W"
       case .newTab: "⌘T"
@@ -153,11 +142,7 @@
       case .copy: "⌘C"
       case .paste: "⌘V"
       case .missionControl: "⌃↑"
-      case .cycleDPI: "DPI"
-      case .toggleSmartShift: "滚轮"
-      case .qiqiaoClipboard: "七巧"
-      case .qiqiaoCapture: "七巧"
-      case .systemDefault, .disabled: nil
+      case .cycleDPI, .toggleSmartShift, .qiqiaoClipboard, .qiqiaoCapture, .systemDefault, .disabled: nil
       }
     }
 

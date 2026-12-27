@@ -104,7 +104,7 @@ import SwiftUI
     let count = min(7, max(3, entries.count))
     let width = min(screen.width - 16, CGFloat(count * 210 + 22))
     let rich = entries.prefix(count).contains {
-      $0.nickname != nil || $0.title.count > 36 || $0.title.prefix(40).contains("\n")
+      $0.title.count > 36 || $0.title.prefix(40).contains("\n")
         || ClipKind.image.includes($0)
     }
     let height: CGFloat = rich ? 214 : 178
@@ -115,9 +115,9 @@ import SwiftUI
     let image = ClipImage.supports(item)
     let width = min(screen.width - 16, image ? 920 : 700)
     let height: CGFloat
-    if image || item.parts.count > 1 || item.sheetBlocks != nil {
+    if image || item.partCount > 1 || item.sheetBlocks != nil {
       height = 640
-    } else if let bytes = item.parts.first?[NSPasteboard.PasteboardType.string.rawValue] {
+    } else if let bytes = item.compactText?.block(0) ?? item.parts.first?[NSPasteboard.PasteboardType.string.rawValue] {
       let sample = String(decoding: bytes.prefix(4096), as: UTF8.self)
       let bounds = (sample as NSString).boundingRect(
         with: CGSize(width: max(1, width - 80), height: 620), options: [.usesLineFragmentOrigin, .usesFontLeading],
@@ -258,7 +258,7 @@ final class PickerPanel: NSPanel {
       if event.keyCode == 53 { session?.close() }
       else if event.keyCode == 9, event.modifierFlags.intersection([.control, .option, .shift, .command]) == .command {
         // A local paste never reached the destination. Keep this item and never replay the key.
-        session?.progress.pause("请点回输入框 · 已暂停")
+        session?.progress.pause("已暂停，请点回输入框")
         session?.yieldQueueFocus()
       } else { super.sendEvent(event) }
       return
@@ -541,16 +541,41 @@ final class PickerPanel: NSPanel {
     canOrganize && undoMark?.0 == model.historyGeneration
   }
 
+  // A local rename changes no history offsets. For a text search, keep only
+  // the layout while the index refilters. Keyboard and pointer actions must
+  // still use the authoritative page, never a potentially stale name match.
+  private var renameLayout: ClipPage?
+  func displayPage(for key: ClipRequest) -> ClipPage? {
+    if page?.request == key { return page }
+    return renameLayout?.request == key ? renameLayout : nil
+  }
+
+  func keepPageAfterRename(_ previous: ClipRequest) {
+    guard let source = displayPage(for: previous), source.complete,
+      previous.generation &+ 1 == model.historyGeneration else { return }
+    let next = request
+    guard previous.day == next.day, previous.calendar == next.calendar, previous.clockRevision == next.clockRevision,
+      previous.criteria == next.criteria, previous.text == next.text else { return }
+    let layout = ClipPage(request: next, offsets: source.offsets,
+                          removable: source.removable, sources: source.sources)
+    if next.text.isEmpty { page = layout } else { renameLayout = layout }
+  }
+
   func undoOrganization() {
     guard canOrganize, let (generation, changes) = undoMark,
       generation == model.historyGeneration, !changes.isEmpty
     else { message = "没有可撤销的整理操作"; return }
+    let previous = request
     var next = model.history
+    var renamed = false
     let positions = Dictionary(uniqueKeysWithValues: next.entries.enumerated().map { ($1.id, $0) })
     for change in changes {
       guard let i = positions[change.stamp.id], change.stamp.matches(next.entries[i]),
         change.pinned || next.entries[i].ordinaryDeadline > Date()
       else { message = "记录已过期，无法撤销"; return }
+      renamed = changes.count == 1 && next.entries[i].nickname != change.name
+        && next.entries[i].pinned == change.pinned && next.entries[i].boardID == change.board
+        && next.entries[i].explicitStar == change.explicitStar
       next.entries[i].pinned = change.pinned
       next.entries[i].boardID = change.board
       next.entries[i].explicitStar = change.explicitStar
@@ -559,7 +584,8 @@ final class PickerPanel: NSPanel {
     undoMark = nil
     model.history = next
     feedbackGeneration = model.historyGeneration
-    message = "已撤销整理"
+    if renamed { keepPageAfterRename(previous) }
+    message = renamed && displayPage(for: request) != nil ? "" : "已撤销整理"
   }
 
   func drop(on board: UUID?) -> Bool {
@@ -675,6 +701,7 @@ final class PickerPanel: NSPanel {
       if oldRows.indices.contains(index) { positions[old] = ClipVersion(oldRows[index]) }
     }
     let wasReading = preview != nil
+    renameLayout = nil
     page = result
     let current = rows
     if let draft = renaming, !current.contains(where: ClipVersion(draft.source).matches) {
@@ -973,7 +1000,7 @@ struct PickerList: View {
         HStack {
           if session.filter != ClipFilter() {
             Button("在全部历史中搜索") { session.filter = ClipFilter(); searching = true }
-              .buttonStyle(PanelAction(primary: true))
+              .buttonStyle(PanelAction(primary: !session.queueMode))
           }
           Button("清除搜索", action: clearSearch).buttonStyle(PanelAction())
         }
@@ -984,20 +1011,15 @@ struct PickerList: View {
       Text("点卡片上的星星即可加星标").foregroundStyle(Color.clayCaption)
     } else if session.model.history.entries.isEmpty {
       HStack(spacing: 16) {
-        PaperIllustration(scene: .house, unit: 8).frame(width: 60)
         VStack(alignment: .leading, spacing: 5) {
           Text(session.model.recording ? "等待下一次复制" : "记录已暂停").font(.headline)
-          if session.model.recording {
-            Text("符合记录范围的内容会出现在这里。").foregroundStyle(Color.clayCaption)
-          } else if let until = session.model.resumeTime {
+          if !session.model.recording, let until = session.model.resumeTime {
             Text("将在 " + until.formatted(date: .omitted, time: .shortened) + " 自动恢复")
               .foregroundStyle(Color.clayCaption)
-          } else {
-            Text("恢复后，七巧会按你的设置记录复制内容。").foregroundStyle(Color.clayCaption)
           }
         }
         if !session.model.recording {
-          Button("恢复记录") { session.model.setRecording(true) }.buttonStyle(PanelAction(primary: true))
+          Button("恢复记录") { session.model.setRecording(true) }.buttonStyle(PanelAction(primary: !session.queueMode))
         }
       }
     } else {
@@ -1010,7 +1032,8 @@ struct PickerList: View {
 
   var body: some View {
     let request = session.request
-    let rows = session.rows
+    let displayed = session.displayPage(for: request)
+    let rows = displayed?.rows(for: request, entries: session.model.history.entries) ?? ClipRows()
     VStack(spacing: 8) {
       if session.executing {
         RunningQueue(session: session)
@@ -1051,7 +1074,7 @@ struct PickerList: View {
           PickerQueue(session: session).disabled(!session.canSearch)
         }
         VStack(spacing: 0) {
-          if session.model.historyStorage.restoring || session.page?.request != request {
+          if session.model.historyStorage.restoring || displayed == nil {
             Spacer()
             ProgressView().controlSize(.small)
               .accessibilityLabel(session.model.historyStorage.restoring ? "正在载入剪贴板历史" : "正在搜索记录")
@@ -1108,17 +1131,17 @@ struct PickerList: View {
                               VStack(alignment: .leading, spacing: 1) {
                                 Text(verbatim: clip.cardName).font(.caption.bold()).lineLimit(1).truncationMode(.middle)
                                 Text(verbatim: clip.title).lineLimit(1).truncationMode(.middle)
-                              }.help(clip.cardName + " · " + clip.source)
+                              }.help(clip.nickname.map { $0 + "\n" + clip.source } ?? clip.source)
                               Spacer()
                               if session.queueMode, let position = session.model.queue.ids.firstIndex(of: clip.id) {
                                 QueueNumber(position: position)
                               } else {
-                                Text(i < 9 ? "⌘\(i + 1)" : "").monospacedDigit().frame(width: 28)
+                                Text(i < 9 ? "⌘\(i + 1)" : "").monospacedDigit().frame(width: QueueNumber.columnWidth)
                               }
                             }.padding(.horizontal, 10).frame(height: 36)
-                              .foregroundStyle(i == session.index ? Color.clayActionInk : Color.ink)
+                              .foregroundStyle(Color.ink)
                               .background(
-                                i == session.index ? Color.honey : Color.clear,
+                                i == session.index ? Color.studioAccent.opacity(0.14) : Color.clear,
                                 in: RoundedRectangle(cornerRadius: 9)
                               )
                               .contentShape(Rectangle())
@@ -1137,10 +1160,8 @@ struct PickerList: View {
             }
           }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
-        .allowsHitTesting(session.draft == nil)
-        if let draft = session.renaming {
-          if !draft.error.isEmpty { Text(draft.error).font(.caption).foregroundStyle(.red) }
-        } else if session.draft != nil {
+        .allowsHitTesting(session.draft == nil && session.page?.request == request)
+        if session.draft != nil {
           if !session.boardError.isEmpty { Text(session.boardError).font(.caption).foregroundStyle(Color.studioAccent) }
         } else if session.pendingUnpin != nil {
           HStack {
@@ -1148,31 +1169,39 @@ struct PickerList: View {
             Button("保留") { session.pendingUnpin = nil }
             Button("取消固定并删除", role: .destructive) { session.confirmUnpin() }
           }
-        } else if !session.message.isEmpty || session.canUndoOrganization {
-          HStack {
-            Text(session.message).font(.caption).lineLimit(1)
-            if session.canUndoOrganization { Button("撤销整理") { session.undoOrganization() }.help("⌘Z") }
-          }.buttonStyle(.plain)
+        } else if !session.message.isEmpty {
+          Text(session.message).font(.caption).lineLimit(1)
         }
         HStack(spacing: 8) {
-          HStack(spacing: 5) {
-            if session.showingFirstMatches {
-              ProgressView().controlSize(.mini).accessibilityLabel("正在搜索全部记录")
-            } else {
-              Image(systemName: "magnifyingglass").foregroundStyle(Color.studioDetail)
-            }
-            TextField("搜索", text: $session.query).help("支持拼音和来源 · ⌘F 聚焦，再按一次筛选")
-              .textFieldStyle(.plain).focused($searching).font(.system(size: 13))
-            if !session.query.isEmpty {
-              Button(action: clearSearch) {
-                Image(systemName: "xmark.circle.fill").foregroundStyle(Color.studioDetail)
-                  .frame(width: 18, height: 26).contentShape(Rectangle())
-              }.buttonStyle(.plain).accessibilityLabel("清除搜索").panelHint("清除搜索")
-            }
-          }.padding(.horizontal, 8).frame(width: compact ? 110 : 176, height: 28)
-            .background(.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 8))
-            .disabled(session.draft != nil || session.renaming != nil)
-          PickerBoards(session: session, compact: compact).disabled(session.renaming != nil)
+          if let draft = session.renaming, !draft.error.isEmpty {
+            Label(draft.error, systemImage: "exclamationmark.circle")
+              .font(.callout).foregroundStyle(.red).lineLimit(1)
+              .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+          } else {
+            HStack(spacing: 5) {
+              if session.showingFirstMatches {
+                ProgressView().controlSize(.mini).accessibilityLabel("正在搜索全部记录")
+              } else {
+                Image(systemName: "magnifyingglass").foregroundStyle(Color.studioDetail)
+              }
+              TextField("搜索", text: $session.query).help("可按拼音或来源搜索。按 ⌘F 聚焦，再按一次筛选")
+                .textFieldStyle(.plain).focused($searching).font(.system(size: 13))
+              if !session.query.isEmpty {
+                Button(action: clearSearch) {
+                  Image(systemName: "xmark.circle.fill").foregroundStyle(Color.studioDetail)
+                    .frame(width: 18, height: 26).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel("清除搜索").panelHint("清除搜索")
+              }
+            }.padding(.horizontal, 8).frame(width: compact ? 110 : 176, height: 28)
+              .background(.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 8))
+              .disabled(session.draft != nil || session.renaming != nil)
+            PickerBoards(session: session, compact: compact).disabled(session.renaming != nil)
+          }
+          if session.canUndoOrganization && session.canSearch {
+            Button { session.undoOrganization() } label: {
+              Image(systemName: "arrow.uturn.backward").frame(width: 24, height: 24)
+            }.buttonStyle(.plain).accessibilityLabel("撤销整理").panelHint("撤销整理 ⌘Z")
+          }
           if !session.queueMode {
             Button { session.setQueueMode(true) } label: {
               let count = session.model.queue.ids.count

@@ -24,20 +24,13 @@ import SwiftUI
       }, access: {
         DesktopAccess.resolve(sandboxed: AppEnvironment.sandboxed, authorized: AXIsProcessTrusted())
       }, scan: { await desktop.scan($0, bar: true) },
-      valid: { BarStrip.instance($0) != nil },
+      valid: { BarRecovery.Owner($0).runningApplication != nil },
       iconSource: desktop, activate: {
-        guard let app = BarStrip.instance($0) else { return false }
+        guard let app = BarRecovery.Owner($0).runningApplication else { return false }
         return WindowActivation.activateApplication(app, appOnly: true)
       },
       press: { await desktop.perform($0, bar: true, input: nil) })
     }
-  }
-
-  private static func instance(_ row: Target) -> NSRunningApplication? {
-    guard row.pid > 0, let date = row.launched,
-      let app = NSRunningApplication(processIdentifier: row.pid), !app.isTerminated,
-      app.bundleIdentifier == row.bundle, app.processStartDate == date else { return nil }
-    return app
   }
 
   private let source: Catalog
@@ -47,7 +40,7 @@ import SwiftUI
   @ObservationIgnored private var delayed: Task<Void, Never>?
   @ObservationIgnored private var panel: Popup?
   @ObservationIgnored var showManagement: () -> Void = {}
-  @ObservationIgnored private var images: [UUID: NSImage] = [:]
+  @ObservationIgnored private var images: [BarRecovery.Owner: NSImage] = [:]
   private var suspended = false
   private var scanning = false
   private var revision: UUID?
@@ -168,9 +161,10 @@ import SwiftUI
     #endif
     if let symbol = row.systemSymbol { return NSImage(systemSymbolName: symbol, accessibilityDescription: row.name) }
     guard row.appOnly || collapsedOnly else { return nil }
-    if let image = images[row.id] { return image }
-    let image = Self.instance(row)?.icon
-    images[row.id] = image
+    let owner = BarRecovery.Owner(row)
+    if let image = images[owner] { return image }
+    let image = owner.icon()
+    images[owner] = image
     return image
   }
 

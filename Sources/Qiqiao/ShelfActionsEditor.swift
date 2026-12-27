@@ -1,5 +1,47 @@
 import SwiftUI
 
+// Keep focus on the item, not its index, when the order changes.
+struct ShelfOrderRow<ID: Hashable, Content: View>: View {
+  let item: ID
+  let focus: FocusState<ID?>.Binding
+  let title: String
+  let index: Int
+  let count: Int
+  let move: (Int) -> Void
+  @ViewBuilder let content: () -> Content
+
+  var body: some View {
+    HStack(spacing: 12) {
+      content()
+        .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading).contentShape(Rectangle())
+        .focusable().focused(focus, equals: item)
+        .onTapGesture { focus.wrappedValue = item }
+        .onKeyPress(keys: [.upArrow, .downArrow]) { key in
+          guard key.modifiers.intersection([.command, .option, .control, .shift]).isEmpty else {
+            return .ignored
+          }
+          move(key.key == .upArrow ? -1 : 1)
+          return .handled
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title + "排序")
+        .accessibilityValue("第 \(index + 1) 项，共 \(count) 项")
+        .accessibilityHint("选中后按上下方向键排序")
+        .accessibilityAdjustableAction { direction in
+          move(direction == .increment ? 1 : -1)
+        }
+      ForEach([-1, 1], id: \.self) { step in
+        let action = (step < 0 ? "上移" : "下移") + title
+        Button { move(step) } label: {
+          Image(systemName: step < 0 ? "arrow.up" : "arrow.down")
+        }.buttonStyle(ClayIconButton(inline: true))
+          .disabled(!(0..<count).contains(index + step))
+          .accessibilityLabel(action).panelHint(action)
+      }
+    }
+  }
+}
+
 struct ShelfActionsEditor: View {
   let model: Model
   let close: () -> Void
@@ -13,15 +55,14 @@ struct ShelfActionsEditor: View {
   var body: some View {
     VStack(spacing: 7) {
       HStack {
-        Label("即时动作", systemImage: "bolt.fill").font(.headline)
         if !actions.damaged && !confirming {
-          Text("已收藏 \(actions.favorites.count)/6").font(.caption)
+          Text("拖入文件时，浮窗会显示收藏的操作").font(.callout)
         }
         Spacer()
         if !confirming {
           Button("恢复默认…") { confirming = true }.buttonStyle(ClayButton())
+          Button("完成", action: close).buttonStyle(ClayButton(primary: true))
         }
-        Button("完成", action: close).buttonStyle(ClayButton(primary: true))
       }
       if actions.damaged || confirming {
         recovery.frame(height: 140)
@@ -41,11 +82,6 @@ struct ShelfActionsEditor: View {
             if let action { reader.scrollTo(action) }
           }
         }.frame(height: studio ? nil : 116).frame(maxHeight: studio ? .infinity : nil, alignment: .top)
-        HStack {
-          Text("拖到动作上停留，看到动作名称后松手。")
-          Spacer()
-          Text("选中名称后按 ↑ ↓ 排序")
-        }.font(.system(size: 12))
       }
     }.padding(.horizontal, 12).padding(.vertical, studio ? 14 : 0)
       .background(studio ? Color.studioPanel : .clear, in: RoundedRectangle(cornerRadius: 12))
@@ -55,60 +91,35 @@ struct ShelfActionsEditor: View {
   private func row(_ action: ShelfAction) -> some View {
     let favorite = actions.favorites.contains(action)
     let full = !favorite && actions.favorites.count >= 6
-    let number = (actions.ordered.firstIndex(of: action) ?? 0) + 1
+    let index = actions.ordered.firstIndex(of: action) ?? 0
     return HStack(spacing: 10) {
       if full {
         Menu {
-          Text("收藏已满，选择要替换的动作")
+          Text("收藏已满，选择要替换的操作")
           ForEach(actions.favorites) { previous in
             Button("替换「" + previous.title + "」") { actions.replace(previous, with: action) }
           }
         } label: {
           Image(systemName: "star").frame(width: 16)
         }.menuStyle(.borderlessButton).menuIndicator(.hidden).tint(Color.ink)
-          .frame(width: 38, height: 28).modifier(ClayPlate()).panelHint("替换一个收藏动作")
-          .accessibilityLabel("收藏" + action.title + "，选择要替换的动作")
+          .frame(width: 38, height: 28).modifier(ClayPlate(inline: true)).panelHint("替换一个收藏的操作")
+          .accessibilityLabel("收藏" + action.title + "，选择要替换的操作")
       } else {
         Button { actions.toggle(action) } label: {
           Image(systemName: favorite ? "star.fill" : "star").frame(width: 16)
-        }.buttonStyle(ClayButton(primary: favorite))
-          .panelHint(favorite ? "取消收藏" : "收藏到浮窗底部")
+            .foregroundStyle(favorite ? Color.studioAccent : Color.studioDetail)
+        }.buttonStyle(ClayButton(inline: true))
+          .panelHint(favorite ? "取消收藏" : "收藏到浮窗，最多 6 项")
           .accessibilityLabel((favorite ? "取消收藏" : "收藏") + action.title)
+          .accessibilityAddTraits(favorite ? .isSelected : [])
       }
       symbolMenu(action)
-      HStack(spacing: 8) {
-        Text("\(number)").monospacedDigit().frame(width: 20)
-        Text(action.title).fontWeight(.semibold)
-        Spacer()
-      }.frame(height: 28).contentShape(Rectangle())
-        .focusable().focused($focused, equals: action)
-        .onTapGesture { focused = action }
-        .onKeyPress(keys: [.upArrow, .downArrow]) { key in
-          guard key.modifiers.intersection([.command, .option, .control, .shift]).isEmpty else {
-            return .ignored
-          }
-          move(action, by: key.key == .upArrow ? -1 : 1)
-          return .handled
+      ShelfOrderRow(item: action, focus: $focused, title: action.title, index: index,
+        count: actions.ordered.count, move: { move(action, by: $0) }) {
+          Text(action.title).frame(maxWidth: .infinity, alignment: .leading)
+            .help("选中后按 ↑ ↓ 排序")
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(action.title + "排序").panelHint(action.title + "排序")
-        .accessibilityValue("第 \(number) 项，共 \(actions.ordered.count) 项")
-        .accessibilityAdjustableAction { direction in
-          move(action, by: direction == .increment ? 1 : -1)
-        }
-      Button {
-        move(action, by: -1)
-      } label: {
-        Label("上移", systemImage: "arrow.up")
-      }.buttonStyle(ClayButton()).disabled(action == actions.ordered.first)
-        .accessibilityLabel("上移" + action.title).panelHint("上移" + action.title)
-      Button {
-        move(action, by: 1)
-      } label: {
-        Label("下移", systemImage: "arrow.down")
-      }.buttonStyle(ClayButton()).disabled(action == actions.ordered.last)
-        .accessibilityLabel("下移" + action.title).panelHint("下移" + action.title)
-    }.clayRow()
+    }.padding(.vertical, 4).padding(.horizontal, 9)
   }
 
   private func move(_ action: ShelfAction, by delta: Int) {
@@ -144,8 +155,8 @@ struct ShelfActionsEditor: View {
     let title = symbolTitle(name) + (name == action.symbol ? "（默认）" : "")
     let others = actions.ordered.filter { $0 != action && actions.symbol($0) == name }
     guard let first = others.first else { return title }
-    let used = others.count == 1 ? "「" + first.title + "」" : "\(others.count) 个动作"
-    return title + " · " + used + "已使用"
+    let used = others.count == 1 ? "「" + first.title + "」" : "\(others.count) 个操作"
+    return title + "（" + used + "已使用）"
   }
 
   private func symbolTitle(_ name: String) -> String {
@@ -169,7 +180,7 @@ struct ShelfActionsEditor: View {
   private var recovery: some View {
     VStack(spacing: 12) {
       if actions.damaged {
-        Label("无法读取即时动作设置，可能由更高版本创建。", systemImage: "exclamationmark.triangle")
+        Label("无法读取快捷操作设置，可能由更高版本创建。", systemImage: "exclamationmark.triangle")
       }
       Text("恢复默认会重置收藏、图标和排序，原设置无法找回。")
       if confirming {
@@ -181,6 +192,6 @@ struct ShelfActionsEditor: View {
           }.buttonStyle(ClayButton(primary: true))
         }
       }
-    }.frame(maxWidth: .infinity).clayRow()
+    }.frame(maxWidth: .infinity)
   }
 }

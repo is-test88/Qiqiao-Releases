@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Package a built 七巧.app into a GitHub Releases zip archive and SHA-256 checksum."""
 import argparse
-from release_signing import verify_signature
+from release_signing import release_tag, verify_signature
 import hashlib
 from pathlib import Path
 import plistlib
@@ -44,6 +44,10 @@ def main():
 
     verify_signature(app, args.local)
     info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+    tag = release_tag(info)
+    root = Path(__file__).resolve().parents[1]
+    if tag != release_tag(plistlib.loads((root / "Store/Info.plist").read_bytes())):
+        parser.error("安装包与当前源码版本不一致，请重新构建")
     short_version = info["CFBundleShortVersionString"]
     build_version = info["CFBundleVersion"]
     executable = info["CFBundleExecutable"]
@@ -67,7 +71,6 @@ def main():
     digest = sha256_file(zip_path)
     sha_path.write_text(f"{digest}  {zip_name}\n", encoding="utf-8")
 
-    tag = f"v{short_version}"
     print(f"version: {short_version} ({build_version})")
     print(f"arch:    {arch}")
     print(f"archive: {zip_path}")

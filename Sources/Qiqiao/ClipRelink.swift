@@ -32,9 +32,11 @@ private struct ClipRelink {
 
   // Only replace exact path representations, never a path embedded in the user's own text.
   func title(_ title: String, count: Int) -> String {
-    let prefix = count > 1 ? "\(count) 项 · " : ""
+    // Match the stored title from older releases without interpreting user text.
+    let prefix = Clip.titlePrefix(count: count)
+    let prefixes = count > 1 ? [prefix, "\(count) 项 · "] : [prefix]
     for (old, new) in [(oldURL, newURL), (oldPath, newPath)] {
-      if title == prefix + String(old.prefix(180)) || title == prefix + old {
+      if prefixes.contains(where: { title == $0 + String(old.prefix(180)) || title == $0 + old }) {
         return prefix + String(String(decoding: new, as: UTF8.self).prefix(180))
       }
       if count > 1 && title == old {

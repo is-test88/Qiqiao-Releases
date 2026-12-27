@@ -101,11 +101,15 @@ struct ClipImageView: View {
     panel.nameFieldStringValue = "七巧图片.png"
     panel.level = .floating
     guard panel.runModal() == .OK, let url = panel.url else { return }
+    guard EditorExport.accepts(url, format: .png), let destination = try? ShotSaveDestination(url)
+    else { model.say("无法保存，请重新选择 PNG 文件位置"); return }
     Task {
       do {
-        try await Editor.write(png, url)
+        try await destination.write(png)
         model.say("已保存 PNG")
-      } catch { model.say("保存失败，请检查目标文件夹并重试") }
+      } catch {
+        if !ShotSaveDestination.offerRecovery(error) { model.say("保存失败，请检查目标文件夹并重试") }
+      }
     }
   }
 
@@ -153,17 +157,21 @@ struct ClipImageView: View {
             "z", modifiers: [.command, .shift])
           Button("重置") { edit { $0.change { $0 = .init() } } }.disabled(edits.current == .init())
         }.disabled(working)
-        Text(issue ?? "仅处理副本，原记录和收藏不变").font(.caption).foregroundStyle(
-          issue == nil ? Color.ink.opacity(0.72) : Color.red
-        ).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+        if let issue {
+          Text(issue).font(.caption).foregroundStyle(.red)
+            .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+        }
         Spacer(minLength: 0)
         HStack {
           Button("取消", action: close)
           Spacer()
           Button("另存 PNG…") { if let output { save(output) } }.disabled(working || output == nil)
+            .help("保存图片副本，原记录和收藏不变")
           Button("复制图片") { if let output, model.copyOriginal(output) { close() } }
             .buttonStyle(ClayButton(primary: true)).keyboardShortcut(.return, modifiers: .command)
             .disabled(working || output == nil)
+            .help("复制图片副本，原记录和收藏不变。⌘↩")
+            .accessibilityHint("原记录和收藏不变")
         }
       }.frame(width: 365)
     }.padding(.horizontal, 5).task(id: revision) { [revision] in await render(revision) }

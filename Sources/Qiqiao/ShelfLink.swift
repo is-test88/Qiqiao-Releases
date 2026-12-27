@@ -1,11 +1,58 @@
 import Foundation
 import Security
 
+/// Name generated content once, at intake. Reordering never changes its number
+/// and a real file is never renamed just because its name looks like a UUID.
+struct ShelfFileNames: Sendable {
+  private var labels: [URL: String] = [:]
+
+  init(_ files: [URL] = [], accesses: [URL: ShelfAccess] = [:]) {
+    guard !accesses.isEmpty else { return }
+    for (index, url) in files.enumerated() {
+      guard let access = accesses[url] ?? accesses[url.standardizedFileURL], access.owns(url) else { continue }
+      if let shot = access.sealedShot {
+        let title = "截图 \(index + 1)"
+        labels[url] = title
+        labels[shot.url] = title
+        continue
+      }
+      switch access.content {
+      case .png: labels[url] = "图片 \(index + 1)"
+      case .link: labels[url] = "链接 \(index + 1)"
+      case .text: labels[url] = "文字 \(index + 1)"
+      case nil: labels[url] = url.lastPathComponent
+      }
+    }
+  }
+
+  func title(_ file: URL) -> String { labels[file] ?? file.lastPathComponent }
+
+  // Only the expanded list previews text and link hosts. Hover, delivery
+  // and error messages keep the generic name, never the scratch filename.
+  func rowTitle(_ file: URL, content: ShelfContent?) -> String {
+    if let content, case .png = content { return title(file) }
+    return content?.title ?? title(file)
+  }
+
+  func hint(_ file: URL) -> String { labels[file] ?? file.path }
+  func stem(_ file: URL) -> String {
+    if let label = labels[file], label != file.lastPathComponent { return label }
+    return file.deletingPathExtension().lastPathComponent
+  }
+}
+
 // A scope lives as long as the shelf entry or a pending export/save using it.
 final class ShelfAccess: Sendable {
   private let url: URL
   private let scratch: ShelfScratch?
   private let promise: ShelfPromiseDirectory?
+  // The shelf can be renamed, moved or reopened independently of a capture
+  // session. Never treat replacement bytes at the old path as a reviewed shot.
+  let sealedShot: ShelfImageInput?
+  var captureUnchanged: Bool {
+    guard let sealedShot else { return true }
+    return (try? sealedShot.verify()) != nil
+  }
   var isPromised: Bool { promise != nil }
   let content: ShelfContent?
   var contentBytes: Int { scratch?.byteCount ?? 0 }
@@ -14,6 +61,7 @@ final class ShelfAccess: Sendable {
     self.url = scratch.url.standardizedFileURL
     self.scratch = scratch
     self.promise = nil
+    self.sealedShot = nil
     self.content = scratch.normalizedPNG.map(ShelfContent.png) ?? content
   }
 
@@ -22,11 +70,19 @@ final class ShelfAccess: Sendable {
     return (access.url, access)
   }
 
-  private init(file: URL, directory: ShelfPromiseDirectory) {
+  private init(file: URL, directory: ShelfPromiseDirectory, shot: ShelfImageInput? = nil) {
     url = file.standardizedFileURL
     scratch = nil
     content = nil
     promise = directory
+    sealedShot = shot
+  }
+
+  static func capture(_ file: URL, in directory: ShelfPromiseDirectory) throws -> ShelfAccess {
+    _ = try directory.check(file)
+    let input = ShelfImageInput(file)
+    try input.verify()
+    return ShelfAccess(file: file, directory: directory, shot: input)
   }
 
   static func promised(_ file: URL, in directory: ShelfPromiseDirectory) throws -> ShelfAccess {
@@ -62,6 +118,7 @@ final class ShelfAccess: Sendable {
     self.url = url
     self.scratch = nil
     self.promise = nil
+    self.sealedShot = nil
     self.content = nil
   }
   deinit {

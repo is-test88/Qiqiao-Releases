@@ -100,7 +100,7 @@ struct BarVisibilityPlan: Equatable {
             let icon = NSRunningApplication(processIdentifier: app.pid)?.icon?.copy() as? NSImage
             icon?.size = NSSize(width: 18, height: 18)
             item.button?.image = icon ?? NSImage(systemSymbolName: "app", accessibilityDescription: app.name)
-            item.button?.toolTip = app.name + " · 七巧备用入口"
+            item.button?.toolTip = app.name + "（七巧备用入口）"
             item.button?.setAccessibilityLabel(app.name)
             item.button?.target = self
             item.button?.action = #selector(openPinned(_:))

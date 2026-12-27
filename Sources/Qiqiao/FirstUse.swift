@@ -89,43 +89,45 @@ struct FirstUsePage: View {
     if recording != capture { recording = capture }
   }
 
-  private func row(_ pane: PermissionPane, _ icon: String, _ purpose: String, _ allowed: Bool) -> some View {
-    HStack(spacing: 14) {
-      Image(systemName: icon).font(.system(size: 23)).foregroundStyle(Color.studioAccent).frame(width: 32)
-      VStack(alignment: .leading, spacing: 5) {
+  @ViewBuilder private func row(_ pane: PermissionPane, _ purpose: String, _ allowed: Bool) -> some View {
+    let content = HStack(spacing: 12) {
+      VStack(alignment: .leading, spacing: 4) {
         Text(pane.title).font(.headline)
         Text(purpose).foregroundStyle(.secondary).font(.callout)
       }
-      Spacer()
+      Spacer(minLength: 4)
       if allowed {
-        Label("已开启", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+        Label("已开启", systemImage: "checkmark").foregroundStyle(.secondary)
       } else {
-        Button("去设置") { pane.open() }.accessibilityLabel("设置" + pane.title)
+        Text("去设置").foregroundStyle(Color.studioAccent)
       }
-    }.padding(16).background(Color.studioPanel, in: RoundedRectangle(cornerRadius: 14))
-      .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.studioLine).allowsHitTesting(false))
+    }
+    .padding(.horizontal, 16).frame(minHeight: 70)
+    .background(Color.studioPanel, in: RoundedRectangle(cornerRadius: 12))
+    .contentShape(Rectangle())
+    if allowed {
+      content.accessibilityElement(children: .combine)
+    } else {
+      Button { pane.open() } label: { content }
+        .buttonStyle(SoftPress(raised: false))
+        .accessibilityLabel("设置" + pane.title).accessibilityHint(purpose)
+        .help("打开系统设置，在「\(pane.title)」中允许七巧。列表里没有七巧时，可从「应用程序」添加。")
+    }
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 15) {
-      HStack(spacing: 12) {
-        PaperIllustration(scene: .bird, unit: 8).frame(width: 68, height: 68)
+    VStack(alignment: .leading, spacing: 18) {
+      HStack(spacing: 14) {
+        PaperIllustration(scene: .bird, unit: 8).frame(width: 68, height: 68).accessibilityHidden(true)
         VStack(alignment: .leading, spacing: 5) {
           Text("欢迎使用七巧").font(.system(size: 24, weight: .bold))
-          Text(ready ? "两项权限都已开启。" : "按需开启，也可以稍后在「七巧设置」里调整。").foregroundStyle(.secondary)
+          Text(ready ? "右键点菜单栏中的七巧图标可打开设置。" : "暂存文件和保持唤醒无需授权。")
+            .foregroundStyle(.secondary)
         }
       }
-      row(.accessibility, "accessibility", "切换到具体窗口、操作菜单栏和自动粘贴", trusted)
-      row(.screen, "rectangle.dashed.badge.record", "截图、取色、识别屏幕文字和预览窗口", recording)
-      VStack(alignment: .leading, spacing: 6) {
-        Text(ready ? "从菜单栏找到七巧" : "点「去设置」后，打开七巧旁的开关。").font(.headline)
-        Text(ready ? "右键点按七巧图标打开设置。按 ⌘K，输入想做的事，就能查找功能。" :
-          "列表里没有七巧？把悬浮窗中的七巧拖进列表，或点「＋」从「应用程序」添加。若系统提示重新打开，请按提示操作。")
-          .foregroundStyle(.secondary).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
-      }.padding(.horizontal, 4)
-      if !ready {
-        Label("暂存文件和保持唤醒都可以先用，无需这两项权限。", systemImage: "tray")
-          .font(.callout).foregroundStyle(Color.studioDetail)
+      VStack(spacing: 8) {
+        row(.accessibility, "切换窗口、管理菜单栏和自动粘贴", trusted)
+        row(.screen, "截图、取色、识别屏幕文字和预览窗口", recording)
       }
       HStack {
         if !ready { Button("刷新状态", action: refresh) }

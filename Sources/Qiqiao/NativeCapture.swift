@@ -41,10 +41,29 @@ enum ShotTarget: Sendable {
 
 @MainActor final class ShotSelection: NSObject, SCContentSharingPickerObserver {
   private let escape = SelectionEscape()
-  private(set) var marks: [Mark] = []
+  private(set) var history = MarkHistory()
   private(set) var selectedTool: Ink?
+  private(set) var requiresCrop = false
   private(set) var snappedWindow: WindowSurface?
   fileprivate var frozen: Task<SelectionStill, Error>?
+
+  func transfer(_ view: RegionView, action: RegionAction) throws {
+    // Scroll starts its own live stream after the user removed the marks.
+    // Do not replay any still-frame edits, even those in the redo stack.
+    if action == .scroll {
+      guard view.marks.isEmpty else { throw ShotError.changed }
+      history = MarkHistory()
+      frozen = nil
+      requiresCrop = false
+      selectedTool = nil
+      return
+    }
+    history = view.selectionHistory
+    frozen = view.takeStillTask()
+    guard !history.hasInkHistory || frozen != nil else { throw ShotError.changed }
+    requiresCrop = view.requiresCrop
+    selectedTool = view.tool
+  }
   private var panels = [Popup]()
   private var completion: CheckedContinuation<SCContentFilter, Error>?
   private var areaCompletion: CheckedContinuation<ShotTarget, Error>?
@@ -82,6 +101,14 @@ enum ShotTarget: Sendable {
     }
   }
   @objc private func cancel() { fail(CancellationError()) }
+  // The Carbon Escape registration and Popup.sendEvent can pre-empt keyDown.
+  // Give editing (including marked input text) first refusal on both routes.
+  private func escapePressed() {
+    let panel = panels.first(where: \.isKeyWindow)
+      ?? panels.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
+    if (panel?.contentView as? RegionView)?.handleLocalEscape() == true { return }
+    cancel()
+  }
   private func fail(_ error: Error) {
     let a = areaCompletion
     let w = completion
@@ -107,17 +134,19 @@ enum ShotTarget: Sendable {
 
   func region(
     previous: ShotArea?, options: ShotOptions, reselect: Bool = false,
-    mode: Capture.Mode = .area, menuVisible: Bool = false
+    mode: Capture.Mode = .area, menuVisible: Bool = false, collecting: Bool = false,
+    didCopyInPlace: ((Int) -> Void)? = nil
   ) async throws -> ShotTarget {
     try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { token in
         areaCompletion = token
         snappedWindow = nil
-        marks = []
+        history = MarkHistory()
+        requiresCrop = false
         selectedTool = nil
-        escape.start { [weak self] in self?.cancel() }
+        escape.start { [weak self] in self?.escapePressed() }
         observe()
-        let multiple = !reselect && (mode == .windows || (mode == .area && options.preset == .free))
+        let multiple = !collecting && !reselect && (mode == .windows || (mode == .area && options.preset == .free))
         let displays = NSScreen.screens.compactMap { ShotDisplay.read($0) }
         let windows = options.snap || multiple ? Self.visibleWindows() : []
         var choice = WindowShotChoice(windows: windows)
@@ -168,8 +197,10 @@ enum ShotTarget: Sendable {
           panel.hidesOnDeactivate = false
           panel.level = .screenSaver
           panel.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
-          panel.dismissAction = { [weak self] in self?.cancel() }
+          panel.dismissAction = { [weak self] in self?.escapePressed() }
           let view = RegionView(frame: CGRect(origin: .zero, size: screen.frame.size))
+          view.collecting = collecting
+          view.didCopyInPlace = didCopyInPlace
           panel.acceptsMouseMovedEvents = true
           let candidates = options.snap && mode != .windows
             ? windows.compactMap { window in display.candidate(window).map { (window, $0) } } : []
@@ -234,17 +265,12 @@ enum ShotTarget: Sendable {
           let finish: (CGRect, RegionAction) -> Void = { [weak self, weak view] rect, action in
             guard let self, let token = self.areaCompletion else { return }
             do {
-              guard display.current else { throw ShotError.changed }
-              let area = try ShotArea(rect, on: display)
-              if mode == .area, !reselect, let index = view?.snappedIndex {
+              guard let view, display.current else { throw ShotError.changed }
+              let area = try ShotArea(rect, on: display, pixelScale: view.outputScale)
+              if mode == .area, !reselect, let index = view.snappedIndex {
                 self.snappedWindow = candidates[index].0
               }
-              if action != .scroll {
-                self.frozen = view?.stillTask
-                view?.stillTask = nil
-              }
-              self.marks = view?.marks ?? []
-              self.selectedTool = view?.tool
+              try self.transfer(view, action: action)
               self.areaCompletion = nil
               self.clean()
               token.resume(returning: .region(area, action))
@@ -272,7 +298,45 @@ enum ShotTarget: Sendable {
               return try await SelectionStill.capture(on: display, target: target, displays: displays,
                 shadow: options.windowShadow, excluding: id)
             }
-            if options.delay == 0 {
+            if !collecting, mode == .area, !reselect {
+              view.copyInPlace = { request in
+                guard display.current else { throw ShotError.changed }
+                let still: SelectionStill
+                if let frozen = request.frozen {
+                  still = try await frozen.value
+                } else {
+                  guard !request.history.hasInkHistory else { throw ShotError.changed }
+                  // A delayed selection has no opening frame. Respect its timer
+                  // while retaining the selection and its edit history.
+                  try await ShotCountdown.wait(seconds: options.delay, on: screen)
+                  still = try await captureFrame(request.index)
+                }
+                try Task.checkCancellation()
+                guard display.current else { throw ShotError.changed }
+                return try await request.png(from: still, on: display, shadow: options.shadow)
+              }
+            }
+            if mode == .area, !reselect, !menuVisible {
+              view.plannedWindowScale = { index in
+                guard candidates.indices.contains(index) else { return nil }
+                let plan = try? WindowShotPlan(windows: [candidates[index].0], displays: displays,
+                                               shadow: options.windowShadow)
+                return plan?.tiles.map { $0.display.scale }.max()
+              }
+            }
+            if options.delay > 0, mode == .area, !reselect {
+              view.delayedFrame = { [weak self, weak panel] index in
+                guard let self, let panel, self.areaCompletion != nil else { throw CancellationError() }
+                for overlay in self.panels { overlay.orderOut(nil) }
+                try await ShotCountdown.wait(seconds: options.delay, on: screen)
+                let frame = try await captureFrame(index)
+                try Task.checkCancellation()
+                guard self.areaCompletion != nil, display.current else { throw ShotError.changed }
+                for overlay in self.panels { overlay.orderFrontRegardless() }
+                panel.makeKeyAndOrderFront(nil)
+                return frame
+              }
+            } else if options.delay == 0 {
               view.freeze = captureFrame
               view.freezeOpeningFrame()
               // A slow read must never leave a panel that ignores the pointer.
@@ -335,14 +399,15 @@ enum ShotTarget: Sendable {
 }
 
 enum ShotOutput {
-  case image(CGImage, ShotArea?, RegionAction, [Mark], Ink?)
+  case image(CGImage, ShotArea?, RegionAction, MarkHistory, Ink?)
   case scroll(ShotArea)
 }
 
 extension Capture {
   @MainActor static func take(
     _ mode: Mode, previous: ShotArea?, options: ShotOptions, reselect: Bool = false,
-    menuStill: MenuStill? = nil
+    menuStill: MenuStill? = nil, collecting: Bool = false,
+    didCopyInPlace: ((Int) -> Void)? = nil
   ) async throws
     -> ShotOutput
   {
@@ -368,7 +433,8 @@ extension Capture {
     case .window: area = nil
     case .area, .windows, .text, .qr:
       switch try await selection.region(
-        previous: previous, options: options, reselect: reselect, mode: mode, menuVisible: menuPanel != nil)
+        previous: previous, options: options, reselect: reselect, mode: mode,
+        menuVisible: menuPanel != nil, collecting: collecting, didCopyInPlace: didCopyInPlace)
       {
       case .region(let selected, let choice):
         if choice == .scroll { return .scroll(selected) }
@@ -382,7 +448,7 @@ extension Capture {
         let image = try await WindowShotCapture.take(
           windows: windows, displays: displays, shadow: options.windowShadow)
         try Task.checkCancellation()
-        return .image(image, nil, .annotate, [], nil)
+        return .image(image, nil, .annotate, MarkHistory(), nil)
       }
     }
     try Task.checkCancellation()
@@ -390,8 +456,12 @@ extension Capture {
       selection.frozen = nil
       let still = try await withTaskCancellationHandler { try await frozen.value } onCancel: { frozen.cancel() }
       guard area.display.current else { throw ShotError.changed }
-      let image = try await still.output(area, marked: !selection.marks.isEmpty)
-      if still.window { return .image(image, area, action, selection.marks, selection.selectedTool) }
+      let image = try await still.output(area, history: selection.history, adjusted: selection.requiresCrop,
+                                         immediate: action == .copy || action == .pin)
+      if still.window {
+        let history = selection.history.forEditor(content: CGSize(width: image.width, height: image.height), padding: 0)
+        return .image(image, area, action, history, selection.selectedTool)
+      }
       return try await finishRegion(image, mode: mode, area: area, options: options, action: action, selection: selection)
     }
     if let area {
@@ -399,15 +469,16 @@ extension Capture {
       guard let monitor else { throw ShotError.changed }
       try await ShotCountdown.wait(seconds: options.delay, on: monitor)
       if let target = selection.snappedWindow, menuPanel == nil {
-        // Capture only the chosen window, including obscured parts. Marks
-        // are normalized to the highlighted portion on the active display.
+        // Keep a delayed, resized selection bound to its original window.
+        // Reading the display instead could silently include a different app.
         let displays = NSScreen.screens.compactMap { ShotDisplay.read($0) }
         guard area.display.current else { throw ShotError.changed }
-        let image = try await WindowShotCapture.take(
-          windows: [target], displays: displays,
-          shadow: options.windowShadow && selection.marks.isEmpty,
-          limitTo: selection.marks.isEmpty ? nil : area.display)
-        return .image(image, area, action, selection.marks, selection.selectedTool)
+        let still = try await SelectionStill.capture(on: area.display, target: target,
+          displays: displays, shadow: options.windowShadow, excluding: 0)
+        let image = try await still.output(area, history: selection.history, adjusted: selection.requiresCrop,
+                                           immediate: action == .copy || action == .pin)
+        let history = selection.history.forEditor(content: CGSize(width: image.width, height: image.height), padding: 0)
+        return .image(image, area, action, history, selection.selectedTool)
       }
       let content = try await SCShareableContent.excludingDesktopWindows(
         false, onScreenWindowsOnly: true)
@@ -415,11 +486,12 @@ extension Capture {
         let display = content.displays.first(where: { $0.displayID == area.display.id })
       else { throw ShotError.changed }
       geometry = area.geometry
+      let batchWindows = ShotBatchWindows.overlayIDs
       filter = SCContentFilter(
         display: display,
         excludingWindows: content.windows.filter {
           $0.owningApplication?.processID == getpid()
-            && $0.windowLayer == Int(CGWindowLevelForKey(.screenSaverWindow))
+            && ($0.windowLayer == Int(CGWindowLevelForKey(.screenSaverWindow)) || batchWindows.contains($0.windowID))
         })
       config.sourceRect = geometry.source
     } else {
@@ -447,22 +519,29 @@ extension Capture {
 
   @MainActor private static func finishRegion(_ image: CGImage, mode: Mode, area: ShotArea?,
     options: ShotOptions, action: RegionAction, selection: ShotSelection) async throws -> ShotOutput {
-    let result =
-      mode == .area && area != nil && options.shadow && action != .text && action != .qr
-      ? try await ShotShadow.render(image) : image
-    var marks = selection.marks
-    if result.width != image.width || result.height != image.height {
-      let size = CGSize(width: image.width, height: image.height)
-      let margin = CGFloat(ShotShadow.margin)
-      for i in marks.indices {
-        marks[i].strokeReference = marks[i].strokeReference ?? Mark.baseThickness(size)
-        marks[i].points = marks[i].points.map {
-          CGPoint(x: ($0.x * size.width + margin) / CGFloat(result.width),
-                  y: ($0.y * size.height + margin) / CGFloat(result.height))
-        }
-      }
-    }
-    return .image(result, mode == .screen ? nil : area, action, marks, selection.selectedTool)
+    let shadow = mode == .area && area != nil && options.shadow && action != .text && action != .qr
+    let history = selection.history.forEditor(content: CGSize(width: image.width, height: image.height),
+      padding: shadow ? CGFloat(ShotShadow.margin) : 0)
+    let result = shadow ? try await ShotShadow.render(image, rectangular: true) : image
+    return .image(result, mode == .screen ? nil : area, action, history, selection.selectedTool)
+  }
+
+  static func regionCanvas(_ image: CGImage, marks original: [Mark], shadow: Bool) async throws
+    -> (image: CGImage, marks: [Mark])
+  {
+    let result = shadow ? try await ShotShadow.render(image, rectangular: true) : image
+    let history = MarkHistory(marks: original).forEditor(
+      content: CGSize(width: image.width, height: image.height), padding: shadow ? CGFloat(ShotShadow.margin) : 0)
+    return (result, history.marks)
+  }
+}
+
+extension RegionView.CopyRequest {
+  func png(from still: SelectionStill, on display: ShotDisplay, shadow: Bool) async throws -> Data {
+    let area = try ShotArea(rect, on: display, pixelScale: scale)
+    let image = try await still.output(area, history: history, adjusted: adjusted, immediate: true)
+    let canvas = try await Capture.regionCanvas(image, marks: history.marks, shadow: !still.window && shadow)
+    return try await Flatten.png(canvas.image, marks: canvas.marks, storage: .delivery)
   }
 }
 
@@ -473,6 +552,7 @@ struct SelectionStill: Sendable {
   let canvas: CGRect
   let scale: CGFloat
   let window: Bool
+  var segments: [WindowShotPlan.Segment] = []
 
   @MainActor static func capture(on display: ShotDisplay, target: WindowSurface?,
     displays: [ShotDisplay], shadow: Bool, excluding panel: CGWindowID) async throws -> Self {
@@ -483,17 +563,22 @@ struct SelectionStill: Sendable {
       let canvas = plan.tiles.reduce(CGRect.null) { box, tile in
         box.union(tile.source.offsetBy(dx: tile.display.quartz.minX, dy: tile.display.quartz.minY))
       }
-      let image = try await WindowShotCapture.take(windows: [target], displays: displays, shadow: shadow)
-      return Self(image: image, canvas: canvas, scale: plan.tiles.map { $0.display.scale }.max() ?? display.scale, window: true)
+      var segments = [WindowShotPlan.Segment]()
+      let image = try await WindowShotCapture.take(windows: [target], displays: displays,
+        shadow: shadow, preview: { segments = $0 })
+      return Self(image: image, canvas: canvas, scale: plan.tiles.map { $0.display.scale }.max() ?? display.scale,
+        window: true, segments: segments)
     }
     let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
     try Task.checkCancellation()
     guard let monitor = content.displays.first(where: { $0.displayID == display.id })
     else { throw ShotError.changed }
     // A fast confirmation may already have closed the panel.
+    let batchWindows = ShotBatchWindows.overlayIDs
     let overlays = content.windows.filter {
       $0.owningApplication?.processID == getpid() &&
-        ($0.windowID == panel || $0.windowLayer == NSWindow.Level.screenSaver.rawValue)
+        ($0.windowID == panel || $0.windowLayer == NSWindow.Level.screenSaver.rawValue
+          || batchWindows.contains($0.windowID))
     }
     let filter = SCContentFilter(display: monitor, excludingWindows: overlays)
     filter.includeMenuBar = true
@@ -524,19 +609,22 @@ struct SelectionStill: Sendable {
     return box.size == CGSize(width: image.width, height: image.height) ? image : crop
   }
 
-  @concurrent func output(_ area: ShotArea, marked: Bool) async throws -> CGImage {
+  func output(_ area: ShotArea, history: MarkHistory, adjusted: Bool, immediate: Bool = false) async throws -> CGImage {
+    // A future redo still uses the editable window rectangle, not the full
+    // composited window (which may include a shadow or another display).
+    try await output(area, marked: adjusted || history.hasInkHistory || history.hasCropHistory, immediate: immediate)
+  }
+
+  @concurrent func output(_ area: ShotArea, marked: Bool, immediate: Bool = false) async throws -> CGImage {
     try Task.checkCancellation()
     if window && !marked { return image }
     let crop = try crop(area)
     if crop === image { return image }
-    let box = CGRect(x: 0, y: 0, width: crop.width, height: crop.height)
+    // The immediate PNG writer consumes strips while the capture is still
+    // alive. Detach only for a long-lived destination such as the editor.
+    if immediate { return crop }
     // CGImage.cropping retains the full display. Detach before entering the editor.
-    guard let context = CGContext(data: nil, width: crop.width, height: crop.height,
-      bitsPerComponent: 8, bytesPerRow: 0, space: image.colorSpace ?? CGColorSpaceCreateDeviceRGB(),
-      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw ShotError.size }
-    context.setBlendMode(.copy)
-    context.draw(crop, in: CGRect(origin: .zero, size: box.size))
-    guard let result = context.makeImage() else { throw ShotError.size }
+    guard let result = Flatten.image(crop, marks: []) else { throw ShotError.size }
     return result
   }
 }

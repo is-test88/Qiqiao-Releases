@@ -1,6 +1,16 @@
 import AppKit
 
 enum Capture {
+  // A cropped still intentionally keeps the original screen buffer alive
+  // during immediate delivery. A recovery editor can outlive that delivery
+  // by hours. Give it only the selected pixels, with marks still editable.
+  @concurrent static func recoveredCrop(_ image: CGImage) async throws -> CGImage {
+    try Task.checkCancellation()
+    let detached = Flatten.image(image, marks: []) ?? image
+    try Task.checkCancellation()
+    return detached
+  }
+
   @concurrent static func readable(_ image: CGImage, marks: [Mark]) async throws -> CGImage? {
     try Task.checkCancellation()
     return marks.isEmpty ? image : Flatten.image(image, marks: marks)
@@ -74,8 +84,12 @@ extension Model {
 
   func capture(_ mode: Capture.Mode, keepWorkspace: Bool = false, menuStill: MenuStill? = nil) {
     guard !busy, !revealEditor() else { return }
+    if mode == .area, let batch = shotBatch, batch.phase == .ready {
+      captureNext(batch, menuStill: menuStill)
+      return
+    }
     guard mode == .window || requestShotAccess() else { return }
-    let clipboard = mode == .area || mode == .text ? ShotClipboard(.general) : nil
+    var clipboard = mode == .area || mode == .text ? ShotClipboard(.general) : nil
     let options = mode == .text || mode == .qr ? ShotOptions() : shotOptions
     let previous = lastShot
     busy = true
@@ -88,7 +102,9 @@ extension Model {
       }
       do {
         if mode == .screen { try await Task.sleep(for: .milliseconds(100)) }
-        let output = try await Capture.take(mode, previous: previous, options: options, menuStill: menuStill)
+        let output = try await Capture.take(mode, previous: previous, options: options, menuStill: menuStill) {
+          clipboard = ShotClipboard(.general, original: $0)
+        }
         try Task.checkCancellation()
         toolNotice.finishCapture()
         switch output {
@@ -99,36 +115,42 @@ extension Model {
           let session = LongCapture(model: self, screen: screen)
           scrolling = session
           session.start(area.rect)
-        case .image(let image, let area, let action, let marks, let tool):
+        case .image(let image, let area, let action, let history, let tool):
+          let marks = history.marks
           if let area { lastShot = area }
           if mode == .qr || mode == .text || action == .qr || action == .text {
             guard let composed = try await Capture.readable(image, marks: marks) else { throw ShotError.size }
             try Task.checkCancellation()
             shotResult.scan(composed, qr: mode == .qr || action == .qr, model: self, original: clipboard?.original)
           } else if action == .pin {
-            let item = try? await PinImage.make(Flatten.png(image, marks: marks))
+            let item = try? await PinImage.render(image, marks: marks)
             try Task.checkCancellation()
             if let item, pins.show(item) {
-              await shotFeedback.completed(.pinned)
+              if pins.hiddenAll { shotNotice(pins.pinMessage) }
+              await shotFeedback.completed(pins.pinCompletion)
             } else {
-              edit(image, area: area, options: options, marks: marks, tool: tool)
+              let recovery = try await Capture.recoveredCrop(image)
+              edit(recovery, area: area, options: options, history: history, tool: tool)
               shotNotice("无法置顶贴图，截图已保留在标注窗口")
             }
           } else if action == .copy, let clipboard {
-            let data = try await Flatten.png(image, marks: marks)
+            let data = try await Flatten.png(image, marks: marks, storage: .delivery)
             try Task.checkCancellation()
             switch clipboard.commit(data) {
             case .copied:
               shotResult.copied("已复制截图", png: data, model: self)
               await shotFeedback.completed(.copied)
             case .changed, .failed:
-              edit(image, area: area, options: options, marks: marks, tool: tool)
+              let recovery = try await Capture.recoveredCrop(image)
+              edit(recovery, area: area, options: options, history: history, tool: tool)
               shotNotice("未能复制，截图已保留在标注窗口")
             }
           } else {
             var editorOptions = options
             if mode != .area || area == nil { editorOptions.shadow = false }
-            edit(image, area: area, options: editorOptions, marks: marks, tool: tool, save: action == .save, pickColor: action == .eyedropper)
+            edit(image, area: area, options: editorOptions, history: history, tool: tool,
+                 save: action == .save, pickColor: action == .eyedropper,
+                 copyAndSave: action == .copyAndSave, copyGuard: action == .copyAndSave ? clipboard : nil)
           }
         }
       } catch is CancellationError {

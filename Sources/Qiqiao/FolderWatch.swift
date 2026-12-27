@@ -94,12 +94,12 @@ struct WatchRow: Identifiable {
       rows[i].status = "接收中"
       return true
     }
-    guard model.acceptsShelfFiles else { return false }
+    guard !model.terminationPending, model.acceptsShelfFiles else { return false }
     var added = 0, skipped = 0
     do {
       let delivery = try await WatchDelivery.prepare(items)
       guard current(id, token) else { return true }
-      guard model.acceptsShelfFiles else { return false }
+      guard !model.terminationPending, model.acceptsShelfFiles else { return false }
       added = try delivery.apply(to: model, page: page)
     } catch {
       guard current(id, token) else { return true }
@@ -116,7 +116,7 @@ struct WatchRow: Identifiable {
     rows[index].count += added
     rows[index].skipped += skipped
     let total = rows[index].skipped
-    rows[index].status = "已收 \(rows[index].count)" + (total > 0 ? " · 跳过 \(total)" : "")
+    rows[index].status = "已接收 \(rows[index].count) 项" + (total > 0 ? "，跳过 \(total) 项" : "")
     return true
   }
 

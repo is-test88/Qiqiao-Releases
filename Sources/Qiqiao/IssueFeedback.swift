@@ -40,7 +40,7 @@ struct IssueDraft: Codable, Equatable {
     let os = ProcessInfo.processInfo.operatingSystemVersion
     let arch = NSRunningApplication.current.executableArchitecture == NSBundleExecutableArchitectureARM64
       ? "Apple 芯片" : "x86_64"
-    return "七巧 \(version) (\(build)) · macOS \(os.majorVersion).\(os.minorVersion).\(os.patchVersion) · \(arch)"
+    return "七巧 \(version) (\(build))，macOS \(os.majorVersion).\(os.minorVersion).\(os.patchVersion)，\(arch)"
   }
 }
 
@@ -130,33 +130,38 @@ enum IssueService {
       receipt = try await IssueService.send(draft)
       draft = IssueDraft()
     } catch IssueService.Failure.limited {
-      error = "提交较频繁，请稍后重试。"
+      error = "发送较频繁，请稍后重试。"
     } catch IssueService.Failure.busy {
-      error = "正在核对上次提交，请稍后重试，避免重复发布。"
+      error = "正在核对上次发送的反馈，请稍后重试。"
     } catch IssueService.Failure.invalid {
       error = "请检查字数和特殊字符后重试。"
     } catch {
-      self.error = "暂时无法确认提交结果。草稿已保留，请稍后重试。"
+      self.error = "暂时无法确认发送结果。草稿已保留，请稍后重试。"
     }
   }
 }
 
 struct IssueFeedbackSheet: View {
   @Bindable var composer: IssueComposer
+  let chooseImages: () -> Void
   let copyNumber: (String) -> Bool
+  @State private var preview: NSImage?
   @State private var copied: Bool?
   @State private var waiting = false
   @Environment(\.dismiss) private var dismiss
   var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      Label("问题反馈", systemImage: "bubble.left.and.text.bubble.right")
-        .font(.title2.bold())
-      if let receipt = composer.receipt {
+    VStack(alignment: .leading, spacing: 10) {
+      if let preview {
+        Image(nsImage: preview).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: .infinity)
+        HStack {
+          Button("返回反馈") { self.preview = nil }.keyboardShortcut(.cancelAction)
+          Spacer()
+        }
+      } else if let receipt = composer.receipt {
         let number = "#\(receipt.number)"
         HStack(spacing: 14) {
-          PaperIllustration(scene: .bird, unit: 9).frame(width: 76)
           VStack(alignment: .leading, spacing: 5) {
-            Text("已向开发者提交").font(.headline)
+            Text("反馈已发送").font(.headline)
             Text("反馈编号 " + number).monospacedDigit().textSelection(.enabled)
           }
           Spacer()
@@ -165,23 +170,32 @@ struct IssueFeedbackSheet: View {
           }
         }.padding(14).background(Color.studioAccent.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
         HStack {
-          Text(copied == false ? "未能复制，请选中编号后按 ⌘C。" : "谢谢你花时间告诉我们。后续联系时可以带上这个编号。")
-            .font(.callout).foregroundStyle(Color.studioDetail)
+          if copied == false {
+            Text("未能复制，请选中编号后按 ⌘C。").font(.callout).foregroundStyle(Color.studioDetail)
+          }
           Spacer()
-          Button("完成") { dismiss() }.keyboardShortcut(.defaultAction)
+          Button("关闭") { dismiss() }.keyboardShortcut(.defaultAction)
         }
       } else {
+        Text("问题反馈").font(.title2.bold())
         Group {
           Picker("反馈类型", selection: $composer.draft.kind) {
             ForEach(IssueDraft.kinds, id: \.self) { Text($0).tag($0) }
           }.pickerStyle(.segmented)
-          TextField("用一句话概括", text: $composer.draft.title)
-            .textFieldStyle(.roundedBorder).accessibilityLabel("反馈标题")
+          HStack {
+            TextField("反馈标题", text: $composer.draft.title)
+              .textFieldStyle(.roundedBorder)
+            Text("\(composer.draft.title.utf16.count)/80").font(.caption).foregroundStyle(.secondary)
+              .frame(minWidth: 44, alignment: .trailing)
+              .opacity(composer.draft.title.utf16.count >= 60 ? 1 : 0)
+          }
           HStack {
             Text("详细描述").font(.headline)
             Spacer()
-            Text("标题 \(composer.draft.title.utf16.count)/80 · 正文 \(composer.draft.detail.utf16.count)/3000")
-              .font(.caption).foregroundStyle(.secondary)
+            if composer.draft.detail.utf16.count >= 2800 {
+              Text("\(composer.draft.detail.utf16.count)/3000")
+                .font(.caption).foregroundStyle(.secondary)
+            }
           }
           TextEditor(text: $composer.draft.detail)
             .font(.body).padding(6).scrollContentBackground(.hidden)
@@ -194,14 +208,15 @@ struct IssueFeedbackSheet: View {
                   .allowsHitTesting(false).accessibilityHidden(true)
               }
             }
-            .frame(height: 112).accessibilityLabel("反馈正文").accessibilityHint(composer.draft.prompt)
-          FeedbackImages(composer: composer)
-          Toggle("附上运行环境  ·  " + IssueDraft.system, isOn: Binding(
+            .frame(minHeight: 80, maxHeight: .infinity).accessibilityLabel("反馈正文").accessibilityHint(composer.draft.prompt)
+          FeedbackImages(composer: composer, choose: chooseImages) { preview = $0 }
+          Toggle("附上运行环境（" + IssueDraft.system + "）", isOn: Binding(
             get: { composer.draft.environment != nil },
             set: { composer.draft.environment = $0 ? IssueDraft.system : nil }))
-          Divider()
-          Text("反馈和截图仅提交给开发者。请先遮挡个人信息、密码等敏感内容。")
-            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+          if !composer.draft.images.isEmpty {
+            Text("发送前请遮挡截图中的个人信息和密码。")
+              .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+          }
         }.disabled(composer.sending)
         if let message = composer.error {
           Label(message, systemImage: "exclamationmark.circle")
@@ -213,17 +228,17 @@ struct IssueFeedbackSheet: View {
           Spacer()
           if composer.sending {
             if waiting { Text("还在等待回执").font(.caption).foregroundStyle(Color.studioDetail) }
-            ProgressView().controlSize(.small).accessibilityLabel("正在提交反馈")
+            ProgressView().controlSize(.small).accessibilityLabel("正在发送反馈")
           } else if composer.draft.hasContent, let correction = composer.draft.correction {
             Text(correction).font(.callout).foregroundStyle(Color.studioDetail)
           }
-          Button(composer.sending ? "提交中…" : "向开发者提交") {
+          Button(composer.sending ? "正在发送…" : "发送给开发者") {
             Task { await composer.submit() }
           }.buttonStyle(.borderedProminent).disabled(!composer.draft.valid || composer.sending || composer.loadingImages)
         }.disabled(composer.sending || composer.loadingImages)
       }
     }
-    .padding(24).frame(width: 510)
+    .padding(20).frame(width: 540, height: composer.receipt == nil ? 496 : nil)
     .task(id: composer.sending) {
       waiting = false
       guard composer.sending else { return }

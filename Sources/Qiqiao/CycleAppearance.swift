@@ -2,10 +2,26 @@ import Foundation
 
 enum CycleStyle: String, CaseIterable {
   case detail, title, icon
+
+  func label(applications: Bool) -> String {
+    switch self {
+    case .detail: "完整列表"
+    case .title: applications ? "仅应用名" : "仅标题"
+    case .icon: "仅图标"
+    }
+  }
 }
 
 enum CycleSize: String, CaseIterable {
   case compact, regular, large
+
+  var label: String {
+    switch self {
+    case .compact: "紧凑"
+    case .regular: "标准"
+    case .large: "大"
+    }
+  }
 }
 
 enum CycleTheme: String, CaseIterable {
@@ -30,6 +46,12 @@ enum CycleDelay: Int, CaseIterable {
 }
 
 struct CycleAppearance: Equatable {
+  // Window filters are shared by every shortcut. The main shortcut alone
+  // determines its own order labels, but cannot hide another shortcut's filters.
+  func usesWindowFilters(authorized: Bool, bindings: [CycleBinding]) -> Bool {
+    authorized && (!appsOnly || bindings.contains { !$0.appsOnly })
+  }
+
   var style: CycleStyle = .detail
   var size: CycleSize = .regular
   var appsOnly = false

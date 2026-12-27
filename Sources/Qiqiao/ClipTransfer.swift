@@ -89,12 +89,10 @@ struct ClipDropTarget: View {
   let imported: () -> Void
   @State private var hovering = false
   @State private var failure: String?
-  @Environment(\.accessibilityReduceMotion) private var reduce
-  @Environment(\.clayQuiet) private var quiet
 
   var body: some View {
     Group {
-      if empty { landing } else { badge }
+      if empty { landing } else { dropTarget }
     }
     .overlay(Receiver(model: model, hovering: $hovering, imported: imported,
       onFailure: empty ? { failure = $0 } : nil))
@@ -105,9 +103,6 @@ struct ClipDropTarget: View {
     let accepting = hovering && model.acceptsClipDrop
     let mode = model.recording ? "等待下一次复制" : "记录已暂停"
     return VStack(spacing: 12) {
-      PaperIllustration(scene: accepting ? .bird : .house, unit: 10)
-        .frame(height: 58)
-        .animation(reduce || quiet ? nil : .snappy(duration: 0.32), value: accepting)
       Text(model.historyStorage.locked ? "请先恢复剪贴板存档" : accepting ? "松开即可加入历史" : mode)
         .font(.headline)
       if model.acceptsClipDrop {
@@ -117,7 +112,7 @@ struct ClipDropTarget: View {
           Label(accepting ? "移出虚线框即可取消" : "把文字、图片或文件拖到这里",
             systemImage: "tray.and.arrow.down").foregroundStyle(Color.studioDetail)
         }
-        Text((model.historyStorage.enabled ? "已开启本地保存" : "退出即清空") + " · " + recordingHint)
+        Text((model.historyStorage.enabled ? "记录加密保存在本机。" : "退出时清空记录。") + recordingHint)
           .font(.caption).foregroundStyle(Color.studioDetail)
       }
     }
@@ -143,12 +138,12 @@ struct ClipDropTarget: View {
       : "会记录所有可读取内容，复制密码或验证码前请暂停。"
   }
 
-  private var badge: some View {
+  private var dropTarget: some View {
     Label("拖入历史", systemImage: "tray.and.arrow.down")
-      .font(.caption.bold()).fixedSize().padding(.horizontal, 8).frame(height: 22)
-      .foregroundStyle(hovering ? .clayActionInk : Color.ink)
-      .background(hovering ? Color.honey : Color.cream, in: Capsule())
-      .overlay(Capsule().strokeBorder(Color.shadowClay.opacity(0.3)))
+      .font(.callout).fixedSize().padding(.horizontal, 8).frame(height: 26)
+      .foregroundStyle(hovering ? Color.studioAccent : Color.studioDetail)
+      .background(hovering ? Color.studioAccent.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 7))
+      .contentShape(Rectangle())
       .help("拖到这里添加文字、链接、图片或文件位置。不会开启自动记录")
   }
 

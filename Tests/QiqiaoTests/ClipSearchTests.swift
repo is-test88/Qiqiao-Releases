@@ -310,6 +310,102 @@ private func reportSearch(_ name: String, _ times: [Duration]) {
   #expect(await index.page(ClipRequest(generation: 2, text: "middle"), entries: items) == nil)
 }
 
+@Test func largeMixedCaseTablesMatchAcrossWindowsAndVeryLongQueries() async {
+  let search = ClipSearch()
+  let full = String(repeating: "Qz", count: 35_001)
+  let cells = String(repeating: "A", count: 64 * 1024 - 4) + "abC中间Def" + full + "End"
+    + String(repeating: "X", count: 150_000)
+  let entry = searchClip("表格", body: cells)
+  let entries = [entry, searchClip("清单", body: String(repeating: "X", count: cells.utf8.count))]
+  for query in ["abc中间DEF", "Ｃ中间ｄ", full + "end", "endXXX"] {
+    #expect(await search.find(query, entries: entries, generation: 1) == [entry.id])
+  }
+  for query in ["abc间中DEF", full + "x", "XXabc中间", "末尾不存在"] {
+    #expect(await search.find(query, entries: entries, generation: 1).isEmpty)
+  }
+}
+
+@Test func packedSearchMatchesTheSameShortAndLongFieldsWithoutChangingTheirBytes() async throws {
+  let marker = "Ｃａｆé７"
+  let sizes = [4095, 4096, 4097, 262143, 262144, 262145]
+  let bodies = sizes.map { size in
+    String(repeating: "A", count: size / 2) + marker
+      + String(repeating: "B", count: size - size / 2 - marker.utf8.count)
+  }
+  let entries = bodies.map { searchClip("清单", body: $0) }
+  let search = ClipSearch()
+  let expected = Set(entries.map(\.id))
+  for generation in 1...2 {
+    #expect(await search.find("acafe7b", entries: entries, generation: generation) == expected)
+    #expect(await search.find("acafe8b", entries: entries, generation: generation).isEmpty)
+    await search.discardIndex()
+  }
+  for i in entries.indices {
+    let bytes = try #require(entries[i].parts.first?["public.utf8-plain-text"])
+    #expect(bytes.count == sizes[i] && bytes.elementsEqual(bodies[i].utf8))
+  }
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["QQ_TABLE_STRESS"] == "1"))
+func packedSearchKeepsFullHistoryCountAndPayloadCapacity() async throws {
+  var history = History(entries: (0..<9996).map { searchClip("短文 \($0)") })
+  var remaining = (64 << 20) - history.entries.reduce(0) { $0 + $1.size }
+  var ids = Set<UUID>()
+  for i in 0..<4 {
+    let length = min(16 << 20, remaining)
+    var data = Data(repeating: UInt8(65 + i), count: length)
+    let marker = "Ｃａｆé７-\(i)".utf8
+    let start = length / 2 - 3
+    data.replaceSubrange(start..<(start + marker.count), with: marker)
+    let clip = Clip(parts: [["public.utf8-plain-text": data]], title: "大表", source: "测试", size: length)
+    let accepted = history.add(clip)
+    try #require(accepted)
+    ids.insert(clip.id)
+    remaining -= length
+  }
+  let entries = history.entries
+  #expect(entries.count == 10_000 && entries.reduce(0) { $0 + $1.size } == 64 << 20)
+  let index = ClipSearch()
+  #expect(await index.find("cafe7-", entries: entries, generation: 1) == ids)
+  #expect(await index.find("cafe7-4", entries: entries, generation: 1).isEmpty)
+  #expect(await index.find("短文", entries: entries, generation: 1).count == 9996)
+}
+
+@Test func largeUnicodeSheetsPreserveWholeFieldFoldingAcrossCompressedBlocks() async throws {
+  let step = 128 * 1024
+  let left = String(repeating: "A", count: step - 1) + "e\u{301}中间"
+  let middle = String(repeating: "Q\t", count: step) + "ｃａｆé\t"
+  let right = String(repeating: "上海\t", count: 24_000) + "👩‍💻标记"
+  let body = left + middle + right
+  let valid = searchClip("清单", body: body)
+  var invalid = Data(body.utf8)
+  invalid.append(0xff)
+  let malformed = valid.replacing(
+    parts: [["public.utf8-plain-text": invalid]], title: "损坏", size: invalid.count)
+  let search = ClipSearch()
+  let entries = [valid]
+  let locale = Locale(identifier: "zh_CN")
+  func fold(_ text: String) -> String {
+    text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: locale)
+  }
+  let expected = fold(body)
+  for query in ["AAE中间", "e中间" + middle + "上海", "间Q\tQ", "Q\tcafe\t上海", "海\t👩‍💻标记",
+                "AAE间中", "Q\t咖啡", "中间" + middle + "南京"] {
+    let request = ClipRequest(generation: 1, text: query)
+    let page = try #require(await search.page(request, entries: entries))
+    #expect(page.offsets == (expected.contains(fold(query)) ? [0] : []))
+  }
+  // Even an early hit must be rejected if the rest of the same field is invalid UTF-8.
+  #expect(await search.find("AAE中间", entries: [malformed], generation: 2).isEmpty)
+  let han = String(repeating: "中", count: step / 3 - 1) + "甲乙丙"
+    + String(repeating: "文", count: step / 3) + "ÁＢ结束"
+  let listing = searchClip("章节", body: han)
+  for query in ["中甲乙丙", "丙文", "文ab结", "甲丙乙", "中乙丙"] {
+    let found = await search.find(query, entries: [listing], generation: 3)
+    #expect(found == (fold(han).contains(fold(query)) ? [listing.id] : []))
+  }
+}
+
 @Test func overflowAfterAnotherItemAndShortFileTitle() async {
   let raw = "file:///tmp/%E4%B8%83%E5%B7%A7.pdf"
   let file = Clip(

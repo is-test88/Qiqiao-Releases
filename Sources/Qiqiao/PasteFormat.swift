@@ -31,9 +31,10 @@ enum PasteFormat {
   @MainActor func write(_ item: Clip, to board: NSPasteboard, alwaysPlain: Bool)
     -> (version: Int, plain: Bool)?
   {
-    guard !item.parts.isEmpty else { return nil }
+    guard item.partCount > 0 else { return nil }
     if item.sheetBlocks != nil { return item.restoreVersion(to: board).map { ($0, true) } }
-    let automaticPlain = self == .automatic && alwaysPlain && item.parts.allSatisfy(textOnly)
+    let automaticPlain = self == .automatic && alwaysPlain
+      && (item.compactText != nil || item.parts.allSatisfy(textOnly))
     if self == .plain || automaticPlain {
       if let text = item.plainText {
         return Clip.writePlain(text, to: board).map { ($0, true) }

@@ -45,7 +45,9 @@ struct ShelfRelocation: Sendable {
     }
   }
 
-  private struct Entry: Sendable {
+  // Shared by single-image saves and relocation. Both operations must pin the
+  // parent before asynchronous work, without following user-created symlinks.
+  struct Entry: Sendable {
     let directory: String
     let name: String
 
@@ -67,7 +69,10 @@ struct ShelfRelocation: Sendable {
     }
 
     func openDirectory() throws -> Int32 {
-      let fd = open(directory, O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC | O_EVTONLY)
+      var fd = open(directory, O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC | O_EVTONLY)
+      if fd < 0 && (errno == EACCES || errno == EPERM) {
+        fd = open(directory, O_SEARCH | O_NOFOLLOW_ANY | O_CLOEXEC)
+      }
       guard fd >= 0 else { throw Failure.system(errno) }
       return fd
     }
@@ -105,16 +110,26 @@ struct ShelfRelocation: Sendable {
     revision = info
   }
 
-  private func matches(_ info: stat?, moved: Bool) -> Bool {
+  static func matches(_ revision: stat, _ info: stat?, moved: Bool = false) -> Bool {
     guard let info, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
       info.st_dev == revision.st_dev, info.st_ino == revision.st_ino,
       info.st_size == revision.st_size,
       info.st_mtimespec.tv_sec == revision.st_mtimespec.tv_sec,
       info.st_mtimespec.tv_nsec == revision.st_mtimespec.tv_nsec
     else { return false }
-    // The rename itself changes ctime.
+    // Only the renamed inode gets a new ctime. Children of a renamed
+    // directory must still match their original revisions exactly.
     return moved || (info.st_ctimespec.tv_sec == revision.st_ctimespec.tv_sec
       && info.st_ctimespec.tv_nsec == revision.st_ctimespec.tv_nsec)
+  }
+
+  private func matches(_ info: stat?, moved: Bool) -> Bool {
+    Self.matches(revision, info, moved: moved)
+  }
+
+  func matchesFile(_ url: URL) -> Bool {
+    var info = stat()
+    return url.isFileURL && lstat(url.path, &info) == 0 && matches(info, moved: false)
   }
 
   func matchesMovedFile(_ url: URL) -> Bool {

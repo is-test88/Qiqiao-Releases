@@ -35,11 +35,13 @@ struct ScanLines: Sendable {
   let height: Int
   let pixels: [UInt8]
   static let minimumPixels = 96
+  static let maximumHeight = 8192
   static let columns = 48
   init(_ image: CGImage) throws {
     let w = Self.columns
     let h = image.height
-    guard h >= Self.minimumPixels, h <= 8192, image.width >= Self.minimumPixels else { throw StitchError.changedSize }
+    guard h >= Self.minimumPixels, h <= Self.maximumHeight, image.width >= Self.minimumPixels
+    else { throw StitchError.changedSize }
     guard
       let context = CGContext(
         data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,

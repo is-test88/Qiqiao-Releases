@@ -3,6 +3,30 @@ import Testing
 
 @testable import Qiqiao
 
+@MainActor @Test func largeClipboardPayloadKeepsOnlyItsSliceAndSurvivesProducerRelease() throws {
+  let board = NSPasteboard.withUniqueName()
+  defer { board.releaseGlobally() }
+  let payloads = [
+    Data((0..<1025).flatMap { _ in (0...255).map(UInt8.init) }),
+    Data(String(repeating: "七巧 A😀", count: 32_768).utf8),
+  ]
+  let types: [NSPasteboard.PasteboardType] = [.png, .string]
+  try autoreleasepool {
+    let items = try zip(payloads, types).map { payload, type in
+      var storage = Data([1, 2, 3]) + payload + Data([4, 5, 6])
+      let item = try #require(Clip.writer(for: [type.rawValue: storage[3..<(storage.count - 3)]]))
+      storage.resetBytes(in: 0..<storage.count)
+      return item
+    }
+    try #require(board.writeObjects(items))
+  }
+  let items = try #require(board.pasteboardItems)
+  try #require(items.count == payloads.count)
+  for i in payloads.indices {
+    #expect(items[i].data(forType: types[i]) == payloads[i])
+  }
+}
+
 @MainActor @Test func largeFileCopiesOnlyKeepReferences() async throws {
   let manager = FileManager.default
   let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)

@@ -93,19 +93,19 @@ struct ShelfTriggerOptions: View {
       HStack(spacing: 26) {
         ShelfCornerScreen(corner: $trigger.corner)
         VStack(spacing: 10) {
-          Toggle("摇动指针", isOn: $trigger.shake)
+          StudioToggleRow("摇动指针", isOn: $trigger.shake)
           if trigger.shake {
-            StudioScale(name: "摇动灵敏度", labels: ["稳重", "标准", "灵敏"], index: $trigger.sensitivity)
+            StudioScale(name: "摇动灵敏度", labels: ["低灵敏度", "标准", "高灵敏度"], index: $trigger.sensitivity)
           }
-          Toggle("按住 Shift", isOn: $trigger.shift)
+          StudioToggleRow("按住 Shift", isOn: $trigger.shift)
         }
       }
       if NSScreen.screens.contains(where: { $0.safeAreaInsets.top > 0 }) || trigger.notch {
-        Toggle("停在刘海下方", isOn: $trigger.notch)
+        StudioToggleRow("停在刘海下方", isOn: $trigger.notch)
       }
       Button("拖动时忽略的应用…") {
         manage()
       }
-    }.toggleStyle(ClaySwitch())
+    }
   }
 }

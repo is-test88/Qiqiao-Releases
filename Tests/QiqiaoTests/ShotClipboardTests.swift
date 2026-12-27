@@ -65,3 +65,27 @@ import Testing
   let saved = try #require(NSBitmapImageRep(data: bytes))
   #expect(saved.pixelsWide == 120 && saved.pixelsHigh == 64)
 }
+
+@MainActor @Test(arguments: [0, 17])
+func shotCopyKeepsExactBoundariesAfterSourceIsReleased(offset: Int) throws {
+  let board = NSPasteboard.withUniqueName()
+  defer { board.releaseGlobally() }
+  let page = Int(getpagesize())
+  let count = page * 32 + 19
+  let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let expected = Data(repeating: 42, count: count - 1) + Data([129])
+  let source = Data(repeating: 231, count: offset) + expected + Data(repeating: 237, count: page)
+  try source.write(to: file, options: .withoutOverwriting)
+  defer { try? FileManager.default.removeItem(at: file) }
+  let stamp = board.clearContents()
+  try autoreleasepool {
+    let backing = try Data(contentsOf: file, options: .alwaysMapped)
+    let value = backing[offset..<(offset + count)]
+    try #require(ShotClipboard(board).commit(value) == .copied)
+  }
+  let writer = try FileHandle(forWritingTo: file)
+  try writer.write(contentsOf: Data(repeating: 211, count: source.count))
+  try writer.close()
+  #expect(board.changeCount == stamp + 1)
+  #expect(board.data(forType: .png) == expected)
+}

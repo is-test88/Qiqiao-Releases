@@ -56,7 +56,7 @@ struct BarStripCard: View {
           Button { strip.turn(-1) } label: {
             Image(systemName: "chevron.left").frame(width: 18, height: 30)
           }.keyboardShortcut(.leftArrow, modifiers: .command).disabled(page.page == 0)
-            .accessibilityLabel("上一页").panelHint("上一页 · 第 \(page.page + 1) / \(page.pages) 页")
+            .accessibilityLabel("上一页").panelHint("上一页（第 \(page.page + 1) 页，共 \(page.pages) 页）")
         }
         if rows.isEmpty {
           if strip.loading {
@@ -76,7 +76,7 @@ struct BarStripCard: View {
           Button { strip.turn(1) } label: {
             Image(systemName: "chevron.right").frame(width: 18, height: 30)
           }.keyboardShortcut(.rightArrow, modifiers: .command).disabled(page.page + 1 >= page.pages)
-            .accessibilityLabel("下一页").panelHint("下一页 · 第 \(page.page + 1) / \(page.pages) 页")
+            .accessibilityLabel("下一页").panelHint("下一页（第 \(page.page + 1) 页，共 \(page.pages) 页）")
         }
         Divider().frame(height: 16).padding(.horizontal, 3)
         if strip.pinned {
@@ -193,7 +193,7 @@ struct BarStripCard: View {
 
   private func tile(_ item: Target) -> some View {
     let action = item.appOnly ? "打开应用" : "点按图标"
-    let name = item.name + (item.detail.isEmpty ? "" : " · " + item.detail)
+    let name = item.name + (item.detail.isEmpty ? "" : "（" + item.detail + "）")
     return Button {
       strip.open(item, application: item.appOnly)
     } label: {
@@ -237,7 +237,7 @@ struct BarStripCard: View {
   }
 
   private func actionTitle(_ item: Target) -> String {
-    let detail = item.detail.isEmpty ? "" : " · " + item.detail
+    let detail = item.detail.isEmpty ? "" : "（" + item.detail + "）"
     return (item.appOnly ? "打开“" + item.name + "”" : "点按“" + item.name + "”菜单栏图标") + detail
   }
 
@@ -246,16 +246,16 @@ struct BarStripCard: View {
     if strip.searchFocus == nil, let item = rows.first(where: { $0.id == (hovered ?? focusedTile) }) {
       let i = rows.firstIndex { $0.id == item.id } ?? 9
       if strip.collapsedOnly {
-        return item.name + (item.appOnly ? " · 打开应用" : "") + (i < 9 ? "  ⌘" + String(i + 1) : "")
+        return item.name + (item.appOnly ? "（打开应用）" : "") + (i < 9 ? "  ⌘" + String(i + 1) : "")
       }
-      return (i < 9 ? "⌘" + String(i + 1) + " · " : "") + actionTitle(item)
+      return (i < 9 ? "⌘" + String(i + 1) + "　" : "") + actionTitle(item)
     }
     if strip.loading { return "正在刷新…" }
     if strip.searchFocus != nil, !rows.isEmpty {
       return strip.highlighted.map { "↩ " + actionTitle($0) } ?? "列表已更新，请重新选择"
     }
     if rows.isEmpty { return "仅显示公开分组" }
-    return "⌘1–9 快选 · 右键更多"
+    return "按 ⌘1–9 选择，右键查看更多操作"
   }
 
   private func footer(_ page: BarStripPage, _ rows: [Target]) -> some View {

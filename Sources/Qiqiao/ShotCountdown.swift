@@ -121,8 +121,7 @@ import SwiftUI
       .padding(.horizontal, 14).frame(width: 292, height: 56)
       .background {
         let shape = RoundedRectangle(cornerRadius: 17, style: .continuous)
-        shape.fill(LinearGradient(colors: [.claySurface, .cream], startPoint: .top, endPoint: .bottom))
-          .overlay(shape.strokeBorder(Color.shadowClay.opacity(0.18)))
+        shape.fill(Color.studioPanel)
       }
     }
   }

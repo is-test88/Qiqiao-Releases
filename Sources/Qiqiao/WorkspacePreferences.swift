@@ -107,7 +107,7 @@ struct StudioModule: View {
   }
 
   private func option(_ title: String, isOn value: Binding<Bool>) -> some View {
-    StudioRow(title) { Toggle(title, isOn: value).labelsHidden() }
+    StudioToggleRow(title, isOn: value)
   }
   private func launch(_ action: QuickAction, _ symbol: String, title: String? = nil, primary: Bool = false,
                       hint: String? = nil) -> some View {
@@ -116,27 +116,14 @@ struct StudioModule: View {
       HStack(spacing: 6) {
         Image(systemName: symbol).imageScale(.medium).accessibilityHidden(true)
         Text(title ?? action.title)
-        if let key {
-          Text(key).font(.system(size: 11, weight: .medium))
-            .padding(.horizontal, 4).padding(.vertical, 2)
-            .background((primary ? Color.white : Color.primary).opacity(primary ? 0.16 : 0.055),
-                        in: RoundedRectangle(cornerRadius: 4))
-        }
       }.lineLimit(1).frame(minHeight: 34).fixedSize()
     }.buttonStyle(ClayButton(primary: primary))
       .disabled(model.busy)
-      .panelHint((hint ?? action.purpose) + (key.map { " · " + $0 } ?? ""))
+      .panelHint((hint ?? action.purpose) + (key.map { "（" + $0 + "）" } ?? ""))
   }
 
   @ViewBuilder private var clipboard: some View {
-    ViewThatFits(in: .horizontal) {
-      HStack(spacing: 10) {
-        clipboardActions
-        Text("在历史中选择多条，按顺序粘贴").font(WorkspaceType.detail).foregroundStyle(Color.studioDetail)
-          .fixedSize()
-      }
-      HStack(spacing: 8) { clipboardActions }
-    }
+    HStack(spacing: 8) { clipboardActions }
     ClipboardBehavior(model: model) {
       manage()
       model.editingClipPrivacy = true
@@ -146,16 +133,41 @@ struct StudioModule: View {
   @ViewBuilder private var clipboardActions: some View {
     launch(.pasteList, "doc.on.clipboard", primary: true, hint: "打开快速列表，从这里选取记录只会复制")
     let count = model.queue.ids.count
-    launch(.pasteStack, "list.number", title: count == 0 ? "连续粘贴" : "连续粘贴（\(count)）")
+    launch(.pasteStack, "list.number", title: count == 0 ? "连续粘贴" : "连续粘贴（\(count)）",
+           hint: "在历史中选择多条记录，按顺序粘贴")
+  }
+
+  private var collectShots: some View {
+    Button(action: model.openShotBatch) {
+      Label(model.shotBatch.map { "本批 \($0.count) 张" } ?? "连续截图",
+            systemImage: "rectangle.stack")
+        .lineLimit(1).frame(minHeight: 34).fixedSize()
+    }
+    .buttonStyle(ClayButton()).disabled(model.busy)
+    .panelHint("截取多张图片后可排序、拖出或导出。采集时保留剪贴板。")
   }
 
   private var capture: some View {
     Group {
-      HStack(spacing: 8) {
-        launch(.area, "viewfinder", primary: true)
-        launch(.shotLong, "rectangle.portrait")
-        launch(.ocr, "text.viewfinder")
-        launch(.color, "eyedropper")
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: 8) {
+          launch(.area, "viewfinder", primary: true)
+          collectShots
+          launch(.shotLong, "rectangle.portrait")
+          launch(.ocr, "text.viewfinder")
+          launch(.color, "eyedropper")
+        }.fixedSize()
+        VStack(alignment: .leading, spacing: 8) {
+          HStack(spacing: 8) {
+            launch(.area, "viewfinder", primary: true)
+            collectShots
+            launch(.shotLong, "rectangle.portrait")
+          }
+          HStack(spacing: 8) {
+            launch(.ocr, "text.viewfinder")
+            launch(.color, "eyedropper")
+          }
+        }
       }
       WorkspaceGroup("截图方式", target: .capture) {
         StudioRow("框选尺寸") {
@@ -164,11 +176,7 @@ struct StudioModule: View {
           }.pickerStyle(.segmented).labelsHidden()
         }
         let waits = [0, 3, 5, 10]
-        HStack {
-          Text("截图延时")
-          Spacer()
-          Text("本组设置在退出七巧后重置").font(WorkspaceType.detail).foregroundStyle(Color.studioDetail)
-        }
+        Text("截图延时")
         StudioScale(
           name: "截图延时", labels: ["立即", "3 秒", "5 秒", "10 秒"],
           index: Binding(
@@ -183,12 +191,11 @@ struct StudioModule: View {
         Divider()
         HStack {
           Button("恢复默认选项") { model.shotOptions = ShotOptions() }
+            .panelHint("退出七巧时也会恢复本组默认选项")
           if model.lastShot != nil { Button("忘记上次区域") { model.lastShot = nil } }
         }
         Divider()
-        StudioRow("提示音、触感与通知") {
-          Button("设置…") { model.editingFeedback = true }
-        }
+        Button("设置提示音、触感与通知…") { model.editingFeedback = true }
       }
       CapturePreferences(model: model)
     }
@@ -196,6 +203,9 @@ struct StudioModule: View {
   private var shelf: some View {
     @Bindable var trigger = model.shelfTriggers
     return Group {
+      if model.shotBatch != nil {
+        StudioRow("连续截图") { collectShots }
+      }
       if model.shelfArchiveBlocked || trigger.exclusions.invalid {
         StudioRow(model.shelfArchiveBlocked ? "暂存架存档不可用" : "忽略列表异常，拖动唤出已暂停") {
           Button(model.shelfArchiveBlocked ? "查看存档" : "检查忽略列表") {
@@ -207,7 +217,7 @@ struct StudioModule: View {
       HStack(spacing: 8) {
         if !model.shelfArchiveBlocked {
           launch(.shelf, "tray", title: "显示暂存架", primary: true)
-          launch(.newShelf, "plus", title: "新建空架").disabled(!model.acceptsShelfFiles)
+          launch(.newShelf, "plus", title: "新建暂存架").disabled(!model.acceptsShelfFiles)
           Spacer(minLength: 4)
         }
         ViewThatFits(in: .horizontal) {
@@ -225,16 +235,16 @@ struct StudioModule: View {
       }
       WorkspaceGroup("收起与自动接收") {
         ShelfHideOptions(hide: model.shelfAutoHide)
-        Button("自动接收文件夹中的新文件（仅本次）…") {
+        Button("选择自动接收文件夹…") {
           manage()
           model.shelfPreferences = .watch
-        }
+        }.panelHint("接收文件夹中的新文件，退出七巧时停止")
       }
     }
   }
   @ViewBuilder private var imageActions: some View {
     Button("拼图…") { model.chooseImages(for: .collage) }
-    Button("图片转 PDF…") { model.chooseImages(for: .pdf) }
+    Button("导出 PDF…") { model.chooseImages(for: .pdf) }
     Button("转换格式…") { model.chooseImages(for: .convert) }
   }
   private var menuBar: some View {
@@ -269,13 +279,7 @@ struct ShelfCornerScreen: View {
     VStack(spacing: 5) {
       ZStack {
         RoundedRectangle(cornerRadius: 12)
-          .fill(
-            LinearGradient(
-              colors: [.cyan.opacity(0.13), .indigo.opacity(0.10)],
-              startPoint: .topLeading, endPoint: .bottomTrailing)
-          )
-          .overlay(
-            RoundedRectangle(cornerRadius: 12).strokeBorder(Color.studioDetail.opacity(0.35)))
+          .fill(Color.primary.opacity(0.065))
         VStack(spacing: 4) {
           Text(corner == 0 ? "选择唤出角落" : "拖到" + names[corner]).fontWeight(.medium)
           if corner != 0 {
@@ -289,7 +293,7 @@ struct ShelfCornerScreen: View {
             corner = selected ? 0 : i
           } label: {
             Image(systemName: selected ? "tray.fill" : "plus")
-              .font(.system(size: selected ? 16 : 12, weight: .semibold))
+              .font(.system(size: 14, weight: .semibold))
               .frame(width: 32, height: 28)
               .foregroundStyle(selected ? Color.white : Color.studioDetail)
               .background(
@@ -323,29 +327,10 @@ struct WheelSampleTape: View {
       moved = $0
     }
       .frame(width: width, height: height)
+      .background(Color.primary.opacity(0.035))
       .overlay {
-        LinearGradient(stops: [
-          .init(color: .studioPanel, location: 0), .init(color: .clear, location: 0.09),
-          .init(color: .clear, location: 0.91), .init(color: .studioPanel, location: 1),
-        ], startPoint: .leading, endPoint: .trailing).allowsHitTesting(false)
-      }
-      .background(Color.studioPanel)
-      .overlay {
-        ZStack {
-          Rectangle().fill(Color.foldOrange.opacity(0.09)).frame(height: 36)
-          HStack {
-            Image(systemName: "arrowtriangle.right.fill"); Spacer();
-            Image(systemName: "arrowtriangle.left.fill")
-          }
-          .font(.caption2).foregroundStyle(Color.studioAccent)
-          LinearGradient(
-            colors: [.black.opacity(0.09), .clear, .clear, .clear, .black.opacity(0.09)],
-            startPoint: .top, endPoint: .bottom)
-        }.allowsHitTesting(false).accessibilityHidden(true)
+        Rectangle().fill(Color.foldOrange.opacity(0.09)).frame(height: 36).allowsHitTesting(false)
       }.clipShape(RoundedRectangle(cornerRadius: 10))
-      .overlay(
-        RoundedRectangle(cornerRadius: 10).strokeBorder(Color.studioLine).allowsHitTesting(false)
-      )
       .accessibilityElement(children: .ignore).accessibilityLabel("试滚纸带，可横向和纵向滚动")
       .overlay(alignment: .topTrailing) {
         if moved {
@@ -403,18 +388,8 @@ struct WheelTapeSurface: NSViewRepresentable {
     var offset = CGPoint.zero
     var resetID = 0
     var movement: (Bool) -> Void = { _ in }
-    private let places = ["山麓", "松林", "溪谷", "湖面", "浅滩", "灯塔", "海岸"]
-    private let times = ["拂晓", "晨光", "正午", "午后", "黄昏", "入夜"]
-    private let numbers = (1...99).map { String(format: "    %02d", $0) }
-    private let skies: [NSImage?] = {
-      let icons = ["sunrise.fill", "sun.horizon.fill", "sun.max.fill", "cloud.sun.fill", "sunset.fill", "moon.stars.fill"]
-      let colors: [NSColor] = [.systemOrange, .systemOrange, .systemOrange, .systemTeal, .systemRed, .systemIndigo]
-      return zip(icons, colors).map { name, color in
-        let config = NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
-          .applying(.init(paletteColors: [color]))
-        return NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config)
-      }
-    }()
+    private let columns = ["一", "二", "三", "四", "五", "六", "七"]
+    private let rows = Array(1...99)
     func reset() {
       offset = .zero
       needsDisplay = true
@@ -438,7 +413,7 @@ struct WheelTapeSurface: NSViewRepresentable {
       let origin = CGPoint(x: bounds.midX + offset.x - spacing * 3.5, y: bounds.midY + offset.y - 450)
       let ticks = NSBezierPath()
       let attributes: [NSAttributedString.Key: Any] = [
-        .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular),
+        .font: NSFont.systemFont(ofSize: 12),
         .foregroundColor: NSColor.labelColor,
       ]
       let left = dirtyRect.minX - origin.x
@@ -454,19 +429,13 @@ struct WheelTapeSurface: NSViewRepresentable {
           let h: CGFloat = tick == 5 ? 8 : tick == 0 ? 6 : 3
           ticks.appendRect(CGRect(x: origin.x + CGFloat(mark) * 20 + 10, y: y, width: 1, height: h))
         }
-        let phase = WheelTapePattern.index(i, count: times.count)
-        let number = numbers[WheelTapePattern.index(i, count: numbers.count)]
+        let row = rows[WheelTapePattern.index(i, count: rows.count)]
         for col in columns {
           let x = origin.x + (CGFloat(col) + 0.5) * spacing
-          let place = places[WheelTapePattern.index(col, count: places.count)]
-          let text = (place + " · " + times[phase] + number) as NSString
+          let column = self.columns[WheelTapePattern.index(col, count: self.columns.count)]
+          let text = "第\(column)列 第 \(row) 行" as NSString
           let size = text.size(withAttributes: attributes)
-          let left = x - size.width / 2 + 10
-          if let sky = skies[phase] {
-            let frame = NSRect(x: left - 19, y: y + 21 - sky.size.height / 2,
-              width: sky.size.width, height: sky.size.height)
-            sky.draw(in: frame, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-          }
+          let left = x - size.width / 2
           text.draw(at: CGPoint(x: left, y: y + 21 - size.height / 2), withAttributes: attributes)
         }
       }

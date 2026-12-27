@@ -1079,7 +1079,7 @@ actor Desktop {
   }
   private func restore(_ reason: String) {
     stop()
-    recovery = reason + " · 已恢复系统滚动"
+    recovery = reason + "，已恢复系统滚动"
   }
   func suspendForSessionChange() {
     closeDevices()
@@ -1510,7 +1510,7 @@ actor Desktop {
     #endif
     guard trialOnly else {
       rememberEnhancement()
-      return changedPreset ? "滚轮增强已开启 · 参数未保存" : "滚轮增强已开启"
+      return changedPreset ? "滚轮增强已开启，参数未保存" : "滚轮增强已开启"
     }
     trial.begin { [weak self] in self?.restore("试滚结束") }
     return "10 秒内点保留，离开面板自动恢复"

@@ -10,7 +10,7 @@ struct ClipFiles: Sendable {
       guard let url else { return "\(id + 1)  找不到文件" }
       let parent = (url.path as NSString).deletingLastPathComponent
       let context = parent.count > 50 ? "…" + parent.suffix(50) : parent
-      return "\(id + 1)  \(url.lastPathComponent)  ·  \(context)"
+      return "\(id + 1)  \(url.lastPathComponent)（\(context)）"
         .components(separatedBy: .controlCharacters).joined(separator: " ")
     }
   }
@@ -18,6 +18,7 @@ struct ClipFiles: Sendable {
   let entries: [Entry]
 
   init(_ item: Clip) {
+    guard item.compactText == nil else { entries = []; return }
     entries = item.parts.enumerated().compactMap { index, part in
       guard let data = part[NSPasteboard.PasteboardType.fileURL.rawValue] else { return nil }
       return Entry(id: index, url: Self.localFile(data))

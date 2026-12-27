@@ -27,9 +27,7 @@ struct ClipFileMenu: View {
           Button {
             send(request, to: .page(page.id))
           } label: {
-            Label(
-              page.name + " · " + String(page.shelf.urls.count),
-              systemImage: page.pinned ? "pin.fill" : "folder")
+            Label(page.name, systemImage: page.pinned ? "pin.fill" : "folder")
           }
         }
       } label: {

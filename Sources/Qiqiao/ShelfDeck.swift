@@ -8,6 +8,9 @@ struct ShelfDeck: Sendable {
     var list: Bool?
     var color: Int
     var shelf: Shelf
+    // In-memory only. A user edit or pin makes the page permanent, while a
+    // session containing only temporary captures should leave no empty archive row.
+    var temporaryShots = false
 
     init(
       id: UUID = UUID(), name: String, pinned: Bool = false, list: Bool? = nil,
@@ -150,6 +153,14 @@ struct ShelfDeck: Sendable {
   }
 
   var canReopen: Bool { !closed.isEmpty && pages.count < Self.maxPages }
+  var temporaryShotURLs: Set<URL> {
+    var urls = Set<URL>()
+    for page in pages + closed {
+      for url in page.shelf.urls where page.shelf.accesses[url]?.sealedShot != nil { urls.insert(url) }
+    }
+    return urls
+  }
+  var hasTemporaryShots: Bool { !temporaryShotURLs.isEmpty }
   // Menus can outlive the archive. Never capture file scopes or temporary contents there.
   struct ClosedPage: Identifiable, Equatable {
     let id: UUID
@@ -169,6 +180,50 @@ struct ShelfDeck: Sendable {
     selected = page.id
   }
 
+  // A capture session owns its page, never whichever shelf happens to be selected.
+  // Commit it without selecting it, or invalidating an unrelated cross-shelf undo.
+  mutating func storeShots(_ contents: Shelf, on target: UUID?, replacing old: Shelf) throws -> UUID {
+    if let target {
+      guard let i = pages.firstIndex(where: { $0.id == target }),
+        pages[i].shelf.matchesShots(old) else { throw Failure.unavailable }
+      pages[i].shelf = contents
+      if previous?.from == target || previous?.to == target { previous = nil }
+      fileRevision = UUID()
+      return target
+    }
+    guard pages.count < Self.maxPages else { throw Failure.limit }
+    var page = Page(name: Self.available("连续截图", excluding: pages + closed), list: true,
+                    color: 2, shelf: contents)
+    page.temporaryShots = true
+    pages.append(page)
+    fileRevision = UUID()
+    return page.id
+  }
+
+  // Only discard the session's own references. A page may have been reused or
+  // closed since the review window was opened. Never discard unrelated files.
+  mutating func discardShots(on target: UUID, matching batch: Shelf) {
+    func remove(_ page: inout Page) {
+      let owned = Set(batch.urls.filter { url in
+        batch.accesses[url]?.isPromised == true && page.shelf.accesses[url] === batch.accesses[url]
+      })
+      page.shelf.urls.removeAll(where: owned.contains)
+      page.shelf.missing.subtract(owned)
+    }
+    if let i = pages.firstIndex(where: { $0.id == target }) {
+      remove(&pages[i])
+      if pages.count > 1, pages[i].temporaryShots, !pages[i].pinned, pages[i].shelf.urls.isEmpty {
+        pages.remove(at: i)
+        if selected == target { selected = pages[min(i, pages.count - 1)].id }
+      }
+    } else if let i = closed.firstIndex(where: { $0.id == target }) {
+      remove(&closed[i])
+      if closed[i].temporaryShots, closed[i].shelf.urls.isEmpty { closed.remove(at: i) }
+    }
+    if previous?.from == target || previous?.to == target { previous = nil }
+    fileRevision = UUID()
+  }
+
   mutating func select(_ id: UUID) throws {
     guard pages.contains(where: { $0.id == id }) else { throw Failure.unavailable }
     selected = id
@@ -180,6 +235,7 @@ struct ShelfDeck: Sendable {
       !pages.contains(where: { $0.id != selected && $0.name.lowercased() == value.lowercased() })
     else { throw Failure.duplicate }
     let i = index
+    pages[i].temporaryShots = false
     pages[i].name = value
     pages[i].pinned = pinned
     pages[i].list = list

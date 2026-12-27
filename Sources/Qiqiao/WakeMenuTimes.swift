@@ -2,7 +2,6 @@ import AppKit
 
 /// The adjacent duration command opens the keyboard-accessible wake controls.
 @MainActor final class WakeMenuTimes: NSView {
-  static let options = [15, 30, 45, 60, 120, 240, 480, 0]
   static func label(_ minutes: Int) -> String {
     minutes == 0 ? "持续唤醒" : minutes < 60 ? "\(minutes) 分钟" : "\(minutes / 60) 小时"
   }
@@ -15,7 +14,7 @@ import AppKit
     self.end = end
     self.select = select
     super.init(frame: NSRect(x: 0, y: 0, width: 328, height: 112))
-    for n in Self.options {
+    for n in Power.presetMinutes {
       let title = Self.label(n)
       let button = SunKey(title: title, target: self, action: #selector(choose(_:)))
       button.isBordered = false
@@ -31,15 +30,13 @@ import AppKit
     if stop != nil {
       let button = WakeStopKey(title: "停止唤醒", target: self, action: #selector(stopWake))
       button.isBordered = false
-      button.frame = Self.landscape
+      button.frame = NSRect(x: 10, y: 9, width: 62, height: 36)
       button.toolTip = "停止保持唤醒"
       button.setAccessibilityLabel("停止保持唤醒")
       addSubview(button)
     }
     needsLayout = true
   }
-
-  private static let landscape = NSRect(x: 10, y: 6, width: 62, height: 100)
 
   @objc private func stopWake() {
     enclosingMenuItem?.menu?.cancelTracking()
@@ -57,45 +54,16 @@ import AppKit
   fileprivate var preview: Int? {
     didSet {
       needsDisplay = true
-      subviews.last?.needsDisplay = true
     }
   }
 
   override func draw(_ dirtyRect: NSRect) {
-    let frame = Self.landscape
-    NSGraphicsContext.saveGraphicsState()
-    defer { NSGraphicsContext.restoreGraphicsState() }
-    NSBezierPath(roundedRect: frame, xRadius: 12, yRadius: 12).addClip()
-    let sky = NSColor(srgbRed: 1, green: 0.66, blue: 0.32, alpha: 1)
-    let cream = NSColor(srgbRed: 1, green: 0.94, blue: 0.78, alpha: 1)
-    NSGradient(starting: sky, ending: cream)?.draw(in: frame, angle: 90)
-    for r: CGFloat in [28, 20, 12] {
-      NSColor.white.withAlphaComponent(r == 12 ? 0.94 : 0.18).setFill()
-      NSBezierPath(ovalIn: NSRect(x: 41-r, y: 51-r, width: 2*r, height: 2*r)).fill()
-    }
-    func ridge(_ points: [CGPoint], _ color: NSColor) {
-      let path = NSBezierPath()
-      path.move(to: points[0])
-      for point in points.dropFirst() { path.line(to: point) }
-      path.close()
-      color.setFill()
-      path.fill()
-    }
-    let peach = NSColor(srgbRed: 0.98, green: 0.53, blue: 0.27, alpha: 1)
-    let ember = NSColor(srgbRed: 0.83, green: 0.29, blue: 0.14, alpha: 1)
-    ridge([.init(x: 10, y: 55), .init(x: 50, y: 26), .init(x: 10, y: 26)], peach)
-    ridge([.init(x: 72, y: 60), .init(x: 16, y: 22), .init(x: 72, y: 22)], ember)
-    ridge([.init(x: 10, y: 44), .init(x: 72, y: 12), .init(x: 72, y: 6), .init(x: 10, y: 6)], peach)
-    ridge([.init(x: 72, y: 33), .init(x: 10, y: 6), .init(x: 72, y: 6)], ember)
-    let ink = NSColor(srgbRed: 0.34, green: 0.14, blue: 0.08, alpha: 1)
     let until = preview.map { Date().addingTimeInterval(Double($0 * 60)) } ?? end
     let ongoing = preview == 0 || (preview == nil && subviews.contains { ($0 as? SunKey)?.current == true } && end == nil)
     let clock = (until ?? Date()).formatted(.dateTime.hour(.twoDigits(amPM: .omitted))
       .minute(.twoDigits).locale(Locale(identifier: "zh_CN")))
-    let caption = ongoing ? "持续唤醒" : until == nil ? clock : "至 " + clock
-    if stop == nil || preview != nil {
-      drawCentered(caption, at: CGPoint(x: 41, y: 90), size: until == nil && !ongoing ? 13 : 11, color: ink)
-    }
+    let caption = ongoing ? "持续唤醒" : until == nil ? "唤醒时长" : "至 " + clock
+    drawCentered(caption, at: CGPoint(x: 41, y: stop == nil ? 56 : 79), size: 12, color: .labelColor)
     NSColor.labelColor.withAlphaComponent(0.12).setFill()
     NSRect(x: 82, y: 55.5, width: bounds.width - 100, height: 0.5).fill()
   }
@@ -112,7 +80,6 @@ private final class WakeStopKey: NSButton {
   override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
 
   override func draw(_ dirtyRect: NSRect) {
-    guard (superview as? WakeMenuTimes)?.preview == nil else { return }
     let red = NSColor(srgbRed: 0.72, green: 0.17, blue: 0.06, alpha: 1)
     (isHighlighted ? red.blended(withFraction: 0.25, of: .black) ?? red : red).setFill()
     NSBezierPath(roundedRect: NSRect(x: 5, y: 6, width: 52, height: 23), xRadius: 11.5, yRadius: 11.5).fill()
@@ -149,7 +116,7 @@ private final class SunKey: NSButton {
     let tint = NSColor(srgbRed: 0.83, green: 0.28, blue: 0.06, alpha: 1)
     if current || hot {
       let tile = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 10, yRadius: 10)
-      (current ? tint : NSColor.labelColor.withAlphaComponent(0.09)).setFill()
+      (current ? tint.withAlphaComponent(0.14) : NSColor.labelColor.withAlphaComponent(0.09)).setFill()
       tile.fill()
     }
     let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -157,9 +124,9 @@ private final class SunKey: NSButton {
     let value = tag == 0 ? "∞" : String(tag < 60 ? tag : tag / 60)
     let unit = tag == 0 ? "持续" : tag < 60 ? "分钟" : "小时"
     drawCentered(value, at: CGPoint(x: bounds.midX, y: 17), size: tag == 0 ? 24 : 19,
-                 color: current ? .white : hot || tag == 0 ? accent : .labelColor)
+                 color: current || hot ? accent : .labelColor)
     drawCentered(unit, at: CGPoint(x: bounds.midX, y: 36), size: 10.5,
-                 color: current ? .white : .labelColor.withAlphaComponent(0.76))
+                 color: .labelColor.withAlphaComponent(0.82))
   }
 }
 
@@ -177,9 +144,9 @@ private final class DisplayKey: NSButton {
   override func draw(_ dirtyRect: NSRect) {
     let selected = state == .on
     let ember = NSColor(srgbRed: 0.78, green: 0.25, blue: 0.04, alpha: 1)
-    let ink: NSColor = selected ? .white : .labelColor
+    let ink: NSColor = .labelColor
     let tile = NSBezierPath(roundedRect: bounds, xRadius: 10, yRadius: 10)
-    (selected ? ember : NSColor.labelColor.withAlphaComponent(0.055)).setFill()
+    (selected ? ember.withAlphaComponent(0.15) : NSColor.labelColor.withAlphaComponent(0.055)).setFill()
     tile.fill()
     if isHighlighted {
       NSColor.black.withAlphaComponent(0.12).setFill()

@@ -3,7 +3,7 @@ import AppKit
 enum ClipColor {
   private typealias Tag = NSPasteboard.PasteboardType
   static func detect(_ item: Clip) -> EditorColor? {
-    guard item.parts.count == 1, let part = item.parts.first else { return nil }
+    guard item.compactText == nil, item.parts.count == 1, let part = item.parts.first else { return nil }
     return detect(part)
   }
 

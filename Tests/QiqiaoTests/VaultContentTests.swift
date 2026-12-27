@@ -143,6 +143,35 @@ func vaultContentLocksDamagedOrUnsupportedStore(_ sql: String) async throws {
   #expect(try Data(contentsOf: archive.db) == before)
 }
 
+@Test(arguments: ["ABORT", "ROLLBACK"])
+func shelfRetryAfterLargeRollbackStillDetectsARealConflict(_ action: String) async throws {
+  let archive = ContentArchive()
+  defer { archive.cleanup() }
+  try await archive.vault.save(.init())
+  let rejectLarge = """
+    CREATE TRIGGER reject_large BEFORE INSERT ON entries
+    WHEN NEW.id = 'layout' AND EXISTS (SELECT 1 FROM entries WHERE length(payload) > 700000)
+    BEGIN SELECT RAISE(\(action), 'large item rejected'); END
+    """
+  try #require(archive.version(after: rejectLarge) == 1)
+  let editor = archive.vault
+  _ = try await editor.load()
+  let before = try Data(contentsOf: archive.db)
+  let big = try archive.snapshot([.text(String(repeating: "X", count: 1 << 20))])
+  await #expect(throws: StoreError.write) { try await editor.save(big) }
+  #expect(try Data(contentsOf: archive.db) == before)
+  let short = try archive.snapshot([.text("retry")])
+  try await editor.save(short)
+  let other = archive.vault
+  let restored = try #require(await other.load())
+  #expect(restored.accesses.values.first?.content == .text("retry"))
+  await #expect(throws: StoreError.write) { try await editor.save(big) }
+  _ = try await other.load()
+  try await other.save(.init())
+  await #expect(throws: StoreError.changed) { try await editor.save(short) }
+  #expect(try await archive.vault.load()?.files.isEmpty == true)
+}
+
 @Test func vaultContentRejectsOverBudgetAndRollsBackFailedUpgrade() async throws {
   let archive = ContentArchive()
   defer { archive.cleanup() }

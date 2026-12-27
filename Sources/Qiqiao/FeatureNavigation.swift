@@ -67,7 +67,7 @@ extension Feature {
 
   var canReturn: Bool {
     switch route {
-    case .quick, .feedback, .folder, .importClipboard, .halfHour, .usage: false
+    case .quick, .shotBatch, .feedback, .folder, .importClipboard, .halfHour, .usage: false
     default: true
     }
   }

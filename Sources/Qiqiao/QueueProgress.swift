@@ -16,7 +16,7 @@ import Carbon
   }
 
   private func interrupted(_ model: Model, _ reason: String) {
-    pause(reason)
+    pause(reason + "，已暂停")
     version = board.changeCount
     model.queue.invalidate()
   }
@@ -108,7 +108,7 @@ import Carbon
     guard !model.queue.ids.isEmpty else { model.say("请先选择要粘贴的记录"); return }
     if model.queue.prepared != nil {
       guard model.queue.confirm(current: board.changeCount) else {
-        interrupted(model, "剪贴板已更改 · 已暂停")
+        interrupted(model, "剪贴板已更改")
         return
       }
       if model.queue.ids.isEmpty { model.say("已全部完成"); return }
@@ -121,7 +121,7 @@ import Carbon
       let item = model.history.entries.first(where: { $0.id == id }), !item.expired(at: Date()),
       !model.historyStorage.restoring, !model.clipMigration.busy, PasteTarget.sessionActive,
       let change = model.writeForPaste(item, format: format, to: board, promote: false)
-    else { interrupted(model, "无法复制 · 已暂停"); return }
+    else { interrupted(model, "无法复制"); return }
     pauseReason = nil
     model.queue.prepare(id, change: change)
     version = change
@@ -131,13 +131,13 @@ import Carbon
 
   private func observed(_ model: Model) {
     guard pending == nil else {
-      interrupted(model, "操作过快 · 已暂停")
+      interrupted(model, "操作过快")
       return
     }
     guard revision == model.queue.revision, model.queue.prepared != nil, version == board.changeCount
-    else { interrupted(model, "剪贴板已更改 · 已暂停"); return }
+    else { interrupted(model, "剪贴板已更改"); return }
     guard let sameRecipient = focus()
-    else { interrupted(model, "请先选中输入框 · 已暂停"); return }
+    else { interrupted(model, "未选中输入框"); return }
     pending = Task { [weak self, weak model] in
       do { try await Task.sleep(for: .milliseconds(85)) } catch { return }
       guard let self, let model, self.active else { return }
@@ -145,7 +145,7 @@ import Carbon
       guard sameRecipient(), self.revision == model.queue.revision,
         self.version == self.board.changeCount,
         model.queue.confirm(current: self.version)
-      else { self.interrupted(model, self.version == self.board.changeCount ? "目标已切换 · 已暂停" : "剪贴板已更改 · 已暂停"); return }
+      else { self.interrupted(model, self.version == self.board.changeCount ? "目标已切换" : "剪贴板已更改"); return }
       if model.queue.ids.isEmpty {
         self.stop()
         model.say("已全部完成")
@@ -156,9 +156,9 @@ import Carbon
   func reconcile(_ model: Model) {
     guard !model.queue.ids.isEmpty else { stop(); return }
     if version != board.changeCount {
-      interrupted(model, "剪贴板已更改 · 已暂停")
+      interrupted(model, "剪贴板已更改")
     } else if pauseReason == nil && (model.queue.prepared == nil || model.queue.revision != revision || model.collectingCopies) {
-      interrupted(model, "队列已更改 · 已暂停")
+      interrupted(model, "队列已更改")
     }
   }
 }

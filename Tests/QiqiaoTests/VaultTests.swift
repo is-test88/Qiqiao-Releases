@@ -485,6 +485,89 @@ func damagedStoreLocksWithoutReplacingBytes(replace: Bool) async throws {
   #expect(try await second.load()?.clips.first?.title == "new")
 }
 
+@Test func largeVaultRowsKeepOriginalFormatAndRollBackUnverifiedEdits() async throws {
+  let f = Fixture()
+  defer { f.clean() }
+  let writer = f.store()
+  let type = NSPasteboard.PasteboardType.string.rawValue
+  let bytes = Data(repeating: 65, count: 9 << 20)
+  let large = Clip(parts: [[type: bytes]], title: "large", source: "test", size: bytes.count, pinned: true)
+  let small = f.clip("short")
+  try #require(large.compactText != nil)
+  try await writer.saveVerifiedHistory(.init(clips: [small, large]))
+  let before = try f.historyRows()
+  // A v1 decoder must still see the original parts, without knowing about
+  // either compact text or the incremental SQLite write.
+  struct Original: Decodable { let parts: [Clip.Part] }
+  let id = large.id.uuidString
+  let sealed = try #require(before.rows[id])
+  let payload = try AES.GCM.open(AES.GCM.SealedBox(combined: sealed), using: f.key,
+    authenticating: Data("v1/history/\(id)".utf8))
+  let decoded = try PropertyListDecoder().decode(Original.self, from: payload)
+  #expect(before.version == 1 && decoded.parts == [[type: bytes]])
+
+  let editor = f.store()
+  var snapshot = try #require(await editor.load())
+  try #require(snapshot.clips.map(\.id) == [small.id, large.id])
+  snapshot.clips.reverse()
+  snapshot.clips[0].nickname = "重排"
+  // The second row retains the same stamp but no longer matches its data.
+  // This is detected after the large row was rewritten in the transaction.
+  snapshot.clips[1] = small.replacing(parts: [[type: Data("other".utf8)]], title: small.title, size: small.size)
+  let invalid = snapshot
+  await #expect(throws: StoreError.write) { try await editor.saveVerifiedHistory(invalid) }
+  #expect(try f.historyRows().rows == before.rows)
+  let intact = try #require(await f.store().load())
+  #expect(intact.clips.map(\.id) == [small.id, large.id])
+  #expect(intact.clips.last?.nickname == nil && intact.clips.last?.compactText?.matches(bytes) == true)
+
+  snapshot.clips[1] = small
+  try await editor.saveVerifiedHistory(snapshot)
+  let saved = try #require(await f.store().load())
+  #expect(saved.clips.map(\.id) == [large.id, small.id])
+  #expect(saved.clips.first?.nickname == "重排" && saved.clips.first?.compactText?.matches(bytes) == true)
+  #expect(try f.historyRows().rows[small.id.uuidString] == before.rows[small.id.uuidString])
+}
+
+@Test(arguments: ["ABORT", "ROLLBACK"])
+func historyRetryAfterLargeRollbackStillDetectsARealConflict(_ action: String) async throws {
+  let f = Fixture()
+  defer { f.clean() }
+  let first = f.clip("one")
+  try await f.store().save(.init(clips: [first]))
+  let rejected = f.clip("fail")
+  let trigger = """
+    CREATE TRIGGER stop_item BEFORE INSERT ON entries WHEN NEW.id = '\(rejected.id.uuidString)'
+    BEGIN SELECT RAISE(\(action), 'item rejected'); END
+    """
+  try {
+    var db: OpaquePointer?
+    defer { sqlite3_close(db) }
+    try #require(sqlite3_open(f.historyURL.path, &db) == SQLITE_OK)
+    try #require(sqlite3_exec(db, trigger, nil, nil, nil) == SQLITE_OK)
+  }()
+  let editor = f.store()
+  _ = try await editor.load()
+  let before = try Data(contentsOf: f.historyURL)
+  let bytes = Data(repeating: 65, count: 1 << 20)
+  let large = Clip(parts: [[NSPasteboard.PasteboardType.string.rawValue: bytes]], title: "large",
+                   source: "test", size: bytes.count)
+  let batch = LibrarySnapshot(clips: [large, rejected])
+  await #expect(throws: StoreError.write) { try await editor.save(batch) }
+  #expect(try Data(contentsOf: f.historyURL) == before)
+  let accepted = f.clip("second")
+  let retry = LibrarySnapshot(clips: [accepted, first])
+  try await editor.saveVerifiedHistory(retry)
+  let other = f.store()
+  let saved = try #require(await other.load())
+  #expect(saved.clips.map(\.id) == [accepted.id, first.id])
+  await #expect(throws: StoreError.write) { try await editor.save(batch) }
+  _ = try await other.load()
+  try await other.save(.init(clips: [first]))
+  await #expect(throws: StoreError.changed) { try await editor.save(retry) }
+  #expect(try await f.store().load()?.clips.map(\.id) == [first.id])
+}
+
 @Test func largeArchiveIncrementalSave() async throws {
   let f = Fixture()
   defer { f.clean() }

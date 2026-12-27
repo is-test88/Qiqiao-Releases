@@ -5,13 +5,8 @@ struct ClipNumberHint: View {
 
   var body: some View {
     Text("⌘\(number)")
-      .font(.system(size: 11, weight: .bold, design: .rounded)).monospacedDigit()
-      .foregroundStyle(Color.ink).frame(width: 30, height: 18)
-      .background {
-        let cap = RoundedRectangle(cornerRadius: 6, style: .continuous)
-        cap.fill(Color.primary.opacity(0.055))
-          .overlay(cap.strokeBorder(Color.studioLine, lineWidth: 0.5))
-      }
+      .font(.system(size: 11, weight: .medium)).monospacedDigit()
+      .foregroundStyle(Color.studioDetail).frame(width: 30, height: 18)
       .help("⌘\(number) 粘贴此项，没有目标时复制。⇧⌘\(number) 使用纯文本。")
       .accessibilityLabel("结果第 \(number) 项，Command \(number) 粘贴，没有目标时复制")
       .accessibilityHint("Shift Command \(number) 使用纯文本")
@@ -36,7 +31,7 @@ struct ClipCard: View {
     case link, file, multiple, rich, text
 
     init(_ item: Clip) {
-      if item.parts.count > 1 {
+      if item.partCount > 1 {
         self = .multiple
       } else if ClipKind.file.includes(item) {
         self = .file
@@ -53,22 +48,25 @@ struct ClipCard: View {
       }
     }
 
-    var badge: (title: String, icon: String, tint: Color) {
+    var label: (title: String, icon: String) {
       switch self {
-      case .image: ("图片", "photo.fill", .purple)
-      case .color(_, let native): (native ? "原生颜色" : "颜色", "paintpalette.fill", .pink)
-      case .link: ("网址", "link", .blue)
-      case .file: ("文件", "folder.fill", .teal)
-      case .multiple: ("多项", "square.stack.fill", .indigo)
-      case .rich: ("富文本", "doc.richtext.fill", .green)
-      case .text: ("文本", "text.alignleft", .honey)
+      case .image: ("图片", "photo.fill")
+      case .color: ("颜色", "paintpalette.fill")
+      case .link: ("网址", "link")
+      case .file: ("文件", "folder.fill")
+      case .multiple: ("多项", "square.stack.fill")
+      case .rich: ("富文本", "doc.richtext.fill")
+      case .text: ("文本", "text.alignleft")
       }
     }
   }
 
+  private func details(source: String) -> String {
+    [item.nickname, source, item.created.formatted()].compactMap { $0 }.joined(separator: "\n")
+  }
+
   var body: some View {
     let kind = Kind(item)
-    let badge = kind.badge
     let actionHint = picker?.queueMode == true ? "点按加入，再次点按移出队列" : (picker != nil ? picker?.target : model.pasteTarget) == nil ? "单击选中，双击复制" : "单击选中，双击粘贴到原应用"
     let hint =
       switch kind {
@@ -86,11 +84,8 @@ struct ClipCard: View {
             .frame(width: 21, height: 24)
             .overlay(ClipDragHandle(model: model, item: item, picker: picker))
             .accessibilityLabel("按原格式拖出")
-          HStack(spacing: 3) {
-            if shortcutNumber == nil || badge.title.count <= 3 { Image(systemName: badge.icon) }
-            Text(badge.title)
-          }.fixedSize().padding(.horizontal, 6).frame(height: 19)
-            .background(badge.tint.opacity(0.18), in: Capsule())
+          Text(kind.label.title).fixedSize().frame(height: 19)
+            .foregroundStyle(Color.studioDetail)
             .accessibilityHidden(true)
           Spacer(minLength: 0)
           if let shortcutNumber { ClipNumberHint(number: shortcutNumber) }
@@ -106,18 +101,17 @@ struct ClipCard: View {
           .font(.system(size: 13, weight: .semibold))
           .lineLimit(2).truncationMode(.middle).multilineTextAlignment(.leading)
           .frame(width: 182, height: 34, alignment: .leading)
-          .help([item.nickname, source, item.created.formatted()].compactMap { $0 }.joined(separator: " · "))
+          .help(details(source: source))
+          .accessibilityValue(item.created.formatted())
         Button(action: select) {
           summary(kind).multilineTextAlignment(.leading)
             .frame(width: 170, alignment: .leading).frame(minHeight: 102, maxHeight: 184, alignment: .topLeading)
-            .padding(7).background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10))
+            .padding(7)
             .contentShape(Rectangle())
         }.simultaneousGesture(TapGesture(count: 2).onEnded { use() })
-          .accessibilityLabel(badge.title + "，" + source + "，" + item.title)
+          .accessibilityLabel(kind.label.title + "，" + source + "，" + item.title)
           .accessibilityAddTraits(active ? .isSelected : []).accessibilityHint(hint).help(hint)
         HStack {
-          Text(item.created.formatted(date: .omitted, time: .shortened)).help(item.created.formatted())
-            .font(.caption).foregroundStyle(Color.clayCaption).lineLimit(1)
           Spacer()
           action("eye", "预览", preview)
           if case .image = kind, model.imageText(for: item) != nil {
@@ -137,87 +131,98 @@ struct ClipCard: View {
       .frame(minHeight: 244, maxHeight: 310)
       .background {
         shape.fill(Color.studioPanel)
-          .overlay(shape.strokeBorder(active ? Color.studioAccent : Color.studioLine, lineWidth: active ? 2 : 0.5))
+          .overlay {
+            if active { shape.strokeBorder(Color.studioAccent, lineWidth: 2) }
+          }
       }
       .accessibilityElement(children: .contain)
     }
+  }
+
+  private func pickerHeader(_ session: PickerSession, kind: Kind, board: ClipBoard?, source: String, hint: String) -> some View {
+    let editing = session.renaming != nil
+    let dragHint = (board.map { "已加入「\($0.name)」。" } ?? "") + "拖到下方收藏板，或按原格式拖出"
+    return HStack(spacing: 5) {
+      Image(systemName: kind.label.icon).foregroundStyle(board?.tint.color ?? Color.studioDetail)
+        .frame(width: 22, height: 24)
+        .overlay(ClipDragHandle(model: model, item: item, picker: session))
+        .accessibilityLabel("按原格式拖出").accessibilityValue(board?.name ?? "未归类")
+        .panelHint(dragHint)
+      Button(action: select) {
+        Text(verbatim: item.cardName).lineLimit(1).truncationMode(.middle)
+          .font(.system(size: 13, weight: .semibold))
+          .foregroundStyle(item.nickname == nil ? Color.secondary : Color.primary)
+          .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+          .contentShape(Rectangle())
+      }.simultaneousGesture(TapGesture(count: 2).onEnded { if !session.queueMode { use() } })
+        .accessibilityHint(hint)
+        .help(details(source: source))
+      if let shortcutNumber { Text("⌘" + String(shortcutNumber)).monospacedDigit().fixedSize() }
+      Button(action: pin) {
+        Image(systemName: item.starred ? "star.fill" : "star")
+          .frame(width: 24, height: 24)
+      }.accessibilityLabel(item.starred ? "取消星标" : "加星标").panelHint(item.starred ? "取消星标" : "加星标")
+    }.font(.system(size: 12)).foregroundStyle(.secondary)
+      .allowsHitTesting(!editing).accessibilityHidden(editing)
+  }
+
+  private func pickerSummary(_ session: PickerSession, kind: Kind, board: ClipBoard?, source: String, hint: String) -> some View {
+    let editing = session.renaming != nil
+    let name = item.nickname ?? String(item.title.prefix(80))
+    let label = "\(name)，\(kind.label.title)，\(source)"
+    let group = board?.name ?? "未归类"
+    let tooltip = "\(item.cardName)\n\(group)\n\(hint)"
+    return Button(action: select) {
+      summary(kind)
+        .foregroundStyle(Color(nsColor: .labelColor))
+        .font(.system(size: 14)).lineSpacing(3)
+        .frame(width: 176, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .clipped().multilineTextAlignment(.leading).contentShape(Rectangle())
+    }
+    .allowsHitTesting(!editing).accessibilityHidden(editing)
+    .simultaneousGesture(TapGesture(count: 2).onEnded { if !session.queueMode { use() } })
+    .accessibilityAddTraits(active ? .isSelected : [])
+    .accessibilityLabel(label).accessibilityHint(hint).help(tooltip)
   }
 
   private func pickerCard(_ session: PickerSession, kind: Kind, source: String, hint: String) -> some View {
     let board = model.history.boards.first { $0.id == item.boardID }
     let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
     let position = session.queueMode ? model.queue.ids.firstIndex(of: item.id) : nil
-    let contentWidth: CGFloat = position == nil ? 176 : 149
+    // Keep the star and its hit area fixed as records enter or leave the queue.
+    let numberWidth = session.queueMode ? QueueNumber.columnWidth : 0
     let rename = session.renaming
     return VStack(spacing: 6) {
-      if let rename, rename.source.id == item.id {
-        InlineCardName(session: session, draft: rename)
-      }
-      Button(action: select) {
-        VStack(alignment: .leading, spacing: 8) {
-          if let name = item.nickname, rename?.source.id != item.id {
-            Text(verbatim: name)
-              .font(.system(size: 14, weight: .semibold)).lineLimit(2).truncationMode(.middle)
-              .frame(width: contentWidth, alignment: .leading)
-          }
-          summary(kind)
-            .foregroundStyle(Color(nsColor: .labelColor))
-            .font(.system(size: item.nickname == nil ? 14 : 13))
-            .lineSpacing(3)
-            .padding(.top, item.nickname == nil && board != nil ? 6 : 0)
-            .frame(width: contentWidth, alignment: .leading)
-            .frame(maxHeight: .infinity, alignment: .topLeading)
-            .clipped()
-        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-          .multilineTextAlignment(.leading).contentShape(Rectangle())
-      }
-      .disabled(rename != nil).allowsHitTesting(rename == nil)
-      .simultaneousGesture(TapGesture(count: 2).onEnded { if !session.queueMode { use() } })
-      .accessibilityAddTraits(active ? .isSelected : [])
-      .accessibilityLabel((item.nickname ?? String(item.title.prefix(80))) + "，" + kind.badge.title + "，" + source)
-      .help(item.cardName + " · " + (board?.name ?? "未归类") + " · " + hint)
+      // Name, input field and actions share one row. Neither the text nor the
+      // editor's intrinsic width can change the proposal for the preview below.
+      Group {
+        if let rename, rename.source.id == item.id {
+          InlineCardName(session: session, draft: rename)
+        } else {
+          pickerHeader(session, kind: kind, board: board, source: source, hint: hint)
+        }
+      }.frame(width: 178 - numberWidth, height: 26)
+        .frame(maxWidth: .infinity, alignment: .leading)
       Divider()
-      HStack(spacing: 5) {
-        Image(systemName: kind.badge.icon).foregroundStyle(kind.badge.tint)
-          .frame(width: 22, height: 24)
-          .overlay(ClipDragHandle(model: model, item: item, picker: session))
-          .accessibilityLabel("按原格式拖出").panelHint("拖到下方收藏板，或按原格式拖出")
-        Text(verbatim: source).lineLimit(1).truncationMode(.middle)
-          .help(source + " · " + item.created.formatted())
-        Spacer(minLength: 0)
-        if let shortcutNumber { Text("⌘" + String(shortcutNumber)).monospacedDigit() }
-        Button(action: pin) {
-          Image(systemName: item.starred ? "star.fill" : "star")
-            .frame(width: 24, height: 24)
-        }.accessibilityLabel(item.starred ? "取消星标" : "加星标").panelHint(item.starred ? "取消星标" : "加星标")
-      }.font(.system(size: 12)).foregroundStyle(.secondary)
-        .disabled(rename != nil).allowsHitTesting(rename == nil)
+      pickerSummary(session, kind: kind, board: board, source: source, hint: hint)
     }
     .buttonStyle(.plain).foregroundStyle(Color(nsColor: .labelColor))
     .padding(10).frame(width: 198).frame(maxHeight: .infinity)
     .background(Color.studioPanel.opacity(0.86), in: shape)
     .overlay(alignment: .topTrailing) {
       if let position {
-        QueueNumber(position: position).padding(5).allowsHitTesting(false)
-      } else if let board {
-        Path { path in
-          path.move(to: .zero)
-          path.addLine(to: CGPoint(x: 19, y: 0))
-          path.addLine(to: CGPoint(x: 19, y: 19))
-          path.closeSubpath()
-        }.fill(board.tint.color).frame(width: 19, height: 19)
-          .accessibilityLabel("收藏板，" + board.name).help(board.name)
-      } else if active {
-        FoldMark(size: 16)
+        QueueNumber(position: position).frame(height: 26)
+          .padding(10).allowsHitTesting(false)
       }
     }
     .overlay {
       if session.queueMode && rename == nil {
-        // Keep the drag handle and star accessible at the two ends of the footer.
+        // Keep the drag handle and star reachable on both sides of the title.
         VStack(spacing: 0) {
-          Color.clear.contentShape(Rectangle()).onTapGesture(perform: select)
           Color.clear.frame(height: 36).contentShape(Rectangle()).onTapGesture(perform: select)
-            .padding(.horizontal, 36)
+            .padding(.leading, 36).padding(.trailing, 36 + numberWidth)
+          Color.clear.contentShape(Rectangle()).onTapGesture(perform: select)
         }.accessibilityHidden(true).panelHint(hint)
       }
     }
@@ -265,20 +270,16 @@ struct ClipCard: View {
     switch kind {
     case .image:
       imageSummary
-    case .color(let value, let native):
+    case .color(let value, _):
       if picker == nil {
         VStack(alignment: .leading, spacing: 6) {
-          ClipColorSwatch(color: value).frame(width: picker == nil ? 170 : 176, height: picker == nil ? 68 : 92)
+          ClipColorSwatch(color: value).frame(width: 170, height: 68)
           Text(value.text(.hex)).font(.system(size: 13, weight: .semibold, design: .monospaced))
-          if native { Text("8 位 sRGB").font(.caption).foregroundStyle(.secondary) }
         }
       } else {
         HStack(spacing: 7) {
           ClipColorSwatch(color: value).frame(width: 44, height: 44)
-          VStack(alignment: .leading, spacing: 3) {
-            Text(value.text(.hex)).font(.system(size: 12, weight: .semibold, design: .monospaced))
-            if native { Text("8 位 sRGB").font(.caption).foregroundStyle(Color.clayCaption) }
-          }
+          Text(value.text(.hex)).font(.system(size: 12, weight: .semibold, design: .monospaced))
         }
       }
     case .link:

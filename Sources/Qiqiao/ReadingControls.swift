@@ -66,24 +66,18 @@ import SwiftUI
     close()
     guard !files.isEmpty else { return }
     total = files.count
-    let inputs = files.map { (ShelfImageInput($0), shelf.accesses[$0]?.content?.title) }
+    let inputs = files.map { (shelf.accesses[$0]?.sealedShot ?? ShelfImageInput($0), shelf.accesses[$0]?.content?.title) }
     let scopes = files.compactMap { shelf.accesses[$0] }
     task = Task {
       defer { withExtendedLifetime(scopes) {} }
       for (file, title) in inputs {
         guard !Task.isCancelled else { return }
-        var value: ImageReading
+        let value: ImageReading
         do { value = try await read(file) } catch is ReadingWorker.Failure {
           value = ImageReading(issue: "本机识别超时，请稍后重试")
         } catch { value = ImageReading(issue: "未能识别，请检查文件与访问权限") }
         guard !Task.isCancelled else { return }
-        let filename = file.url.lastPathComponent
-        // The row title already identifies the item. Omit any duplicate backing filename.
-        let suffix = " · " + filename
-        if let issue = value.issue, issue.hasSuffix(suffix) {
-          value.issue = String(issue.dropLast(suffix.count))
-        }
-        rows.append(Row(name: title ?? filename, value: value))
+        rows.append(Row(name: title ?? file.url.lastPathComponent, value: value))
       }
       task = nil
     }
@@ -119,10 +113,9 @@ struct ReadingControls: View {
           systemImage: "viewfinder"
         ).font(.title3.bold()).accessibilityAddTraits(.isHeader)
         if session.task != nil {
-          ProgressView().controlSize(.small)
-          Text("本机识别中 · \(session.rows.count)/\(session.total)").font(.caption)
-        } else if !capture {
-          Text("· \(session.total) 项").font(.callout)
+          ProgressView(session.total > 1 ? "正在识别 \(session.rows.count)/\(session.total)" : "正在识别")
+            .controlSize(.small).font(.caption)
+            .help("首次使用时，系统可能需要一点时间准备文字识别")
         }
         Spacer()
         if batch.items.count > 1 {
@@ -137,35 +130,31 @@ struct ReadingControls: View {
           Text(session.task == nil ? "返回" : "取消识别").frame(minHeight: 34)
         }
       }
-      if session.rows.isEmpty {
-        Text("首次使用可能需要等待系统准备识别模型").font(.callout).frame(maxHeight: .infinity)
-      } else {
-        ClayScroll {
-          LazyVStack(spacing: 8) {
-            ForEach(session.rows) { row in
-              VStack(alignment: .leading, spacing: 6) {
-                if !capture {
-                  Text(verbatim: row.name).font(.callout.bold())
-                    .lineLimit(1).truncationMode(.middle).help(row.name)
-                }
-                if !row.value.text.isEmpty {
-                  result(row.value.text, name: row.name, code: nil)
-                }
-                ForEach(Array(row.value.codes.enumerated()), id: \.offset) { index, payload in
-                  result(payload, name: row.name, code: index + 1)
-                }
-                if let issue = row.value.issue {
-                  Text(verbatim: issue).font(.callout)
-                } else if row.value.empty {
-                  Text("未识别到文字或二维码").font(.callout)
-                }
-              }.frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 8).padding(.vertical, 4).clayRow()
-            }
+      ClayScroll {
+        LazyVStack(spacing: 8) {
+          ForEach(session.rows) { row in
+            VStack(alignment: .leading, spacing: 6) {
+              if !capture {
+                Text(verbatim: row.name).font(.callout.bold())
+                  .lineLimit(1).truncationMode(.middle).help(row.name)
+              }
+              if !row.value.text.isEmpty {
+                result(row.value.text, name: row.name, code: nil)
+              }
+              ForEach(Array(row.value.codes.enumerated()), id: \.offset) { index, payload in
+                result(payload, name: row.name, code: index + 1)
+              }
+              if let issue = row.value.issue {
+                Text(verbatim: issue).font(.callout)
+              } else if row.value.empty {
+                Text("未识别到文字或二维码").font(.callout)
+              }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+              .padding(.horizontal, 8).padding(.vertical, 4).clayRow()
           }
         }
       }
-      let hint = session.copying ? "识别后自动复制 · 不覆盖等待期间新复制的内容" : "仅在本机识别 · 二维码不会自动打开 · 返回后清除结果"
+      let hint = session.copying ? "识别后自动复制，不覆盖等待期间新复制的内容" : "仅在本机识别，二维码不会自动打开。返回后清除结果"
       let message = model.note.isEmpty ? hint : model.note
       Text(verbatim: message).font(.callout).lineLimit(1).help(message)
         .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)

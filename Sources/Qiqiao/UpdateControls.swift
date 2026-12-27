@@ -2,10 +2,6 @@ import SwiftUI
 
 struct UpdateControls: View {
   let model: Model
-  @Environment(\.colorScheme) private var colorScheme
-  @AppStorage("update.starPromptDismissed.v1") private var starDismissed = false
-  private static let starPage = URL(string: "https://gitee.com/fantasy0114/Qiqiao-Releases")!
-
   private var updater: UpdateController { model.updater }
 
   private var preview: Bool {
@@ -23,14 +19,11 @@ struct UpdateControls: View {
   private var statusSummary: String {
     switch updater.state {
     case .idle:
-      if let checked = updater.lastCheckedAt {
-        return "上次检查：" + checked.formatted(date: .abbreviated, time: .shortened)
-      }
-      return "正式版"
+      return ""
     case .checking:
       return "正在检查更新…"
-    case .upToDate(let date):
-      return "已是最新版本 · " + date.formatted(date: .omitted, time: .shortened) + " 检查"
+    case .upToDate:
+      return "已是最新版本"
     case .available(let candidate):
       return "发现新版本 \(candidate.displayVersion)"
         + (candidate.isPrerelease ? "（测试版）" : "")
@@ -39,7 +32,7 @@ struct UpdateControls: View {
       if total > 0 {
         let fmt = ByteCountFormatter()
         fmt.countStyle = .file
-        return "正在下载 \(candidate.displayVersion) · \(percent)%（\(fmt.string(fromByteCount: received)) / \(fmt.string(fromByteCount: total))）"
+        return "正在下载 \(candidate.displayVersion)（\(percent)%，\(fmt.string(fromByteCount: received)) / \(fmt.string(fromByteCount: total))）"
       }
       return "正在下载 \(candidate.displayVersion)…"
     case .verifying(let candidate):
@@ -67,14 +60,11 @@ struct UpdateControls: View {
     WorkspaceGroup("软件更新", spacing: 6) {
       HStack(spacing: 18) {
         VStack(alignment: .leading, spacing: 3) {
-          HStack(spacing: 10) {
-            Text(versionText).font(WorkspaceType.row).fixedSize()
-            #if !QIQIAO_STORE
-              if !starDismissed { starLink }
-            #endif
+          Text(versionText).font(WorkspaceType.row).fixedSize()
+          if !statusSummary.isEmpty {
+            Text(statusSummary).font(WorkspaceType.detail).lineSpacing(2)
+              .foregroundStyle(Color.studioDetail).fixedSize(horizontal: false, vertical: true)
           }
-          Text(statusSummary).font(WorkspaceType.detail).lineSpacing(2)
-            .foregroundStyle(Color.studioDetail).fixedSize(horizontal: false, vertical: true)
         }
         Spacer(minLength: 4)
         primaryActionControl.fixedSize(horizontal: true, vertical: false)
@@ -108,32 +98,11 @@ struct UpdateControls: View {
       }
 
       Divider()
-      StudioRow("自动检查更新", "仅提醒，不会自动下载或安装") {
-        Toggle("自动检查更新", isOn: Binding(
-          get: { updater.automaticCheck },
-          set: { if !preview { updater.automaticCheck = $0 } }
-        )).labelsHidden()
-      }
+      StudioToggleRow("自动检查更新", isOn: Binding(
+        get: { updater.automaticCheck },
+        set: { if !preview { updater.automaticCheck = $0 } }
+      )).panelHint("发现新版本时提醒，下载和安装前会征求同意")
     }
-    .toggleStyle(ClaySwitch(hideLabel: true))
-  }
-
-  private var starLink: some View {
-    Button {
-      if !preview { NSWorkspace.shared.open(Self.starPage) }
-    } label: {
-      ViewThatFits(in: .horizontal) {
-        HStack(spacing: 4) {
-          Image(systemName: "star.fill").foregroundStyle(.orange)
-          Text("送我一颗小星星").foregroundStyle(colorScheme == .dark ? Color.orange : Color.studioAction)
-        }.fixedSize()
-        Image(systemName: "star.fill").foregroundStyle(.orange)
-      }
-      .font(WorkspaceType.detail).contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-    .accessibilityLabel("前往 Gitee 给七巧点 Star")
-    .panelHint("前往 Gitee 给七巧点 Star")
   }
 
   private var detailCandidate: UpdateCandidate? {

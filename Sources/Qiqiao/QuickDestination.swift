@@ -60,7 +60,7 @@ enum QuickLocationFile {
     panel.canCreateDirectories = true
     panel.allowsMultipleSelection = false
     panel.message = "选择用于快速保存 PNG 的文件夹"
-    panel.prompt = "选择"
+    panel.prompt = "选择文件夹"
     let remember = NSButton(checkboxWithTitle: "在本机记住此文件夹，退出后仍可快速保存", target: nil, action: nil)
     remember.state = remembered ? .on : .off
     remember.sizeToFit()
@@ -119,33 +119,44 @@ struct QuickSaveCard: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
       HStack {
-        Image(systemName: "folder.badge.plus").foregroundStyle(Color.honey)
         Text("快速保存").font(.headline)
         Spacer()
         Button("返回编辑", action: close).keyboardShortcut(.cancelAction)
       }
-      HStack {
-        VStack(alignment: .leading, spacing: 4) {
-          Text(name ?? (remembered ? "无法读取上次的位置" : "选择截图文件夹"))
-            .bold().lineLimit(1).truncationMode(.middle)
-          Text(remembered ? "已在本机记住" : "仅本次运行").font(.caption)
+      if let name {
+        HStack {
+          Label(name, systemImage: "folder")
+            .lineLimit(1).truncationMode(.middle).help(name)
+          Spacer(minLength: 4)
+          Button("更改文件夹…", action: choose).fixedSize()
+          forgetButton
         }
-        Spacer()
-        Button(name == nil ? "选择文件夹…" : "更改…", action: choose)
-        if name != nil || remembered { Button("忘记", action: forget).help("移除文件夹授权记录，保留已保存的图片") }
-      }.padding(12).bed(12)
+      }
       if !message.isEmpty {
         Label(message, systemImage: "exclamationmark.circle").fixedSize(horizontal: false, vertical: true)
       }
-      Text("按文件名模板保存带标注的 PNG，重名时自动编号。").font(.callout)
       HStack {
-        Text("下次按 ⇧⌘S 直接保存").font(.caption)
-        Spacer()
-        Button("保存 PNG", action: save).buttonStyle(ClayButton(primary: true))
-          .keyboardShortcut(.defaultAction).disabled(name == nil)
+        if name != nil {
+          Text(remembered ? "已在本机记住此位置" : "仅本次运行使用此位置").font(.callout)
+          Spacer()
+          Button("保存 PNG", action: save).buttonStyle(ClayButton(primary: true))
+            .keyboardShortcut(.defaultAction).fixedSize()
+            .help("按文件名模板保存带标注的 PNG，重名时自动编号。下次按 ⇧⌘S 直接保存。")
+        } else {
+          if remembered { forgetButton }
+          Spacer()
+          Button("选择文件夹…", action: choose).buttonStyle(ClayButton(primary: true))
+            .keyboardShortcut(.defaultAction).fixedSize()
+            .help("选择保存 PNG 截图的文件夹")
+        }
       }
     }.padding(20).frame(width: 420)
       .background(Color.cream, in: RoundedRectangle(cornerRadius: 20))
       .shadow(color: .black.opacity(0.18), radius: 18, y: 10)
+  }
+
+  private var forgetButton: some View {
+    Button("忘记位置", action: forget).fixedSize()
+      .help("移除文件夹授权记录，保留已保存的图片")
   }
 }

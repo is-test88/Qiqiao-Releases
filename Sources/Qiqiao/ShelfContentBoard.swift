@@ -5,6 +5,8 @@ enum ShelfInput: Sendable, Equatable {
   case file(URL)
   case content(ShelfContent)
   case promise(Int)
+  // Only the live, in-process dragging source can supply a capture revision.
+  case capture(ShelfImageInput)
 }
 
 // AppKit receivers are not Sendable. Only a slot index reaches the decoder.
@@ -159,6 +161,15 @@ struct ShelfCapturedBatch: Sendable {
 
   static func canRead(_ board: NSPasteboard) -> Bool {
     kind(board) != nil
+  }
+
+  // Check the offer's shape without asking a provider for its data. A filename,
+  // UTI or pasteboard tag alone can never turn an external promise into a shot.
+  static func matches(_ board: NSPasteboard, local source: Shelf) -> Bool {
+    guard let items = try? inspect(board), items.count == source.urls.count else { return false }
+    return zip(items, source.urls).allSatisfy { item, url in
+      source.accesses[url]?.sealedShot == nil ? item.1 == .fileURL : promiseTypes.contains(item.1)
+    }
   }
 
   static let serviceTypes: [NSPasteboard.PasteboardType] = [

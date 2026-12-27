@@ -17,7 +17,7 @@ struct CaptureImageImport {
   struct Result: Sendable {
     let image: CGImage
     let frames: Int
-    var title: String? { frames > 1 ? "七巧 · 仅编辑第 1 帧 · 共 \(frames) 帧" : nil }
+    var title: String? { frames > 1 ? "仅编辑第 1 帧（共 \(frames) 帧）" : nil }
   }
 
   private static let byteLimit = 128 * 1024 * 1024
@@ -105,7 +105,18 @@ struct CaptureImageImport {
       let height = info[kCGImagePropertyPixelHeight] as? Int
     else { throw Failure.invalid }
     try checkSize(width: width, height: height)
+    // A complete ImageIO status can still mean missing scanlines have been
+    // replaced by clear pixels. Validate both file and clipboard inputs before
+    // drawing. Animated documents retain their explicit first-frame policy.
     let orientation = info[kCGImagePropertyOrientation] as? Int ?? 1
+    if type == .png {
+      var animation: PNGFirstFrame?
+      guard try ExportRasterAudit.readableFirstFrame(data, animation: { animation = $0 }) else { throw Failure.invalid }
+      if let animation {
+        try checkSize(width: animation.canvasWidth, height: animation.canvasHeight)
+        return try Result(image: animation.decode(data, orientation: orientation), frames: animation.count)
+      }
+    }
     let swap = orientation >= 5
     try Task.checkCancellation()
     let options: [CFString: Any] = [

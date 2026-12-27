@@ -19,19 +19,6 @@ struct StudioAppearancePicker: View {
   }
 }
 
-struct FoldMark: View {
-  var size: CGFloat = 14
-  var body: some View {
-    Path { p in
-      p.move(to: .zero)
-      p.addLine(to: CGPoint(x: size, y: 0))
-      p.addLine(to: CGPoint(x: size, y: size))
-      p.closeSubpath()
-    }.fill(Color.foldOrange).frame(width: size, height: size)
-      .allowsHitTesting(false).accessibilityHidden(true)
-  }
-}
-
 // Major marks share equal space. Interpolate whole values between them.
 struct ScaleStops {
   let values: [Int]
@@ -75,13 +62,13 @@ struct StudioScale: View {
             }
           }.fill(Color.studioDetail.opacity(0.35)).frame(width: span, height: 20)
           Capsule().fill(Color.studioDetail.opacity(0.26)).frame(width: span, height: 5)
-          Capsule().fill(Color.foldOrange.gradient).frame(width: x, height: 5)
+          Capsule().fill(Color.foldOrange).frame(width: x, height: 5)
           ForEach(0..<labels.count, id: \.self) { i in
             Circle().fill(stops.values[i] <= index ? Color.white : Color.studioDetail)
               .frame(width: 3, height: 3).offset(x: CGFloat(i) * unit - 1.5)
           }
           if !inactive {
-            RoundedRectangle(cornerRadius: 6).fill(Color.studioPanel.gradient).frame(
+            RoundedRectangle(cornerRadius: 6).fill(Color.studioPanel).frame(
               width: readout ? 50 : 26, height: 21
             )
               .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.studioAccent, lineWidth: 1.4))
@@ -121,7 +108,7 @@ struct StudioScale: View {
           Button { index = stops.values[i]; onCommit?() } label: {
             VStack(spacing: 4) {
               Capsule().frame(width: 1.5, height: 5).opacity(readout && stops.values[i] == index ? 0 : 1)
-              Text(labels[i]).font(.system(size: 12, weight: stops.values[i] == index ? .semibold : .regular))
+              Text(labels[i]).font(.system(size: 12, weight: .medium))
                 .opacity(readout && stops.values[i] == index ? 0 : 1)
             }.frame(width: 50).contentShape(Rectangle())
           }.buttonStyle(.plain)
@@ -142,9 +129,9 @@ struct CycleStyleChooser: View {
   @Environment(\.accessibilityReduceMotion) private var reduce
 
   private static let samples = [
-    (icon: "folder.fill", name: "访达", title: "下载", color: Color.blue),
-    (icon: "safari.fill", name: "浏览器", title: "旅行手记", color: Color.teal),
-    (icon: "calendar", name: "日历", title: "星期六", color: Color.red),
+    (icon: "folder.fill", name: "访达", title: "下载"),
+    (icon: "safari.fill", name: "浏览器", title: "旅行手记"),
+    (icon: "calendar", name: "日历", title: "星期六"),
   ]
   private func step(_ delta: Int) {
     let count = Self.samples.count
@@ -172,9 +159,6 @@ struct CycleStyleChooser: View {
             .animation(reduce || quiet ? nil : .snappy(duration: 0.21), value: selection)
         }.allowsHitTesting(false)
       }
-      .padding(7)
-      .background(Color.studioPanel, in: RoundedRectangle(cornerRadius: 14))
-      .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.studioLine).allowsHitTesting(false))
       .focusable().focused($focused)
       .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
         guard press.modifiers.intersection([.command, .option, .shift, .control]).isEmpty else { return .ignored }
@@ -183,16 +167,13 @@ struct CycleStyleChooser: View {
       }
       .accessibilityElement(children: .ignore).accessibilityLabel("切换器预览")
       .accessibilityValue(apps ? Self.samples[selection].name : Self.samples[selection].title)
-      .accessibilityHint("仅切换示例，不会打开应用")
+      .accessibilityHint("点按或用左右方向键切换示例")
       .accessibilityAdjustableAction { step($0 == .increment ? 1 : -1) }
-      .help("点按或用左右方向键试切换，不会离开七巧")
+      .help("点按或用左右方向键切换示例")
       VStack(alignment: .leading, spacing: 8) {
-        Text(focused ? "切换器样式 · ← → 试切换" : "切换器样式 · 点按左侧试切换")
-          .font(.callout).foregroundStyle(Color.studioDetail)
+        Text("切换器样式").font(WorkspaceType.row)
         Picker("切换器样式", selection: $style) {
-          Text("完整列表").tag(CycleStyle.detail)
-          Text(apps ? "仅应用名" : "仅标题").tag(CycleStyle.title)
-          Text("仅图标").tag(CycleStyle.icon)
+          ForEach(CycleStyle.allCases, id: \.self) { Text($0.label(applications: apps)).tag($0) }
         }.pickerStyle(.segmented).labelsHidden().frame(width: 242)
       }
     }
@@ -204,13 +185,13 @@ struct CycleStyleChooser: View {
     return HStack(spacing: 5) {
       if style != .title {
         Image(systemName: sample.icon)
-          .foregroundStyle(selected ? Color.studioAccent : sample.color)
+          .foregroundStyle(selected ? Color.studioAccent : Color.studioDetail)
           .font(.system(size: style == .icon ? 23 : 16, weight: .medium))
       }
       if style != .icon {
         VStack(alignment: .leading, spacing: 2) {
           Text(style == .title && !apps ? sample.title : sample.name)
-            .font(.system(size: 12, weight: selected ? .semibold : .medium))
+            .font(.system(size: 12, weight: .medium))
           if style == .detail && !apps {
             Text(sample.title).font(.system(size: 10.5)).foregroundStyle(Color.studioDetail)
           }

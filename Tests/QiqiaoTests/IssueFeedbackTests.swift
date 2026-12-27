@@ -57,3 +57,44 @@ import Testing
   #expect(!draft.valid)
   #expect(FeedbackImage.jpeg(Data("invalid".utf8)) == nil)
 }
+
+@MainActor @Test func feedbackPickerCannotAttachToAnotherDraftOrOverfillIt() async {
+  let composer = IssueComposer()
+  let previous = composer.draft.id
+  composer.draft = IssueDraft(title: "新反馈", detail: "原始内容", environment: nil)
+  await composer.attach(to: previous, count: 1) { [Data([99])] }
+  #expect(composer.draft.images.isEmpty)
+  let id = composer.draft.id
+  await composer.attach(to: id, count: 2) { [Data([1]), Data([2])] }
+  let before = composer.draft
+  await composer.attach(to: id, count: 0) { [] }
+  #expect(composer.draft == before && composer.error == nil)
+  await composer.attach(to: id, count: 2) { [Data([3]), Data([4])] }
+  #expect(composer.draft == before && composer.error != nil)
+  await composer.attach(to: id, count: 1) { [Data([3])] }
+  #expect(composer.draft.images == [Data([1]), Data([2]), Data([3])])
+  #expect(composer.error == nil && !composer.canAddImages && !composer.loadingImages)
+  #expect(composer.draft.environment == nil && composer.draft.id == id)
+}
+
+@MainActor @Test func feedbackDecodeDiscardsLateResultAfterDraftReplacement() async {
+  let composer = IssueComposer()
+  let started = AsyncStream<Void>.makeStream()
+  let finish = DispatchSemaphore(value: 0)
+  let id = composer.draft.id
+  let work = Task {
+    defer { started.continuation.finish() }
+    await composer.attach(to: id, count: 1) {
+      started.continuation.yield()
+      _ = finish.wait(timeout: .now() + 3)
+      return [Data([1])]
+    }
+  }
+  for await _ in started.stream {
+    #expect(!composer.canAddImages)
+    composer.draft = IssueDraft()
+    finish.signal()
+  }
+  await work.value
+  #expect(composer.draft.id != id && !composer.draft.hasContent && !composer.loadingImages)
+}

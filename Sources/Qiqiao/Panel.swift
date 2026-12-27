@@ -15,8 +15,9 @@ struct Panel: View {
   @State private var featureSelection: String?
   @State private var visit: FeatureVisit?
   @State private var restoringFeature: String?
-  @State private var retryImages: Feature.Route?
+  @State private var retryImages: ShelfMenuRequest?
   @State private var feedbackOpen = false
+  @State private var pickingForDraft: UUID?
   @State private var bindingsFromModule = false
   @State private var shortcutFocus: ShortcutRowID?
   @Environment(\.accessibilityReduceMotion) var reduce
@@ -262,12 +263,6 @@ struct Panel: View {
     let inPrivacy = model.settings && privacyOpen && model.query.isEmpty
     return VStack(spacing: 14) {
       HStack(spacing: 6) {
-        if showsModuleHeading || model.settings || !model.query.isEmpty {
-          Image(systemName: !model.query.isEmpty ? "magnifyingglass"
-            : model.settings ? (inPrivacy ? "hand.raised" : "gearshape") : model.tab.symbol)
-            .font(.system(size: 18, weight: .medium)).foregroundStyle(Color.studioAccent)
-            .frame(width: 24).padding(.leading, 4).accessibilityHidden(true)
-        }
         Text(workspaceTitle)
           .font(StudioTitle.font(workspaceTitle, size: 22)).tracking(0.3).lineLimit(1).layoutPriority(1)
           .padding(.leading, 4)
@@ -312,11 +307,11 @@ struct Panel: View {
             Divider().frame(height: 16).padding(.horizontal, 3)
           }
           Button { browsingFeatures = true } label: {
-            Label("能做什么", systemImage: "questionmark.circle")
+            Label("功能列表", systemImage: "questionmark.circle")
           }.buttonStyle(ClayButton())
             .popover(isPresented: $browsingFeatures, arrowEdge: .bottom) {
               VStack(alignment: .leading, spacing: 10) {
-                Text(model.tab.rawValue + "能做什么").font(.headline).padding(.leading, 6)
+                Text(model.tab.rawValue + "功能").font(.headline).padding(.leading, 6)
                 FeatureList(model: model, items: Feature.directory.filter {
                   $0.module == model.tab && !$0.id.hasPrefix("module.")
                 }, highlighted: nil) { item in
@@ -343,10 +338,18 @@ struct Panel: View {
         !model.wheel.showingEditor, !model.editingFeedback {
         HStack {
           Text(retryImages == nil ? visit.item.guidance(model) :
-            (retryImages == .collage ? "请只选择图片，拼图至少需要两张。" : "选择中含有非图片或已失效的文件。")).font(.callout).foregroundStyle(Color.studioDetail)
+            (visit.item.route == .collage && (retryImages?.files.count ?? 0) < 2 ? "拼图至少需要两张图片。" : "未能确认所选文件都是图片。")).font(.callout).foregroundStyle(Color.studioDetail)
             .fixedSize(horizontal: false, vertical: true)
           Spacer(minLength: 4)
-          if let route = retryImages, model.tab == .shelf {
+          if let request = retryImages, model.tab == .shelf {
+            let route = visit.item.route
+            if request.canTryImages(in: model.shelf), route != .collage || request.files.count >= 2,
+              request.files == model.shelf.chosen(shelfSelection) {
+              Button("按图片处理") {
+                request.export(in: model, pending: false, output: route.composition)
+                if model.imageJob.active { retryImages = nil }
+              }.buttonStyle(ClayButton())
+            }
             Button("重选图片…") {
               model.chooseImages(for: route)
               if model.imageJob.active { retryImages = nil }
@@ -396,14 +399,37 @@ struct Panel: View {
 
   var body: some View {
     panelContent.panelHintLayer()
-      .sheet(isPresented: $feedbackOpen) {
-        IssueFeedbackSheet(composer: model.issueComposer) { number in
+      .sheet(isPresented: $feedbackOpen, onDismiss: chooseFeedbackImages) {
+        IssueFeedbackSheet(composer: model.issueComposer, chooseImages: {
+          guard model.issueComposer.canAddImages else { return }
+          pickingForDraft = model.issueComposer.draft.id
+          feedbackOpen = false
+        }) { number in
           let board = model.copyDestination
           guard let version = Clip.writePlain(number, to: board) else { return false }
           model.markCopy(version: version)
           return true
         }
       }
+  }
+
+  private func chooseFeedbackImages() {
+    // SwiftUI can call onDismiss while the old sheet is still attached.
+    // AppKit queues sibling sheets on their owner until the previous one ends.
+    guard let id = pickingForDraft else { return }
+    pickingForDraft = nil
+    let composer = model.issueComposer
+    guard composer.draft.id == id, composer.canAddImages, let workspace, workspace.isVisible else { return }
+    let panel = NSOpenPanel()
+    panel.allowedContentTypes = [.png, .jpeg, .heic, .tiff, .webP]
+    panel.allowsMultipleSelection = true
+    panel.prompt = "添加截图"
+    panel.beginSheetModal(for: workspace) { [weak panel, weak workspace] response in
+      guard composer.draft.id == id, composer.canAddImages, workspace?.isVisible == true else { return }
+      feedbackOpen = true
+      guard response == .OK, let urls = panel?.urls, !urls.isEmpty else { return }
+      Task { await composer.attach(to: id, count: urls.count) { urls.map(FeedbackImage.read) } }
+    }
   }
 
   private func openFeedback() {
@@ -578,7 +604,7 @@ struct Panel: View {
       try? await Task.sleep(for: .milliseconds(70))
       guard canReturnToResults, visit?.item.id == id, model.query.isEmpty else { exit(193) }
       if id == "shelf.pdf" {
-        guard retryImages == .pdf, !model.imageJob.active, shelfSelection.count == 2 else { exit(194) }
+        guard retryImages?.files == model.shelf.chosen(shelfSelection), !model.imageJob.active, shelfSelection.count == 2 else { exit(194) }
       }
       if args.contains("--feature-return") {
         returnToResults()
@@ -694,7 +720,7 @@ struct Panel: View {
           .frame(width: 22, height: 28).contentShape(Rectangle())
       }.buttonStyle(.plain).foregroundStyle(Color.studioDetail)
         .accessibilityLabel("搜索全部功能").keyboardShortcut("k", modifiers: .command)
-        .panelHint("搜索功能 ⌘K · 可以输入拼音首字母或快捷键，如 ⇧⌘V")
+        .panelHint("搜索功能（⌘K），可输入拼音首字母或快捷键")
       TextField("搜索功能", text: $model.query, prompt: Text(functionFocused && windowActive ? "搜索功能" : ""))
         .textFieldStyle(.plain).focused($functionFocused)
         .clayPrompt("搜索功能", visible: model.query.isEmpty && !(functionFocused && windowActive))
@@ -801,6 +827,9 @@ struct Panel: View {
       privacyOpen = true
     case .ignored: model.select(.paste); model.editingClipPrivacy = true
     case .shotFeedback: model.select(.capture); model.editingFeedback = true
+    case .shotBatch:
+      model.query = ""
+      model.openShotBatch()
     case .pdf, .collage, .convert:
       let selection = model.tab == .shelf && !model.configuring && !model.settings
         && model.query.isEmpty && !shelfSelection.isEmpty
@@ -808,7 +837,7 @@ struct Panel: View {
       if let request = selection {
         model.select(.shelf)
         guard ShelfBrowser.imageBatch(request.files), item.route != .collage || request.files.count >= 2 else {
-          retryImages = item.route
+          retryImages = request
           return
         }
         request.export(in: model, pending: false, output: item.route.composition)
@@ -910,7 +939,7 @@ struct Panel: View {
                 edits: $copy.edits).id(ObjectIdentifier(copy))
             case .text(let copy):
               @Bindable var copy = copy
-              ClipDraftView(model: model, draft: $copy.edits, session: copy) { model.clipEditor = nil }
+              ClipDraftView(model: model, draft: $copy.edits, session: copy, showsTitle: false) { model.clipEditor = nil }
                 .id(ObjectIdentifier(copy))
             case .board(let draft):
               BoardEditor(model: model, draft: draft) { id in
@@ -954,7 +983,7 @@ struct Panel: View {
     ForEach([model.historyStorage, model.shelfStorage], id: \.kind) { store in
       if !store.error.isEmpty {
         HStack {
-          Label(store.kind.title + " · " + store.error, systemImage: "exclamationmark.triangle")
+          Label(store.kind.title + "，" + store.error, systemImage: "exclamationmark.triangle")
             .font(.callout).fixedSize(horizontal: false, vertical: true)
           Spacer()
           StorageRecovery(model: model, store: store)
@@ -987,10 +1016,12 @@ struct Panel: View {
           Divider()
           StartupControls(model: model).id("launch")
           Divider()
-          StudioRow("全局快捷键", model.shortcut.conflicts.isEmpty && !model.shortcut.hasCycleConflict
-            && !model.shortcut.bindingsDamaged ? nil : "有冲突或异常，请检查") {
-            Button("编辑快捷键…") { openBindings() }
-          }
+          Button { openBindings() } label: {
+            StudioRow("编辑全局快捷键", model.shortcut.conflicts.isEmpty && !model.shortcut.hasCycleConflict
+              && !model.shortcut.bindingsDamaged ? nil : "快捷键有冲突或无法启用") {
+              Image(systemName: "chevron.right").foregroundStyle(Color.studioDetail)
+            }.contentShape(Rectangle())
+          }.buttonStyle(.plain)
         }
         let updates = UpdateControls(model: model)
         updates.id("update")
@@ -1000,26 +1031,17 @@ struct Panel: View {
             model.editingUpdate = false
             privacyOpen = true
           } label: {
-            StudioRow("系统权限", "剪贴板历史与截图仅在本机处理") {
-              HStack(spacing: 5) {
-                Text("查看权限与说明")
-                Image(systemName: "chevron.right").font(.caption.bold())
-              }
-              .font(.system(size: 12, weight: .semibold))
-              .padding(.horizontal, 11).frame(minHeight: 28)
-              .modifier(ClayPlate())
+            StudioRow("系统权限与数据保护") {
+              Image(systemName: "chevron.right").foregroundStyle(Color.studioDetail)
             }.contentShape(Rectangle())
           }.buttonStyle(.plain).panelHint("查看系统权限与数据保护说明")
         }
         if IssueService.endpoint != nil {
           WorkspaceGroup("关于七巧") {
-            StudioRow("七巧官网") {
+            HStack(spacing: 12) {
               Link(destination: URL(string: "https://qiqiao-azx.pages.dev/")!) {
                 Label("访问官网", systemImage: "arrow.up.right")
               }.accessibilityLabel("打开七巧官网")
-            }
-            Divider()
-            StudioRow("问题反馈") {
               Button("填写反馈…") { openFeedback() }
             }
           }
@@ -1098,15 +1120,13 @@ struct Panel: View {
       } else {
         Button { model.pick() } label: {
           VStack(spacing: 10) {
-            PaperIllustration(scene: .boat, unit: 11)
-            Text("拖到这里，或点按添加文件").font(.headline)
-            Text("文件、图片、文字和链接  ·  ⌘V 粘贴").foregroundStyle(Color.studioDetail)
-            Text("拖入访达文件时，原件会留在原处。").font(.caption).foregroundStyle(Color.studioDetail)
+            Text("拖入文件或点按添加").font(.headline)
+            Text("也可按 ⌘V 粘贴").foregroundStyle(Color.studioDetail)
           }.frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.studioPanel, in: RoundedRectangle(cornerRadius: 14))
             .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.studioLine, style: StrokeStyle(lineWidth: 1, dash: [6, 4])))
             .contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        }.buttonStyle(.plain).panelHint("可暂存文件、图片、文字和链接，原件保留在原处")
           .disabled(!model.acceptsShelfFiles || model.promiseProgress != nil || model.shelfArchiveBlocked)
       }
     } else {
@@ -1150,7 +1170,7 @@ struct Panel: View {
     }
   }
 
-  private func filterMenu(_ shown: ClipRows, sources: [String], searching: Bool) -> some View {
+  private func filterMenu(sources: [String]) -> some View {
     return Menu {
       Picker("类型", selection: $criteria.kind) {
         ForEach(ClipKind.allCases, id: \.self) { Text($0.rawValue) }
@@ -1171,10 +1191,10 @@ struct Panel: View {
       }
     } label: {
       Label(
-        searching ? "搜索中…" : "筛选 · \(shown.count) 条",
+        criteria == ClipFilter() ? "筛选" : "已筛选",
         systemImage: criteria == ClipFilter()
           ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
-    }.clayMenu().fixedSize()
+    }.clayMenu().frame(minWidth: 88).fixedSize()
   }
   private func clearMenu(_ shown: ClipRows, removable: Int) -> some View {
     return Menu("清理") {
@@ -1350,15 +1370,16 @@ struct Panel: View {
           }
           Text(verbatim: item.title).truncationMode(.middle)
             .foregroundStyle(item.nickname == nil ? Color.studioInk : Color.studioDetail)
+          Spacer(minLength: 0)
+          if let number { ClipNumberHint(number: number) }
+          Text(item.source).font(.caption).foregroundStyle(Color.clayCaption)
+            .help(item.created.formatted())
         }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
           .frame(minHeight: 36)
           .contentShape(Rectangle())
       }.panelHint("选中并复制到剪贴板")
         .accessibilityAddTraits(item.id == active?.id ? .isSelected : [])
         .accessibilityHint("选中并复制到剪贴板")
-      if let number { ClipNumberHint(number: number) }
-      Text(item.source).font(.caption).lineLimit(1).foregroundStyle(Color.clayCaption)
-        .help(item.created.formatted())
       if let target = model.pasteTarget {
         Button { model.pasteToPrevious(item) } label: {
           Image(systemName: "arrow.turn.down.left").frame(width: 28, height: 28)
@@ -1542,10 +1563,7 @@ struct Panel: View {
           ClaySearch(hint: "搜索记录", query: $filter, focusRequest: historySearchFocus)
             .help("搜索全文、拼音或来源").frame(
             minWidth: 100, maxWidth: .infinity)
-          filterMenu(
-            shown,
-            sources: page?.request.generation == request.generation ? page?.sources ?? [] : [],
-            searching: !complete && !filter.isEmpty)
+          filterMenu(sources: page?.request.generation == request.generation ? page?.sources ?? [] : [])
           Button {
             initialBatch = ClipBatch()
             selecting = true
@@ -1562,7 +1580,7 @@ struct Panel: View {
               clipDrop
               Text(next.title).lineLimit(1).foregroundStyle(Color.clayCaption)
             } else {
-              Text("队列已完成")
+              Text("已完成连续粘贴")
             }
             Spacer()
             Button("连续粘贴…") { model.runFromPreferences(.pasteStack) }
@@ -1790,11 +1808,22 @@ struct Panel: View {
         Label(wheelHint(wheel), systemImage: "exclamationmark.circle")
           .foregroundStyle(Color.studioDetail).fixedSize(horizontal: false, vertical: true)
       }
-      let state = wheel.waitingForMouseTool ? "已暂停 · 等待其他工具退出"
+      let state: String? = wheel.waitingForMouseTool ? "已暂停，等待其他工具退出"
         : wheel.trial.remaining > 0 ? "试滚中，打开开关即可保留"
         : wheel.changedPreset && !wheel.damagedPreset ? "设置未保存"
-        : wheel.enabled ? (wheel.rules.allowlist ? "仅指定应用" : "已开启") : "开启后应用下方设置"
-      StudioRow("滚轮增强", state + " · 触控板方向不变") {
+        : wheel.enabled && wheel.rules.allowlist ? "仅指定应用" : nil
+      HStack(spacing: 12) {
+        StudioToggleRow("滚轮增强", state, isOn: Binding(
+          get: { wheel.enhancementRequested },
+          set: { enabled in
+            if enabled {
+              if wheel.trial.remaining > 0 { wheel.keepTrial() }
+              else { model.say(wheel.start(trialOnly: false)) }
+              refreshWheelAccess()
+            } else { wheel.disableEnhancement() }
+          }))
+          .disabled(!wheel.enhancementRequested && (wheel.damagedPreset || !wheelAuthorized))
+          .panelHint(wheel.trial.remaining > 0 ? "保留试滚设置" : wheel.enabled ? "恢复系统滚动" : "开启滚轮增强，触控板方向不变")
         @Bindable var settings = wheel
         Menu {
           Section("退出七巧后恢复默认") {
@@ -1807,17 +1836,6 @@ struct Panel: View {
         #if !QIQIAO_STORE
           LogiMouseEntry(wheel:wheel)
         #endif
-        Toggle("滚轮增强", isOn: Binding(
-          get: { wheel.enhancementRequested },
-          set: { enabled in
-            if enabled {
-              if wheel.trial.remaining > 0 { wheel.keepTrial() }
-              else { model.say(wheel.start(trialOnly: false)) }
-              refreshWheelAccess()
-            } else { wheel.disableEnhancement() }
-          }))
-          .labelsHidden().toggleStyle(ClaySwitch(hideLabel: true)).disabled(!wheel.enhancementRequested && (wheel.damagedPreset || !wheelAuthorized))
-          .panelHint(wheel.trial.remaining > 0 ? "保留试滚设置" : wheel.enabled ? "恢复系统滚动" : "开启滚轮增强")
       }.padding(.horizontal, 16).padding(.vertical, 12).workspaceSurface()
       .featureTarget(.mouseOptions)
       HStack(spacing: 10) { wheelRules }
@@ -1907,7 +1925,7 @@ struct Panel: View {
   }
 
   private var wheelKeep: some View {
-    Button("保留 · \(model.wheel.trial.remaining) 秒") {
+    Button("保留设置（\(model.wheel.trial.remaining) 秒）") {
       guard model.wheel.enabled, model.wheel.trial.remaining > 0 else { return }
       model.wheel.keepTrial()
       model.say(model.wheel.deviceProfiles.isEmpty
@@ -1917,9 +1935,9 @@ struct Panel: View {
 
   @ViewBuilder private var wheelRules: some View {
     let wheel = model.wheel
-    action(wheel.rules.entries.isEmpty ? "按应用设置" : "应用规则 · \(wheel.rules.entries.count)") { wheel.showRules() }
+    action("按应用设置") { wheel.showRules() }
       .disabled(wheel.trial.remaining > 0)
-    action(wheel.deviceProfiles.isEmpty ? "按设备设置" : "设备规则 · \(wheel.deviceProfiles.count)") {
+    action("按设备设置") {
       wheel.editingDevices = true
     }.disabled(wheel.enabled || wheel.damagedPreset)
       .help(wheel.enabled ? "请先恢复系统滚动，再编辑设备规则" : "按鼠标型号和连接方式设置滚轮")
@@ -1963,10 +1981,10 @@ struct Panel: View {
       return "使用按设备设置的滚轮时，唤醒电脑后请重新试滚。"
     }
     if wheel.trial.remaining > 0 {
-      return "离开面板或倒计时结束将恢复系统滚动 · 点保留后可切换到其他应用"
+      return "离开面板或倒计时结束会恢复系统滚动。要继续使用，请点“保留设置”。"
     }
     if wheel.rules.allowlist {
-      return wheel.enabled ? "仅列表内的前台应用生效 · 其他应用使用系统滚动" : "尚未开启 · 开启后仅对列表内的前台应用生效"
+      return wheel.enabled ? "其他应用使用系统滚动" : "开启后仅对列表内的前台应用生效"
     }
     return ""
   }

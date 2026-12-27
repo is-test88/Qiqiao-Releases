@@ -15,13 +15,22 @@ extension ShelfDeck {
       return access?.isPromised == true || (!includingContent && access?.content != nil)
         || ShelfPromiseDirectory.contains(url)
     })
-    guard !temporary.isEmpty else { return saved }
+    let batchPages = Set(pages.filter { $0.temporaryShots && !$0.pinned }.map(\.id))
+    guard !temporary.isEmpty || !batchPages.isEmpty else { return saved }
     saved.files.removeAll(where: temporary.contains)
     saved.accesses = saved.accesses.filter { !temporary.contains($0.key) }
     saved.missing.subtract(temporary)
     if var layout = saved.layout {
       for i in layout.items.indices {
         layout.items[i].urls.removeAll(where: temporary.contains)
+      }
+      let kept = layout.items.filter { !batchPages.contains($0.id) || !$0.urls.isEmpty }
+      if let first = kept.first {
+        layout.items = kept
+        if !kept.contains(where: { $0.id == layout.selected }) { layout.selected = first.id }
+      } else {
+        saved.layout = nil
+        return saved
       }
       saved.layout = layout
     }

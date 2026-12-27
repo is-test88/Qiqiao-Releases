@@ -10,6 +10,16 @@ private func withBindingDefaults(_ test: (UserDefaults) throws -> Void) throws {
   try test(defaults)
 }
 
+@Test func cycleWindowFiltersRemainAvailableToAdditionalShortcuts() {
+  let windows = CycleBinding(letter: "W", appsOnly: false, order: .title)
+  let apps = CycleBinding(letter: "A", appsOnly: true, order: .name)
+  let appearance = CycleAppearance(appsOnly: true)
+  #expect(appearance.usesWindowFilters(authorized: true, bindings: [apps, windows]))
+  #expect(!appearance.usesWindowFilters(authorized: true, bindings: [apps]))
+  #expect(!appearance.usesWindowFilters(authorized: false, bindings: [windows]))
+  #expect(CycleAppearance().usesWindowFilters(authorized: true, bindings: []))
+}
+
 @Test func cycleBindingsRoundTripAllLettersAndRawOrdersInUserOrder() throws {
   try withBindingDefaults { defaults in
     #expect(try CycleBinding.load(defaults).isEmpty)

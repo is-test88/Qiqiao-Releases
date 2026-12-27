@@ -19,9 +19,10 @@ struct ClipColorSwatch: View {
       }
       color.swatch
     }.clipShape(shape)
-      .overlay(shape.strokeBorder(Color.ink.opacity(0.2)))
+      // White and black samples must remain visible on matching surfaces.
+      .overlay(shape.strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.5))
       .accessibilityElement(children: .ignore).accessibilityLabel("颜色 " + color.text(.hex))
-      .help(color.text(.hex) + " · " + color.text(.rgb))
+      .help(color.text(.hex) + "\n" + color.text(.rgb))
   }
 }
 
@@ -70,8 +71,8 @@ struct ClipColorControls: View {
         )
         .frame(height: 9).background(.white, in: Capsule()).overlay(
           Capsule().strokeBorder(.black.opacity(0.15)))
-        Circle().fill(Color.cream.gradient).overlay(Circle().strokeBorder(.white, lineWidth: 1.5))
-          .frame(width: 14, height: 14).shadow(color: .ink.opacity(0.45), radius: 2, y: 1)
+        Circle().fill(.white).overlay(Circle().strokeBorder(.black.opacity(0.45), lineWidth: 1))
+          .frame(width: 14, height: 14)
           .offset(x: width * CGFloat(value) / 255)
       }.frame(height: 20).contentShape(Rectangle())
         .gesture(

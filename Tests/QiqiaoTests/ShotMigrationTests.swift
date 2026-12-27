@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 
@@ -16,6 +17,63 @@ private func migrationArea(
       x: CGFloat(x) / scale, y: frame.height - CGFloat(y + h) / scale,
       width: CGFloat(w) / scale, height: CGFloat(h) / scale),
     on: display)
+}
+
+@Test func migrationBackToFormerWidthUsesNewCanvasAndKeepsMaskPixels() throws {
+  let old = try migrationArea(w: 400, h: 200)
+  let new = try migrationArea(w: 500, h: 200)
+  let move = try ShotMigration(from: old, to: new, oldShadow: false, newShadow: false)
+  let initial = CGRect(origin: .zero, size: move.sourceSize)
+  let expanded = CGRect(origin: .zero, size: move.targetSize)
+  let mask = Mark(ink: .redact, points: [.init(x: 0.5, y: 0.2), .init(x: 0.55, y: 0.6)])
+  var history = try move.migrate(MarkHistory(marks: [mask]).forEditor(content: initial.size, padding: 0))
+  history.reframe(from: expanded, to: initial)
+  let c = try #require(CGContext(data: nil, width: 500, height: 200, bitsPerComponent: 8,
+    bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+  c.setFillColor(gray: 1, alpha: 1)
+  c.fill(expanded)
+  let image = try #require(c.makeImage())
+  for expected in [initial, expanded, initial] {
+    let crop = EditorCrop(image, rect: history.crop)
+    #expect(crop.rect == expected)
+    let visible = try #require(crop.visible)
+    let output = try #require(Flatten.image(visible, marks: history.marks))
+    let bytes = try #require(output.dataProvider?.data) as Data
+    let pixel = 70 * output.bytesPerRow + 210 * 4
+    #expect(bytes[pixel] == 0 && bytes[pixel + 1] == 0 && bytes[pixel + 2] == 0 && bytes[pixel + 3] == 255)
+    if expected == expanded { history.redo() } else { history.undo() }
+  }
+}
+
+@Test func migrationDoesNotExposeClippedInkByHitTestingOrReselection() throws {
+  let old = try migrationArea(w: 400, h: 200)
+  let new = try migrationArea(w: 400, h: 300)
+  let move = try ShotMigration(from: old, to: new, oldShadow: true, newShadow: true)
+  let below = Mark(ink: .label, points: [.init(x: 0.4, y: 1.06)], caption: "私密")
+  let crossing = Mark(ink: .mosaic, points: [.init(x: 0.2, y: 0.9), .init(x: 0.3, y: 1.09)])
+  let input = MarkHistory(marks: [below, crossing]).forEditor(content: CGSize(width: 400, height: 200), padding: 40)
+  for (history, size) in [(input, move.sourceSize), (try move.migrate(input), move.targetSize)] {
+    #expect(history.selection(at: .init(x: 201, y: 253), size: size, tolerance: 6) == nil)
+    #expect(history.selection(at: .init(x: 133, y: 250), size: size, tolerance: 6) == nil)
+    let mask = try #require(history.marks.first(where: { $0.ink == .mosaic }))
+    #expect(mask.coverage(in: size).maxY == 240)
+    #expect(mask.handle(at: .init(x: 160, y: 258), size: size, radius: 6) == nil)
+    #expect(mask.shifted(.init(width: 0, height: 100), size: size).points == mask.points)
+  }
+}
+
+@Test func migrationCoalescesSubpixelNoiseWithoutDroppingRealUndoSteps() throws {
+  let outer = CGRect(x: 0, y: 0, width: 300, height: 160)
+  let inner = CGRect(x: 0, y: 0, width: 299, height: 160)
+  let mask = Mark(ink: .redact, points: [.init(x: 86.0 / 300, y: 0.3), .init(x: 0.6, y: 0.6)])
+  var history = MarkHistory()
+  history.change { $0.append(mask) }
+  history.reframe(from: outer, to: inner)
+  var editor = history.forEditor(content: inner.size, padding: 40)
+  editor.undo()
+  #expect(editor.marks.isEmpty && !editor.canUndo)
+  editor.redo()
+  #expect(editor.marks.count == 1 && !editor.canRedo)
 }
 
 @Test func migrationPreservesPixelsStyleAndHistory() throws {

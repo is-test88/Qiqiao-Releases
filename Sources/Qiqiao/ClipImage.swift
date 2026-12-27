@@ -53,7 +53,7 @@ enum ClipImage {
 
   private static func payload(_ item: Clip) -> (Data, UTType)? {
     typealias Tag = NSPasteboard.PasteboardType
-    guard item.parts.count == 1, let part = item.parts.first,
+    guard item.compactText == nil, item.parts.count == 1, let part = item.parts.first,
       part[Tag.fileURL.rawValue] == nil
     else { return nil }
     if let data = part[Tag.png.rawValue] { return (data, .png) }
@@ -202,6 +202,6 @@ enum ClipImage {
     guard encoded, !buffer.data.isEmpty else { throw Failure.encoding }
     return Clip(
       parts: [[NSPasteboard.PasteboardType.png.rawValue: buffer.data]],
-      title: "图片 · \(image.width) × \(image.height)", source: "七巧", size: buffer.data.count)
+      title: "图片 \(image.width) × \(image.height)", source: "七巧", size: buffer.data.count)
   }
 }

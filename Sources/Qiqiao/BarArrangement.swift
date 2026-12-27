@@ -264,7 +264,7 @@ struct BarArrangement: View {
         }
         Spacer()
         if !model.clickForBar && model.statusClick != .menu {
-          Text("当前 · " + model.statusClick.title).foregroundStyle(Color.studioDetail)
+          Text("当前操作为" + model.statusClick.title).foregroundStyle(Color.studioDetail)
         }
         if model.divider.canChooseInline { modeButton(.inline) }
         modeButton(.strip)
@@ -470,7 +470,7 @@ struct BarArrangement: View {
               }
               .contextMenu { if !own && !fixed { choices } }
               .disabled(c.loading || fixed).allowsHitTesting(!c.loading && !fixed)
-              .panelHint(own ? "七巧 · 始终显示，可在本行排序" : fixed ? "系统图标 · 由 macOS 管理" : row.name + (row.pid == 0 ? " · 打开应用后沿用此分组" : " · 同一应用的图标一起换组"))
+              .panelHint(own ? "七巧始终显示，可在本行排序" : fixed ? "系统图标由 macOS 管理" : row.name + (row.pid == 0 ? "，打开应用后沿用此分组" : "，同一应用的图标一起换组"))
             }
           }
         }.frame(height: 50)

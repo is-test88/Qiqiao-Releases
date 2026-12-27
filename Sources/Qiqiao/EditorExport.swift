@@ -18,12 +18,20 @@ enum EditorExport {
 
   @concurrent static func encode(
     _ image: CGImage, marks: [Mark], style: EditorCanvasStyle = EditorCanvasStyle(),
-    options: ShelfImages
+    options: ShelfImages, isScroll: Bool = false, storage: PNGScanlines.Storage = .memoryOnly
   ) async throws -> Data {
     try Task.checkCancellation()
+    func checked(_ data: Data, for output: CGImage) throws -> Data {
+      if isScroll {
+        try ScrollDelivery.verify(data, width: output.width, height: output.height, type: options.format.type)
+      }
+      return data
+    }
+    if options.format == .png && !style.enabled {
+      return try checked(await Flatten.png(image, marks: marks, isScroll: isScroll, storage: storage), for: image)
+    }
     let base: CGImage
     if marks.isEmpty && !style.enabled {
-      if options.format == .png { return try await Flatten.png(image, marks: marks) }
       base = image
     } else {
       guard let flattened = Flatten.image(image, marks: marks) else {
@@ -33,7 +41,7 @@ enum EditorExport {
         throw CocoaError(.fileWriteUnknown)
       }
       if options.format == .png {
-        return try Flatten.encodePNG(styled)
+        return try checked(Flatten.encodePNG(styled), for: styled)
       }
       base = styled
     }
@@ -56,10 +64,13 @@ enum EditorExport {
       let destination = CGImageDestinationCreateWithData(
         buffer, options.format.type.identifier as CFString, 1, nil)
     else { throw CocoaError(.fileWriteUnknown) }
-    let properties = [kCGImageDestinationLossyCompressionQuality: Double(options.quality) / 100]
+    let properties: [CFString: Any] = [
+      kCGImageDestinationLossyCompressionQuality: Double(options.quality) / 100,
+      kCGImageDestinationEmbedThumbnail: false,
+    ]
     CGImageDestinationAddImage(destination, output, properties as CFDictionary)
     guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
-    return buffer as Data
+    return try checked(buffer as Data, for: base)
   }
 }
 
@@ -88,7 +99,7 @@ enum EditorExport {
     }
   }
 
-  func choose() -> URL? {
+  func choose() throws -> ShotSaveDestination? {
     let save = NSSavePanel()
     panel = save
     save.allowedContentTypes = [options.format.type]
@@ -112,6 +123,7 @@ enum EditorExport {
     accessory.setFrameSize(accessory.fittingSize)
     save.accessoryView = accessory
     guard save.runModal() == .OK, let url = save.url else { return nil }
+    let destination = try ShotSaveDestination(url)
     if EditorExport.accepts(url, format: options.format), filename.stem != nil {
       if filename.pattern == EditorFilename.standard {
         UserDefaults.standard.removeObject(forKey: EditorFilename.preferenceKey)
@@ -119,7 +131,7 @@ enum EditorExport {
         UserDefaults.standard.set(filename.pattern, forKey: EditorFilename.preferenceKey)
       }
     }
-    return url
+    return destination
   }
 }
 
@@ -133,13 +145,13 @@ struct EditorExportControls: View {
         Text("图片格式").bold()
         ClaySegments(values: ShelfImages.Format.allCases, selection: $options.format) {
           $0.rawValue
-        }.frame(width: 230)
+        }.frame(width: 230).help("文字截图建议使用 PNG")
         Spacer()
-        Text("原尺寸 · sRGB").font(.caption)
+        Text("保留原尺寸").font(.caption)
       }
       HStack {
         if options.format == .png {
-          Label("无损保存，保留透明背景", systemImage: "checkmark.circle")
+          Text("无损保存，保留透明背景")
         } else {
           Text("压缩质量")
           ClaySegments(values: [60, 75, 85, 95, 100], selection: $options.quality) {
@@ -149,7 +161,7 @@ struct EditorExportControls: View {
           Text("透明区域填白").font(.caption)
         }
       }.frame(height: 31)
-      Text("保存合成后的标注和遮挡。文字截图建议选 PNG。").font(.caption)
+      Text("标注和遮挡会合并到图片中，保存后无法还原。").font(.caption)
       Divider()
       EditorFilenameControls(filename: filename, format: options.format)
     }.padding(.horizontal, 16).frame(width: 474, height: 236)

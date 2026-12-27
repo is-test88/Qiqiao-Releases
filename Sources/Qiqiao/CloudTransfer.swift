@@ -79,13 +79,13 @@
 
     var access: String {
       switch service {
-      case .apple: "已有 iCloud 文件 · 持链接者可下载，期限由系统决定"
+      case .apple: "已有 iCloud 文件，持链接者可下载，期限由系统决定"
       case .s3: "写到指定对象，持 GET 链接者可下载。仅使用新的对象键"
-      case .imgur: "匿名图片 · 持链接者可访问，无自动到期"
+      case .imgur: "匿名图片，持链接者可访问，无自动到期"
       case .next:
         (recipient.isEmpty ? "持链接者可读" : "只分享给 " + recipient)
-          + (days == 0 ? " · 未指定期限" : " · \(days) 天")
-      default: "新建副本 · 持链接者可读，未设置到期时间"
+          + (days == 0 ? "，未指定期限" : "，\(days) 天")
+      default: "新建副本，持链接者可读，未设置到期时间"
       }
     }
   }
@@ -209,7 +209,7 @@
           put, "PUT", data: bytes, type: binary, headers: ["If-None-Match": "*"], progress: progress
         )
         var result = CloudReceipt(
-          link: get, detail: "上传完成 · GET 签名截至 " + expiry.formatted() + "，链接未试读")
+          link: get, detail: "上传完成，下载链接有效期至 " + expiry.formatted() + "，尚未验证链接")
         if let deletion, let etag = upload["etag"] as? String {
           result.undo = { _ = try await Self.send(deletion, "DELETE", headers: ["If-Match": etag]) }
         }
@@ -246,7 +246,7 @@
           "POST", auth: auth, data: bytes, type: binary, headers: ["Dropbox-API-Arg": header],
           progress: progress)
         let id = try Self.string(item, "id")
-        await staged(CloudReceipt(detail: "Dropbox 副本已上传 · " + name))
+        await staged(CloudReceipt(detail: "Dropbox 副本已上传，" + name))
         let base = URL(string: "https://api.dropboxapi.com/2/sharing/")!
         let reply = try await Self.send(
           base.appending(component: "create_shared_link_with_settings"), "POST",
@@ -257,7 +257,7 @@
           (parts.queryItems ?? []).filter { $0.name != "dl" } + [
             URLQueryItem(name: "dl", value: download ? "1" : "0")
           ]
-        return CloudReceipt(link: parts.url, detail: "Dropbox · 撤销只关闭链接") {
+        return CloudReceipt(link: parts.url, detail: "Dropbox，撤销只关闭链接") {
           _ = try await Self.send(
             base.appending(component: "revoke_shared_link"), "POST", auth: auth,
             data: Self.json(["url": original.absoluteString]))
@@ -293,7 +293,7 @@
             url, "PUT", auth: auth, data: bytes, type: binary, progress: progress)
         }
         let fileURL = try base.appending(component: Self.string(item, "id"))
-        await staged(CloudReceipt(detail: "副本已上传 · " + name))
+        await staged(CloudReceipt(detail: "副本已上传，" + name))
         let permissions = fileURL.appending(component: "permissions")
         let permission = try await Self.send(
           google ? permissions : fileURL.appending(component: "createLink"),
@@ -316,7 +316,7 @@
         _ = try await Self.send(
           dav, "PUT", auth: basic, data: bytes, type: binary, headers: ["If-None-Match": "*"],
           progress: progress)
-        await staged(CloudReceipt(detail: "Nextcloud 副本已上传 · " + name))
+        await staged(CloudReceipt(detail: "Nextcloud 副本已上传，" + name))
         let api = base.appending(path: "ocs/v2.php/apps/files_sharing/api/v1/shares")
         let format = URLQueryItem(name: "format", value: "json")
         let headers = ["OCS-APIRequest": "true"]
@@ -349,7 +349,7 @@
         guard !id.isEmpty, id.allSatisfy(\.isNumber) else { throw Failure.response }
         let revoke = api.appending(component: id).appending(queryItems: [format])
         let link = try recipient.isEmpty ? Self.https(Self.string(data, "url")) : nil
-        return CloudReceipt(link: link, detail: "已创建分享 · " + access) {
+        return CloudReceipt(link: link, detail: "已创建分享，" + access) {
           _ = try Self.ocs(await Self.send(revoke, "DELETE", auth: basic, headers: headers))
         }
       }

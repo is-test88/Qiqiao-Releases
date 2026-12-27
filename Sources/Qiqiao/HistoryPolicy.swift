@@ -51,7 +51,7 @@ enum ClipRecordingScope: String, CaseIterable, Equatable, Sendable {
   var summary: String {
     switch self {
     case .skipMarked: "由来源应用标记为私密、密码或临时的内容不会进入历史、缩略图或索引。"
-    case .allReadable: "记录系统允许读取的全部剪贴板内容，密码、验证码等也可能留在历史中。手动忽略的应用与暂停仍生效。"
+    case .allReadable: "密码和验证码也可能留在历史中。忽略应用和暂停记录仍然生效。"
     }
   }
 
@@ -103,34 +103,29 @@ struct ClipboardBehavior: View {
   var body: some View {
     WorkspaceGroup("记录与保存", target: .retention) {
       StudioRow(model.recording ? "正在记录" : "记录已暂停",
-        model.historyStorage.enabled ? "自动加密保存在这台 Mac 上" : "仅本次使用") {
+        model.historyStorage.enabled ? "自动加密保存在这台 Mac 上" : nil) {
         Button("忽略应用…", action: privacy)
         RecordingControl(model: model)
       }
       Divider()
       recordingScopeSection
-      if !model.historyStorage.error.isEmpty || !model.historyStorage.enabled {
-        if model.historyStorage.restoring {
-          Text("正在载入历史…")
-        } else {
-          if model.historyStorage.error.isEmpty {
+      Divider()
+      if !model.historyStorage.enabled {
+        StudioRow("退出时清空所有记录，包括固定项") {
+          if !model.historyStorage.restoring && model.historyStorage.error.isEmpty {
             Button("恢复自动保存") { model.historyStorage.enable(model) }
               .disabled(model.historyStorage.busy)
-          } else {
-            StorageRecovery(model: model, store: model.historyStorage)
-          }
-          if !model.historyStorage.error.isEmpty {
-            Text(model.historyStorage.error).foregroundStyle(.orange)
+              .help("在这台 Mac 上加密保存，恢复后可设置保留时间")
           }
         }
       }
-      Divider()
-      if model.historyStorage.enabled {
-        retention
-      } else {
-        Text("退出时清空记录，包括固定项。开启本机保存后可设置保留时间。")
-          .font(.callout).foregroundStyle(Color.studioDetail)
+      if model.historyStorage.restoring {
+        Text("正在载入历史…")
+      } else if !model.historyStorage.error.isEmpty {
+        StorageRecovery(model: model, store: model.historyStorage)
+        Text(model.historyStorage.error).foregroundStyle(.orange)
       }
+      if model.historyStorage.enabled { retention }
     }
     WorkspaceGroup("选中记录后", target: .behavior) {
       HStack(spacing: 10) {
@@ -153,13 +148,11 @@ struct ClipboardBehavior: View {
               }
             }.contentShape(Rectangle())
           }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+            .help(copy ? "回到目标应用按 ⌘V 粘贴" : "没有可粘贴的窗口时，仅复制")
         }
       }
-      .help(copyOnly ? "回到目标应用按 ⌘V 粘贴" : "没有可粘贴的窗口时，仅复制")
       Divider()
-      StudioRow("粘贴文字时去掉格式") {
-        Toggle("优先使用纯文本", isOn: $model.alwaysPlain).labelsHidden()
-      }
+      StudioToggleRow("粘贴文字时去掉格式", isOn: $model.alwaysPlain)
     }
   }
   private var recordingScopeSection: some View {
@@ -187,6 +180,10 @@ struct ClipboardBehavior: View {
               Text(option.title)
                 .foregroundStyle(Color.studioInk)
               Spacer()
+              if option == .allReadable {
+                Text("可能包含密码和验证码")
+                  .font(.callout).foregroundStyle(Color.studioDetail)
+              }
             }
             .padding(.horizontal, 10).padding(.vertical, 7)
             .background(
@@ -197,15 +194,14 @@ struct ClipboardBehavior: View {
           }
           .buttonStyle(.plain)
           .accessibilityAddTraits(selected ? .isSelected : [])
+          .accessibilityHint(option.summary)
+          .help(option.summary)
         }
       }
-      Text(model.recordingScope.summary)
-        .font(.callout)
-        .foregroundStyle(Color.studioDetail)
     }
     .alert("开启「记录所有可读取内容」？", isPresented: $confirmingAllReadable) {
       Button("取消", role: .cancel) {}
-      Button("确认开启") { model.setRecordingScope(.allReadable) }
+      Button("记录所有可读取内容") { model.setRecordingScope(.allReadable) }
     } message: {
       Text("开启后，密码管理器、验证码工具等应用标记为私密或临时的内容也可能留在剪贴板历史中。手动忽略的应用、暂停记录、保留时间和清空仍会按你的设置执行。")
     }
@@ -221,7 +217,7 @@ struct ClipboardBehavior: View {
     Group {
       VStack(alignment: .leading, spacing: 6) {
       HStack {
-        Text(model.historyStorage.enabled ? "普通记录保留时间" : "自动清理普通记录").fontWeight(.medium)
+        Text("普通记录保留时间").fontWeight(.medium)
         Spacer()
         Button {
           draft = draft == .unlimited ? HistoryLifetime(rawValue: lastDays) ?? .month : .unlimited
@@ -236,11 +232,9 @@ struct ClipboardBehavior: View {
         index: Binding(get: { draft.rawValue }, set: { if let value = HistoryLifetime(rawValue: $0) { draft = value } }),
         readout: true, marks: HistoryLifetime.marks, valueLabel: draft.label,
         onCommit: finishAdjustment).disabled(blocked)
-      HStack {
-        Text(model.historyStorage.enabled ? "固定记录不过期" : "退出时清空记录，包括固定项")
-          .foregroundStyle(Color.studioDetail)
-          .help("最多 1 万条或 64 MiB，空间不足时会提前清理较早的普通记录。")
-      }
+      Text("固定记录不过期")
+        .foregroundStyle(Color.studioDetail)
+        .help("最多 1 万条或 64 MiB，空间不足时会提前清理较早的普通记录。")
       if blocked { Text("请先完成历史编辑、存档或恢复。").foregroundStyle(Color.studioDetail) }
       if model.history.nearCapacity {
         Label("历史空间快满了，较早的普通记录可能提前清理。", systemImage: "exclamationmark.circle")
@@ -249,7 +243,7 @@ struct ClipboardBehavior: View {
       }
     }.alert("缩短保留时间至" + draft.label + "？", isPresented: $confirmation) {
       Button("取消", role: .cancel) { draft = saved }
-      Button("确认缩短", role: .destructive) { commit() }
+      Button("缩短保留时间", role: .destructive) { commit() }
     } message: {
       Text("按复制时间计算，当前有 \(draft.affected(model.history.entries, now: .now)) 条普通记录将被移除。到期记录无法恢复，固定记录保留。")
     }
@@ -272,7 +266,7 @@ struct RecordingControl: View {
           .font(.callout).foregroundStyle(Color.studioDetail)
       }
       Button("恢复记录") { model.setRecording(true) }
-        .buttonStyle(PanelAction(primary: true))
+        .buttonStyle(PanelAction())
         .disabled(model.historyStorage.locked || model.historyStorage.restoring)
     }
   }

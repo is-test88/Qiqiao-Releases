@@ -30,7 +30,7 @@ private func window(_ pid: pid_t, _ bounds: CGRect? = frame) -> Target {
   #expect(rows.map(\.placement) == [.onScreen, .offScreen, .unknown, .unknown, .unknown])
   #expect(rows[0].surfaces.map(\.number) == [8, 2])
   #expect(rows[0].detail == "2 个可见窗口")
-  #expect(rows[1].detail == "仅屏外 · 2 个窗口")
+  #expect(rows[1].detail == "2 个窗口均在屏外")
   #expect(rows.dropFirst().allSatisfy { $0.surfaces.isEmpty })
   #expect(rows.dropFirst(2).allSatisfy { $0.detail.contains("未知") })
   let cleared = DesktopSnapshot(entries: []).annotate(rows)

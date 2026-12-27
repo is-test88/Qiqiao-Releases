@@ -101,7 +101,7 @@ extension Model {
 extension ShelfTextPayload {
   @MainActor func publish(to board: NSPasteboard, original: Int) throws -> Int {
     let item = NSPasteboardItem()
-    if let rtf, !item.setData(rtf, forType: .rtf) { throw CocoaError(.fileWriteUnknown) }
+    if let rtf, !Clip.put(rtf, as: .rtf, on: item) { throw CocoaError(.fileWriteUnknown) }
     guard item.setString(text, forType: .string) else { throw CocoaError(.fileWriteUnknown) }
     try Task.checkCancellation()
     guard board.changeCount == original else { throw ShelfIntakeError.changed }

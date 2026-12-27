@@ -248,14 +248,21 @@ import Testing
   #expect(mark.ink == .arrow && mark.points == [CGPoint(x: 0.1, y: 0.1), CGPoint(x: 0.5, y: 0.5)])
   try click(.scroll)
   #expect(output == nil && view.marks == [mark] && view.scrollNotice != nil)
+  #expect(throws: ShotError.changed) { try ShotSelection().transfer(view, action: .scroll) }
   try click(.undo)
   #expect(view.marks.isEmpty && view.scrollNotice == nil)
+  let afterUndo = ShotSelection()
+  try afterUndo.transfer(view, action: .scroll)
+  #expect(!afterUndo.history.hasInkHistory && !afterUndo.history.canRedo)
   try click(.redo)
   view.keyDown(with: try toolKey(1, "s"))
   #expect(view.marks == [mark] && output == nil)
   let proceed = try #require(view.subviews.compactMap { $0 as? NSButton }.first { $0.title.contains("开始长截图") })
   proceed.performClick(nil)
   #expect(output == .scroll && view.marks.isEmpty)
+  let afterConfirming = ShotSelection()
+  try afterConfirming.transfer(view, action: .scroll)
+  #expect(!afterConfirming.history.hasInkHistory && !afterConfirming.history.canUndo)
   try click(.number)
   view.keyDown(with: try toolKey(14, "e", flags: .command))
   #expect(output == .annotate && view.tool == .number)
@@ -448,10 +455,15 @@ import Testing
   func makeCanvas(leftDark: Bool) throws -> CGContext {
     let context = try #require(CGContext(data: nil, width: 840, height: 560, bitsPerComponent: 8,
       bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-    for x in 0..<840 {
-      let gray: CGFloat = leftDark && x < 420 ? (x.isMultiple(of: 2) ? 0.4 : 0) : 1
-      context.setFillColor(gray: gray, alpha: 1)
-      context.fill(CGRect(x: x, y: 0, width: 1, height: 560))
+    context.setFillColor(gray: 1, alpha: 1)
+    context.fill(bounds)
+    // The border now supplies the replacement color. Keep the entire public
+    // perimeter identical and vary only pixels inside the drag below.
+    if leftDark {
+      for x in 170..<420 {
+        context.setFillColor(gray: x.isMultiple(of: 2) ? 0.4 : 0, alpha: 1)
+        context.fill(CGRect(x: x, y: 180, width: 1, height: 180))
+      }
     }
     return context
   }
@@ -499,6 +511,7 @@ import Testing
         let sampleA = try #require(bitmap.colorAt(x: x1, y: y1))
         let sampleB = try #require(bitmap.colorAt(x: x2, y: y2))
         #expect(sampleA.alphaComponent == 1 && sampleB.alphaComponent == 1)
+        #expect(sampleA.redComponent > 0.87)
         #expect(abs(sampleA.redComponent - sampleB.redComponent) < 0.01)
         seen.insert(Int((sampleA.redComponent * 255).rounded()))
       }
@@ -520,6 +533,9 @@ import Testing
   let darkExport = try #require(Flatten.image(crop, marks: view.marks))
   let whiteExport = try #require(Flatten.image(whiteCrop, marks: view.marks))
   try check(NSBitmapImageRep(cgImage: darkExport), offset: 140)
+  let darkBytes = try #require(darkExport.dataProvider?.data) as Data
+  let whiteBytes = try #require(whiteExport.dataProvider?.data) as Data
+  #expect(darkBytes == whiteBytes)
   let darkRep = NSBitmapImageRep(cgImage: darkExport)
   let whiteRep = NSBitmapImageRep(cgImage: whiteExport)
   for y in 200..<340 {
@@ -751,8 +767,15 @@ import Testing
   for i in order {
     try #require(board.string(forType: .string) == clips[i].title)
     try #require(progress.active && paste != nil)
+    let step = model.queue.completed.count
     paste?()
-    try await Task.sleep(for: .milliseconds(240))
+    // The 85 ms debounce begins when the scheduled MainActor task can start.
+    // Wait for its acknowledgement, even while other AppKit tests are rendering.
+    let deadline = ContinuousClock.now + .seconds(3)
+    while model.queue.completed.count == step, progress.active, ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(15))
+    }
+    try #require(model.queue.completed.count == step + 1)
   }
   #expect(model.queue.ids.isEmpty && model.queue.completed == order.map { clips[$0].id })
   #expect(!progress.active && paste == nil)
@@ -779,7 +802,10 @@ import Testing
   paste?()
   board.clearContents()
   board.setString("external", forType: .string)
-  try await Task.sleep(for: .milliseconds(240))
+  let deadline = ContinuousClock.now + .seconds(3)
+  while progress.active, ContinuousClock.now < deadline {
+    try await Task.sleep(for: .milliseconds(15))
+  }
   #expect(!progress.active && board.string(forType: .string) == "external")
   #expect(model.queue.ids == [clips[0].id, clips[1].id])
 }

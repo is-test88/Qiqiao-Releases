@@ -75,7 +75,9 @@ struct BoardEditor: View {
       HStack {
         Text(draft.board == nil ? "新建收藏板" : "编辑收藏板").font(.headline)
         Spacer()
-        Text(model.historyStorage.enabled ? "随剪贴板历史加密保存" : "仅本次使用 · 可在剪贴板页恢复自动保存").font(.caption)
+        Text(model.historyStorage.enabled ? "随剪贴板历史加密保存" : "退出时清空")
+          .font(.caption).foregroundStyle(Color.studioDetail)
+          .help(model.historyStorage.enabled ? "加密保存在这台 Mac 上" : "可在剪贴板设置中恢复自动保存")
       }
       HStack {
         Image(systemName: "folder.fill").foregroundStyle(draft.tint.color)
@@ -87,11 +89,10 @@ struct BoardEditor: View {
           Button {
             draft.tint = color
           } label: {
-            Circle().fill(color.color.gradient).frame(width: 24, height: 24)
+            Circle().fill(color.color).frame(width: 24, height: 24)
               .overlay {
                 if draft.tint == color { Image(systemName: "checkmark").bold().foregroundStyle(.white) }
               }
-              .shadow(color: color.color.opacity(0.3), radius: 2, y: 2)
           }.buttonStyle(.plain).accessibilityLabel(color.rawValue).accessibilityAddTraits(
             draft.tint == color ? .isSelected : [])
         }
@@ -105,7 +106,7 @@ struct BoardEditor: View {
       }
       HStack {
         if let board = draft.board {
-          Button("删除板") { deleting = true }
+          Button("删除收藏板…") { deleting = true }
             .confirmationDialog(
               "删除「\(board.name)」？其中的内容会保留在全部收藏。", isPresented: $deleting, titleVisibility: .visible
             ) {
@@ -120,7 +121,7 @@ struct BoardEditor: View {
         Text(error).font(.caption)
         Spacer()
         Button("取消", action: cancel)
-        Button(draft.item == nil ? "保存" : "新建并收藏", action: save).buttonStyle(
+        Button(draft.item == nil ? "保存收藏板" : "新建并收藏", action: save).buttonStyle(
           ClayButton(primary: true))
       }
     }.frame(width: 500).onAppear { typing = true }
@@ -135,17 +136,16 @@ struct BoardMenu: View {
     let boards = model.history.boards
     let current = boards.first { $0.id == criteria.boardID }
     Menu {
-      Menu(quickNumbers ? "⌘1–9 · 快速粘贴" : "⌘1–9 · 切换收藏板") {
+      Menu(quickNumbers ? "⌘1–9 快速粘贴" : "⌘1–9 切换收藏板") {
         Picker("⌘1–9 的用途", selection: $quickNumbers) {
           Text("切换收藏板（默认）").tag(false)
           Text("按结果顺序快速粘贴").tag(true)
         }.pickerStyle(.inline)
-        Divider()
-        Text("快速粘贴按当前结果的前 9 项编号")
-        Text("有目标时粘贴，没有目标时复制")
-        Text("⇧⌘1–9 使用纯文本")
-        Divider()
-        Text("⌘← / ⌘→ 切换收藏板 · ⌘0 全部历史")
+        if quickNumbers {
+          Divider()
+          Text("没有粘贴目标时，仅复制")
+          Text("⇧⌘1–9 使用纯文本")
+        }
       }
       Divider()
       Button("全部历史    ⌘0") {
@@ -183,12 +183,7 @@ struct BoardMenu: View {
         Text(current?.name ?? (criteria.pinned ? "全部收藏" : "收藏板")).lineLimit(1).truncationMode(.tail)
       }
     }.clayMenu().frame(maxWidth: 117)
-      .overlay(alignment: .bottom) {
-        if let current {
-          Capsule().fill(current.tint.color).frame(width: 38, height: 3).padding(.bottom, 1)
-            .allowsHitTesting(false)
-        }
-      }.help((current?.name ?? "选择或新建收藏板") + (quickNumbers ? " · ⌘1–9 快速粘贴" : " · ⌘1–9 切换收藏板"))
+      .help((current?.name ?? "选择或新建收藏板") + (quickNumbers ? "\n⌘1–9 快速粘贴前 9 条记录" : "\n⌘1–9 切换收藏板"))
       .accessibilityHint("可选择收藏板，或设置 Command 1 至 9 的用途")
   }
 }

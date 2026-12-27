@@ -4,16 +4,18 @@ import AppKit
   enum Result { case copied, changed, failed }
   private let board: NSPasteboard
   let original: Int
-  init(_ board: NSPasteboard) {
+  init(_ board: NSPasteboard, original: Int? = nil) {
     self.board = board
-    original = board.changeCount
+    self.original = original ?? board.changeCount
   }
 
-  func commit(_ png: Data) -> Result {
+  func commit(_ png: Data, didWrite: ((Int) -> Void)? = nil) -> Result {
     guard !png.isEmpty, !Task.isCancelled else { return .failed }
     guard board.changeCount == original else { return .changed }
     let version = board.clearContents()
-    guard board.setData(png, forType: .png) else { return .failed }
-    return board.changeCount == version ? .copied : .changed
+    guard Clip.put(png, as: .png, on: board) else { return .failed }
+    guard board.changeCount == version else { return .changed }
+    didWrite?(version)
+    return .copied
   }
 }

@@ -12,26 +12,27 @@ actor ClipSearch {
         || overflow.contains(where: { $0.contains(needle) }) || matchesSheet(needle)
     }
     private func matchesSheet(_ needle: UnsafeRawBufferPointer) -> Bool {
-      guard let sheet, !needle.isEmpty else { return false }
-      var tail = Data()
-      for i in sheet.ranges.indices {
-        guard !Task.isCancelled, let data = sheet.block(i) else { return false }
-        let value: Data
-        if let uppercase = LongField.gridNeedsLowercasing(data) {
-          value = uppercase ? LongField.lowercaseASCII(data) : data
-        } else if let folded = LongField.normalized(data, file: false) {
-          value = folded
-        } else { return false }
-        if ClipSearch.contains(value, needle) { return true }
-        if needle.count > 1 {
-          let span = needle.count - 1
-          tail.append(value.prefix(span))
-          if ClipSearch.contains(tail, needle) { return true }
-          tail = Data((value.count < span ? tail : value).suffix(span))
-        }
+      guard let sheet else { return false }
+      return ClipSearch.matches(needle, blocks: sheet.ranges.count) { index in
+        sheet.block(index).flatMap(LongField.foldBlock)
       }
-      return false
     }
+  }
+  // A match can span more than two blocks when the query is very long.
+  private static func matches(_ needle: UnsafeRawBufferPointer, blocks: Int, load: (Int) -> Data?) -> Bool {
+    guard !needle.isEmpty else { return false }
+    var tail = Data()
+    for i in 0..<blocks {
+      guard !Task.isCancelled, let value = load(i) else { return false }
+      if contains(value, needle) { return true }
+      if needle.count > 1 {
+        let span = needle.count - 1
+        tail.append(value.prefix(span))
+        if contains(tail, needle) { return true }
+        tail = Data((value.count < span ? tail : value).suffix(span))
+      }
+    }
+    return false
   }
   // Keep the original Data by reference. A small signature can only reject misses.
   // Every possible hit is verified against the same folded bytes as a short field.
@@ -44,6 +45,13 @@ actor ClipSearch {
     let edges: Data
     let packed: Data?
     let byteCount: Int
+    private struct Block {
+      let range: Range<Int>
+      let direct: Bool
+      let packed: Data?
+      let byteCount: Int
+    }
+    private var blocks: [Block] = []
     static func pack(_ bytes: Data, limit: Int) -> Data? {
       guard limit >= 64 else { return nil }
       var output = Data(count: limit)
@@ -55,9 +63,10 @@ actor ClipSearch {
         }
       }
       guard count > 0 else { return nil }
-      return Data(output.prefix(count))
+      // Retaining a Data slice also retains the entire compression buffer.
+      return output.withUnsafeBytes { Data($0.prefix(count)) }
     }
-    func unpack(_ compressed: Data) -> Data? {
+    static func unpack(_ compressed: Data, byteCount: Int) -> Data? {
       var result = Data(count: byteCount)
       let count = result.withUnsafeMutableBytes { (dest: UnsafeMutableRawBufferPointer) in
         compressed.withUnsafeBytes { (src: UnsafeRawBufferPointer) in
@@ -79,6 +88,31 @@ actor ClipSearch {
       }
       return copy
     }
+    // Only fields proved to need ASCII case folding reach this path. Fold
+    // overlapping windows so a middle or negative match in a large spreadsheet
+    // does not allocate a second copy of the entire pasteboard payload.
+    static func containsLowercased(_ data: Data, _ needle: UnsafeRawBufferPointer) -> Bool {
+      guard !needle.isEmpty, needle.count <= data.count, let key = needle.baseAddress else { return false }
+      let capacity = min(data.count, max(64 * 1024, needle.count * 2))
+      return data.withUnsafeBytes { (source: UnsafeRawBufferPointer) in
+        withUnsafeTemporaryAllocation(of: UInt8.self, capacity: capacity) { scratch in
+          guard let bytes = scratch.baseAddress, let base = source.bindMemory(to: UInt8.self).baseAddress else { return false }
+          var start = 0
+          while !Task.isCancelled {
+            let length = min(capacity, source.count - start)
+            let row = base + start
+            for i in 0..<length {
+              let byte = row[i]
+              bytes[i] = byte &- 65 <= 25 ? byte &+ 32 : byte
+            }
+            if memmem(bytes, length, key, needle.count) != nil { return true }
+            if start + length == source.count { break }
+            start += length - needle.count + 1
+          }
+          return false
+        }
+      }
+    }
     static func normalized(_ data: Data, file: Bool) -> Data? {
       guard var text = String(data: data, encoding: .utf8) else { return nil }
       if file, let decoded = text.removingPercentEncoding, decoded != text {
@@ -86,13 +120,38 @@ actor ClipSearch {
       }
       return Data(ClipSearch.fold(text).utf8)
     }
+    static func foldBlock(_ bytes: Data) -> Data? {
+      if let upper = gridNeedsLowercasing(bytes) { return upper ? lowercaseASCII(bytes) : bytes }
+      return normalized(bytes, file: false)
+    }
+    // A single accented cell used to send an entire 16 MiB table through
+    // Unicode conversion at once. Split only at cell breaks or inside ASCII
+    // or Han runs, never between a base and a combining mark. Keep the old
+    // whole-field path if no such boundary is available.
+    private static func sections(_ data: Data) -> [Block]? {
+      var start = data.startIndex
+      var result = [Block]()
+      while start < data.endIndex {
+        guard let boundary = data.withUnsafeBytes({
+          ClipPayload.blockEnd($0, start: start - data.startIndex)
+        }) else { return nil }
+        let end = data.startIndex + boundary
+        let range = start..<end
+        guard !Task.isCancelled, let folded = foldBlock(data[range]) else { return nil }
+        let direct = folded == data[range]
+        let packed = direct || folded.isEmpty ? nil : pack(folded, limit: range.count / 8)
+        result.append(Block(range: range, direct: direct, packed: packed, byteCount: folded.count))
+        start = end
+      }
+      return result
+    }
     static func hash(_ p: UnsafeRawBufferPointer, _ i: Int) -> Int {
       let value = (Int(p[i]) << 16) | (Int(p[i + 1]) << 8) | Int(p[i + 2])
       return Int((UInt32(value) &* 2_654_435_761) >> 20)
     }
     // Product codes among Chinese cells are common. In this restricted UTF-8
     // range zh_CN folding changes only A-Z. Any other scalar (including combining
-    // marks and full-width forms) needs the full Unicode path for the entire field.
+    // marks and full-width forms) needs the Unicode path for that block.
     static func gridNeedsLowercasing(_ data: Data) -> Bool? {
       data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> Bool? in
         var found = false
@@ -103,10 +162,7 @@ actor ClipSearch {
             if first &- 65 <= 25 { found = true }
             i += 1
           } else {
-            // U+4E00 ... U+9FFF, including both continuation-byte checks.
-            guard (0xe4...0xe9).contains(first), i + 2 < bytes.count,
-              bytes[i + 1] & 0xc0 == 0x80, bytes[i + 2] & 0xc0 == 0x80,
-              first != 0xe4 || bytes[i + 1] >= 0xb8 else { return nil }
+            guard i + 2 < bytes.count, ClipPayload.isHan(first, bytes[i + 1], bytes[i + 2]) else { return nil }
             i += 3
           }
         }
@@ -127,7 +183,19 @@ actor ClipSearch {
         edges = uppercase ? Self.lowercaseASCII(ends) : ends
         return
       }
-      guard let bytes = Self.normalized(data, file: file) else { return nil }
+      if !file, data.count >= 256 * 1024, let sections = Self.sections(data) {
+        self.data = data
+        self.file = file
+        blocks = sections
+        byteCount = sections.reduce(0) { $0 + $1.byteCount }
+        direct = false
+        asciiOnlyChange = false
+        packed = nil
+        signature = []
+        edges = Data()
+        return
+      }
+      guard !Task.isCancelled, let bytes = Self.normalized(data, file: file) else { return nil }
       self.data = data
       self.file = file
       direct = bytes == data
@@ -159,6 +227,14 @@ actor ClipSearch {
     }
     func contains(_ needle: UnsafeRawBufferPointer) -> Bool {
       guard !Task.isCancelled, needle.count <= byteCount else { return false }
+      if !blocks.isEmpty {
+        return ClipSearch.matches(needle, blocks: blocks.count) { i in
+          let block = blocks[i]
+          if block.direct { return data[block.range] }
+          if let packed = block.packed, let bytes = Self.unpack(packed, byteCount: block.byteCount) { return bytes }
+          return Self.foldBlock(data[block.range])
+        }
+      }
       if !signature.isEmpty && needle.count >= 3 {
         for i in 0..<min(needle.count - 2, 32) {
           let h = Self.hash(needle, i)
@@ -179,8 +255,8 @@ actor ClipSearch {
         if hit { return true }
       }
       if direct { return ClipSearch.contains(data, needle) }
-      if asciiOnlyChange { return ClipSearch.contains(Self.lowercaseASCII(data), needle) }
-      if let packed, let bytes = unpack(packed) { return ClipSearch.contains(bytes, needle) }
+      if asciiOnlyChange { return Self.containsLowercased(data, needle) }
+      if let packed, let bytes = Self.unpack(packed, byteCount: byteCount) { return ClipSearch.contains(bytes, needle) }
       guard let bytes = Self.normalized(data, file: file) else { return false }
       return ClipSearch.contains(bytes, needle)
     }
@@ -233,7 +309,7 @@ actor ClipSearch {
         // including OCR and names, but never carry pin order or filter results.
         if let i = oldPosition(clip.id, near: position), entries[i].title == clip.title,
           entries[i].source == clip.source, entries[i].nickname == clip.nickname,
-          entries[i].parts == clip.parts, !checkText || texts[clip.id] == imageTexts[clip.id] {
+          entries[i].contentKey == clip.contentKey, !checkText || texts[clip.id] == imageTexts[clip.id] {
           kept.append(rows[i])
         } else {
           kept.append(nil)
@@ -345,7 +421,7 @@ actor ClipSearch {
     // A short text-only record often contains its entire title as its only
     // payload. Fold its bytes in place when they consist solely of ASCII and
     // basic Han. All other records still pass through Unicode normalization.
-    if imageText == nil, clip.nickname == nil, clip.parts.count == 1,
+    if imageText == nil, clip.nickname == nil, clip.compactText == nil, clip.parts.count == 1,
       let part = clip.parts.first, part.count == 1,
       let body = part[NSPasteboard.PasteboardType.string.rawValue], body.count <= 4096,
       body.elementsEqual(clip.title.utf8)
@@ -371,7 +447,7 @@ actor ClipSearch {
     }
     var available = 4096
     var overflow = [LongField]()
-    for part in clip.parts {
+    for part in (clip.compactText == nil ? clip.parts : []) {
       for type in [NSPasteboard.PasteboardType.string, .URL, .fileURL] {
         guard let data = part[type.rawValue] else { continue }
         guard data.count <= available else {
@@ -400,7 +476,8 @@ actor ClipSearch {
         if let spelling = forms.words(field) { search.append(spelling) }
       }
     }
-    return Document(bytes: search, overflow: literal?.overflow ?? overflow, sheet: literal?.sheet ?? clip.sheetBlocks)
+    return Document(bytes: search, overflow: literal?.overflow ?? overflow,
+                    sheet: literal?.sheet ?? clip.compactText ?? clip.sheetBlocks)
   }
   // All callers for a given history generation join one build. A newer generation
   // cancels its predecessor; only a complete, current snapshot can be published.

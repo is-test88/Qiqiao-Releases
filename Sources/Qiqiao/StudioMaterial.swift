@@ -44,7 +44,6 @@ struct StudioGlass: View {
   @Environment(\.accessibilityReduceTransparency) private var reduced
   @Environment(\.colorSchemeContrast) private var contrast
   @Environment(\.colorScheme) private var scheme
-  @Environment(\.displayScale) private var scale
 
   private var opaque: Bool {
     #if PREVIEW_FIXTURES
@@ -62,16 +61,14 @@ struct StudioGlass: View {
       } else {
         SidebarMaterial()
           .overlay(Color.studioRail.opacity(dark ? 0.22 : 0.56))
-          .overlay(LinearGradient(colors: [.white.opacity(dark ? 0.045 : 0.24), .clear],
-            startPoint: .topLeading, endPoint: .center))
       }
     case .selection:
       let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
       shape.fill(Color.studioPanel)
         .overlay(shape.fill(Color.foldOrange.opacity(dark ? 0.19 : 0.095)))
-        .overlay(shape.strokeBorder(Color.studioAccent.opacity(opaque ? 1 : 0.19), lineWidth: 1))
-        .overlay(alignment: .topTrailing) { FoldMark() }
-        .clipShape(shape)
+        .overlay {
+          if contrast == .increased { shape.strokeBorder(Color.studioAccent, lineWidth: 1) }
+        }
     case .panel(let radius):
       let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
       if opaque {
@@ -79,18 +76,10 @@ struct StudioGlass: View {
       } else {
         MenuBarMaterial().clipShape(shape)
           .overlay(shape.fill(Color.studioPanel.opacity(dark ? 0.10 : 0.14)))
-          .overlay(rim(shape))
       }
     }
   }
 
-  private func rim(_ shape: RoundedRectangle) -> some View {
-    let dark = scheme == .dark
-    return shape.strokeBorder(LinearGradient(
-      colors: [.white.opacity(dark ? 0.22 : 0.92), .white.opacity(dark ? 0.06 : 0.22),
-               .black.opacity(dark ? 0.20 : 0.10)], startPoint: .top, endPoint: .bottom),
-      lineWidth: 1 / max(scale, 1))
-  }
 }
 
 extension View {
@@ -231,6 +220,9 @@ private struct HoverHint: View {
       do { try await Task.sleep(for: .milliseconds(550)) } catch { return }
       guard !Task.isCancelled, NSEvent.pressedMouseButtons == 0 else { return }
       shown = target
+      // A stationary pointer must not cover neighboring controls indefinitely.
+      do { try await Task.sleep(for: .seconds(4)) } catch { return }
+      if !Task.isCancelled { shown = nil }
     }.overlay {
       if shown == target, CGRect(origin: .zero, size: size).intersects(target.button) {
         let width = min(max(0, size.width - 12), ceil((target.text as NSString).size(

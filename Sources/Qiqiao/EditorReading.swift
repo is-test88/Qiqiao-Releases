@@ -19,10 +19,7 @@ import SwiftUI
     task = Task {
       do {
         let output = try await ReadingWorker.run {
-          guard let flat = Flatten.image(source, marks: marks) else {
-            throw CocoaError(.fileReadTooLarge)
-          }
-          return try ClipImageReader.Inspection.text.perform(flat).reading.text
+          try ClipImageReader.Inspection.text.perform(source, marks: marks).reading.text
         }
         guard !Task.isCancelled else { return }
         text = output

@@ -28,6 +28,89 @@ private struct ImageFixture {
   func clean() { try? FileManager.default.removeItem(at: dir) }
 }
 
+@Test @MainActor func shelfImageLabelsFollowContentWithoutExposingScratchNames() async throws {
+  let fixture = try ImageFixture()
+  defer { fixture.clean() }
+  let bytes = try Data(contentsOf: fixture.file)
+  let pasted = try ShelfAccess.materialize(.png(bytes))
+  let files = [fixture.file, pasted.url]
+  let shelf = Shelf(urls: files, accesses: [pasted.url: pasted.access])
+  let job = ShelfImageJob()
+  job.begin(files, shelf: shelf, output: .pdf)
+  let title = job.displayName(for: pasted.url)
+  #expect(!title.isEmpty && !title.contains(pasted.url.lastPathComponent))
+  #expect(job.locationHint(for: pasted.url) == title)
+  #expect(job.locationHint(for: fixture.file) == fixture.file.path)
+  job.move(pasted.url, by: -1)
+  #expect(job.inputs == [pasted.url, fixture.file])
+  #expect(job.displayName(for: pasted.url) == title)
+  let message = job.displayMessage(for: .input(pasted.url.lastPathComponent))
+  #expect(message.contains(title) && !message.contains(pasted.url.lastPathComponent))
+  job.close()
+  job.begin(files, shelf: shelf)
+  job.start(fixture.dir)
+  await job.task?.value
+  let folder = try #require(job.result)
+  let output = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+  #expect(output == ["001-source.png", "002-\(title).png"])
+  let real = fixture.dir.appendingPathComponent(pasted.url.lastPathComponent)
+  #expect(ShelfFileNames([real]).title(real) == real.lastPathComponent)
+  job.close()
+  job.begin([fixture.file], shelf: shelf)
+  #expect(job.displayName(for: fixture.file) == fixture.file.lastPathComponent)
+}
+
+@Test @MainActor func shelfUsesContentLabelsForOwnedFilesOnly() async throws {
+  let fixture = try ImageFixture()
+  defer { fixture.clean() }
+  let bytes = try Data(contentsOf: fixture.file)
+  var shelf = try await Model.temporaryShot(bytes)
+  let shot = try #require(shelf.urls.first)
+  let link = try #require(URL(string: "https://example.org/notes?draft=yes"))
+  let text = try ShelfAccess.materialize(.text("会议记录"))
+  let site = try ShelfAccess.materialize(.link(link))
+  let paste = try ShelfAccess.materialize(.png(bytes))
+  for item in [text, site, paste] {
+    shelf.urls.append(item.url)
+    shelf.accesses[item.url] = item.access
+  }
+  let original = fixture.dir.appendingPathComponent(shot.lastPathComponent)
+  shelf.urls.append(original)
+  let names = ShelfFileNames(shelf.urls, accesses: shelf.accesses)
+  let titles = shelf.urls.map { names.rowTitle($0, content: shelf.accesses[$0]?.content) }
+  #expect(titles == ["截图 1", "会议记录", "example.org", "图片 4", original.lastPathComponent])
+  #expect(shelf.urls.map(names.title) == ["截图 1", "文字 2", "链接 3", "图片 4", original.lastPathComponent])
+  #expect(names.hint(shot) == "截图 1" && names.stem(shot) == "截图 1")
+  #expect(names.hint(original) == original.path)
+  let job = ShelfImageJob()
+  job.begin([shot, original], shelf: shelf)
+  let ambiguous = ShelfImages.Failure.input(shot.lastPathComponent)
+  #expect(job.displayMessage(for: ambiguous) == ambiguous.rowMessage)
+}
+
+@MainActor @Test func explicitShelfConversionChecksBytesEvenWhenTheExtensionIsMisleading() async throws {
+  let fixture = try ImageFixture()
+  defer { fixture.clean() }
+  let file = fixture.dir.appendingPathComponent("照片.txt")
+  try FileManager.default.copyItem(at: fixture.file, to: file)
+  let model = Model()
+  model.select(.shelf)
+  model.shelf = Shelf(urls: [file])
+  let request = ShelfMenuRequest(model: model, origin: model.deck.selected, selection: [file])
+  #expect(!ShelfBrowser.imageBatch(request.files) && request.canTryImages(in: model.shelf))
+  request.export(in: model, pending: false)
+  model.imageJob.start(fixture.dir)
+  await model.imageJob.task?.value
+  let result = try #require(model.imageJob.result)
+  let image = try await ImageTools.load(result.appendingPathComponent("001-照片.png"))
+  #expect(image.width == fixture.image.width && image.height == fixture.image.height)
+  model.imageJob.close()
+  let text = try ShelfAccess.materialize(.text("plain"))
+  model.shelf = Shelf(urls: [text.url], accesses: [text.url: text.access])
+  let typed = ShelfMenuRequest(model: model, origin: model.deck.selected, selection: [text.url])
+  #expect(!typed.canTryImages(in: model.shelf))
+}
+
 @Test func shelfAlphaQualityAndSize() async throws {
   let f = try ImageFixture()
   defer { f.clean() }

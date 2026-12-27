@@ -18,7 +18,7 @@ struct ClipMCPView: View {
         ClipMCPSelection(model: model, flow: flow, close: close)
       }
     }
-    .frame(maxWidth: 650, maxHeight: 180)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
     .font(.system(size: 12)).foregroundStyle(Color.ink).buttonStyle(ClayButton())
     .onExitCommand {
       if let request = flow.request { flow.answer(request.id, allow: false) } else { close() }
@@ -46,7 +46,7 @@ struct ClipMCPView: View {
       Label(flow.connected ? "本机客户端已连接" : "等待本机客户端连接", systemImage: "link")
         .font(.headline).accessibilityAddTraits(.isHeader)
       Spacer()
-      Text("返回后保持连接 · 最长 10 分钟").font(.caption)
+      Text("返回后保持连接，最长 10 分钟").font(.caption)
       disconnect
     }
     ClayScroll {
@@ -91,7 +91,7 @@ struct ClipMCPView: View {
           Text("没有匹配的记录。允许后只返回空结果。")
         }
         ForEach(request.texts.indices, id: \.self) { index in
-          Text("将发送的原文 · \(index + 1) / \(request.texts.count)").font(.caption.bold())
+          Text("将发送的第 \(index + 1) 条原文").font(.caption.bold())
             .accessibilityAddTraits(.isHeader)
           Text(verbatim: request.texts[index]).fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading).padding(8).bed(10)
@@ -99,7 +99,7 @@ struct ClipMCPView: View {
       }.frame(maxWidth: .infinity, alignment: .leading).padding(4)
     }
     HStack {
-      Text("共 \(request.texts.count) 条 · 滚动核对全文，发送后无法收回。")
+      Text("共 \(request.texts.count) 条。请核对全文，发送后无法收回。")
       Spacer()
       Button("拒绝") { flow.answer(request.id, allow: false) }
         .buttonStyle(ClayButton(primary: true)).help("拒绝本次查询（Esc）")
@@ -138,7 +138,7 @@ private struct ClipMCPSelection: View {
     VStack(spacing: 7) {
       HStack(spacing: 8) {
         Button(action: close) { Label("返回", systemImage: "chevron.left") }
-        Label("本机 MCP · 未连接", systemImage: "link").font(.headline)
+        Label("本机 MCP 未连接", systemImage: "link").font(.headline)
           .accessibilityAddTraits(.isHeader)
         Spacer()
         scope

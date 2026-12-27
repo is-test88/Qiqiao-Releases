@@ -3,6 +3,24 @@ import Testing
 
 @testable import Qiqiao
 
+@Test func pinZoomUsesTheViewportAfterBothRailsAppear() {
+  let available = CGSize(width: 640, height: 412)
+  let size = CGSize(width: 917, height: 824)
+  let rails = ScrollRails([.horizontal, .vertical], available: available, extent: size)
+  #expect(rails.viewport == CGSize(width: 626, height: 398))
+  for width: CGFloat in [458.5, 459] {
+    let before = CGRect(x: -90, y: 0, width: 640, height: 412)
+    #expect(rails.zoomOrigin(from: CGSize(width: width, height: 412), visible: before, to: size)
+      == CGPoint(x: 145.5, y: 213))
+  }
+  let panned = CGRect(x: 291, y: 426, width: 626, height: 398)
+  #expect(rails.zoomOrigin(from: size, visible: panned, to: CGSize(width: 1834, height: 1648))
+    == CGPoint(x: 895, y: 1051))
+  #expect(rails.zoomOrigin(from: size, visible: panned, to: size) == nil)
+  let fit = ScrollRails([.horizontal, .vertical], available: available, extent: available)
+  #expect(fit.zoomOrigin(from: size, visible: panned, to: available) == nil)
+}
+
 @Test func scrollThumbGeometry() {
   for length: CGFloat in [0, 15, 90, 440] {
     for offset: CGFloat in [-42, 0, 330, 900, 1000] {

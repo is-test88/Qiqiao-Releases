@@ -4,6 +4,7 @@ import argparse
 from release_signing import sign, verify_signature
 from contextlib import contextmanager
 import errno
+import os
 import plistlib
 import re
 import shutil
@@ -75,6 +76,9 @@ def generate(work, settings):
     settings.update(ALWAYS_SEARCH_USER_PATHS="NO", SUPPORTED_PLATFORMS="macosx", SWIFT_VERSION="6.0", MACOSX_DEPLOYMENT_TARGET="15.0",
                     SWIFT_ACTIVE_COMPILATION_CONDITIONS="", SWIFT_OPTIMIZATION_LEVEL="-O", SWIFT_COMPILATION_MODE="wholemodule",
                     DEBUG_INFORMATION_FORMAT="dwarf-with-dsym", ONLY_ACTIVE_ARCH="NO",
+                    # A plain build keeps the linker's absolute object paths unless
+                    # Xcode performs the same debug stripping as an archive.
+                    DEPLOYMENT_POSTPROCESSING="YES", STRIP_INSTALLED_PRODUCT="YES", STRIP_STYLE="debugging",
                     ENABLE_HARDENED_RUNTIME="YES", ENABLE_APP_SANDBOX="NO",
                     CODE_SIGN_ENTITLEMENTS="", CODE_SIGN_STYLE="Manual",
                     CODE_SIGN_INJECT_BASE_ENTITLEMENTS="NO", PRODUCT_NAME="七巧",
@@ -124,6 +128,10 @@ def main():
     args = parser.parse_args()
     dest = args.output.absolute()
     dest.mkdir(parents=True, exist_ok=False)
+    if not args.local:
+        # Only this distribution build process creates a shared .app. Keep
+        # the parent directory private if its caller requested that.
+        os.umask(0o022)
     verify = runpy.run_path(str(ROOT / "scripts/verify-store.py"))
     run("python3", "-B", ROOT / "scripts/check-privacy.py", "--source-only")
     info = plistlib.loads((ROOT / "Store/Info.plist").read_bytes())

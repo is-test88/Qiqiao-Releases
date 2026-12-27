@@ -25,13 +25,28 @@ struct ShelfImages: Sendable {
     case multiple(String)
     case limit(String)
     case encoding(String)
-    case configuration, changed, sourceChanged
-    var message: String {
+    case configuration, changed, sourceChanged, heicUnavailable, heicLayout
+    var message: String { displayMessage { $0 } }
+
+    func displayMessage(naming name: (String) -> String?) -> String {
       switch self {
-      case .input(let file): "无法读取静态图片 · " + file
-      case .multiple(let file): "请移除动图或多页文件 · " + file
-      case .limit(let file): "超过 128 MiB 或 5000 万像素 · " + file
-      case .encoding(let file): "编码失败，请换一种格式 · " + file
+      case .input(let file), .multiple(let file): name(file).map { rowMessage + "「\($0)」" } ?? rowMessage
+      case .limit(let file): name(file).map { "「\($0)」" + rowMessage } ?? rowMessage
+      case .encoding(let file): name(file).map { "无法转换「\($0)」，请换一种格式" } ?? rowMessage
+      default: rowMessage
+      }
+    }
+
+    // A reading row already has a display name. Its backing file may be a
+    // private scratch copy, so derive the reason without touching that name.
+    var rowMessage: String {
+      switch self {
+      case .input: "无法读取静态图片"
+      case .multiple: "请移除动图或多页文件"
+      case .limit: "超过 128 MiB 或 5000 万像素"
+      case .encoding: "无法转换，请换一种格式"
+      case .heicUnavailable: "无法为大图准备 HEIC 编码，请检查临时空间或改用 JPEG"
+      case .heicLayout: "这张截图无法按当前尺寸转成 HEIC，请缩小尺寸或改用 JPEG"
       case .sourceChanged: "原图已变化，请返回重新选择"
       case .changed: "导出位置或内容已变化，请检查目标文件夹后重试"
       case .configuration: "请检查图片和尺寸设置"
@@ -51,6 +66,11 @@ struct ShelfImages: Sendable {
     else { throw Failure.input(name) }
     guard CGImageSourceGetCount(source) == 1 else { throw Failure.multiple(name) }
     guard width <= 50_000_000 / height else { throw Failure.limit(name) }
+    // Some partial PNGs pass both ImageIO status checks. Reject them
+    // before a metadata or color-space fallback can commit empty rows.
+    if type as String == UTType.png.identifier, try !ExportRasterAudit.readablePNG(.file(input)) {
+      throw Failure.input(name)
+    }
     let orientation = properties[kCGImagePropertyOrientation] as? Int ?? 1
     let size =
       (5...8).contains(orientation)
@@ -62,7 +82,27 @@ struct ShelfImages: Sendable {
     try pixels(ShelfImageInput(file))
   }
 
+  // A thumbnail decode can reduce a 16-bit original to 8 bits. Only for the
+  // upright flattened captures, use the shared clean full-depth raster path.
+  static func capturePixels(_ input: ShelfImageInput) throws -> CGImage {
+    let (source, size) = try inspect(input)
+    guard let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+      CGSize(width: image.width, height: image.height) == size,
+      let clean = Flatten.image(image, marks: []),
+      CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete
+    else { throw Failure.input(input.url.lastPathComponent) }
+    try input.verify()
+    return clean
+  }
+
   func pixels(_ input: ShelfImageInput) throws -> CGImage {
+    if format != .png, let edge, let image = try PNGStripThumbnail.image(input, edge: edge) {
+      return image
+    }
+    return try decodedPixels(input)
+  }
+
+  private func decodedPixels(_ input: ShelfImageInput) throws -> CGImage {
     let name = input.url.lastPathComponent
     let (source, size) = try Self.inspect(input)
     let longest = Int(max(size.width, size.height))
@@ -95,45 +135,67 @@ struct ShelfImages: Sendable {
     return flat
   }
 
-  private func render(_ file: ShelfImageInput) throws -> Data {
-    let flat = try pixels(file)
-    let name = file.url.lastPathComponent
-    let buffer = NSMutableData()
-    guard
-      let destination = CGImageDestinationCreateWithData(
-        buffer, format.type.identifier as CFString, 1, nil)
-    else { throw Failure.encoding(name) }
-    let settings: [CFString: Any] =
-      format == .png ? [:] : [kCGImageDestinationLossyCompressionQuality: Double(quality) / 100]
-    CGImageDestinationAddImage(destination, flat, settings as CFDictionary)
-    guard CGImageDestinationFinalize(destination) else { throw Failure.encoding(name) }
-    return buffer as Data
+  private var valid: Bool {
+    (1...100).contains(quality) && (edge.map { (1...50000).contains($0) } ?? true)
+  }
+
+  func render(_ input: ShelfImageInput, capture: Bool = false, write: @escaping (Data) throws -> Void) throws {
+    guard valid else { throw Failure.configuration }
+    try Task.checkCancellation()
+    let strips = try ShelfCompression(input, edge: edge, rgbCapture: capture)
+    if format == .png, try strips?.png(write: write) == true {
+      try input.verify()
+      return
+    }
+    if capture, format == .heic {
+      if let strips {
+        if try strips.isolatedHEIC(quality: quality, write: write) {
+          try input.verify()
+          return
+        }
+      } else {
+        // Unknown layouts must not silently fall through to a full-sized
+        // ImageIO conversion in the app when isolation is required.
+        let (_, size) = try Self.inspect(input)
+        let scale = min(1, CGFloat(edge ?? 50_000) / max(size.width, size.height))
+        guard ceil(size.width * scale) * ceil(size.height * scale) < CGFloat(CaptureHEIC.minimumPixels)
+        else { throw Failure.heicLayout }
+      }
+    }
+    let raster = try format == .png ? nil : strips?.rgb(capture: capture)
+    let image = try raster ?? decodedPixels(input)
+    try ShelfCompressionSink(write).encode(image, options: self, name: input.url.lastPathComponent)
+    try input.verify()
+  }
+
+  func render(_ input: ShelfImageInput) throws -> Data {
+    var buffer = Data()
+    try render(input) { buffer.append($0) }
+    return buffer
   }
 
   @concurrent func export(
     _ files: [URL], to folder: URL, progress: @Sendable (Int) async -> Void = { _ in }
   ) async throws -> URL {
-    try await export(selection: files.map(ShelfImageInput.init), to: folder, progress: progress)
+    let destination = try ShelfImageDestination(folder)
+    return try await export(selection: files.map(ShelfImageInput.init), to: destination, progress: progress)
   }
 
   @concurrent func export(
-    selection files: [ShelfImageInput], to folder: URL, progress: @Sendable (Int) async -> Void
+    selection files: [ShelfImageInput], to destination: ShelfImageDestination,
+    names: ShelfFileNames = ShelfFileNames(), progress: @Sendable (Int) async -> Void
   ) async throws -> URL {
-    guard !files.isEmpty, folder.isFileURL, (1...100).contains(quality),
-      edge.map({ (1...50000).contains($0) }) ?? true
-    else { throw Failure.configuration }
+    guard !files.isEmpty, valid else { throw Failure.configuration }
     try Task.checkCancellation()
-    let stage = try ShelfImageStage(in: folder)
+    let stage = try ShelfImageStage(in: destination)
     for (i, file) in files.enumerated() {
       try Task.checkCancellation()
-      try autoreleasepool {
-        let bytes = try render(file)
-        try Task.checkCancellation()
-        let stem = file.url.deletingPathExtension().lastPathComponent
-        let filename =
-          String(format: "%03d", i + 1) + "-" + (stem.utf8.count <= 200 ? stem : "图片") + "."
-          + format.suffix
-        try stage.write(bytes, as: filename)
+      let stem = names.stem(file.url)
+      let filename =
+        String(format: "%03d", i + 1) + "-" + (stem.utf8.count <= 200 ? stem : "图片") + "."
+        + format.suffix
+      try await stage.streamFile(filename) { stream in
+        try autoreleasepool { try render(file, write: stream.write(contentsOf:)) }
       }
       await progress(i + 1)
     }

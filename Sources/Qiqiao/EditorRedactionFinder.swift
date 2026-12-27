@@ -60,8 +60,10 @@ enum EditorRedactionFinder {
     }
   }()
 
-  @concurrent static func find(in image: CGImage) async throws -> [RedactionSuggestion] {
-    try await ReadingWorker.run { try ClipImageReader.Inspection.redactions.perform(image).suggestions }
+  @concurrent static func find(in image: CGImage, marks: [Mark] = []) async throws -> [RedactionSuggestion] {
+    try await ReadingWorker.run {
+      try ClipImageReader.Inspection.redactions.perform(image, marks: marks.isEmpty ? nil : marks).suggestions
+    }
   }
 
   static func detect(in image: CGImage) throws -> [RedactionSuggestion] {
@@ -130,16 +132,21 @@ enum EditorRedactionFinder {
     var passed: Bool { frameCount == 1 && !hasSensitiveMetadata && leakedTokens.isEmpty }
   }
 
-  /// Verifies exported image bytes contain only a single flat frame, no EXIF/GPS/IPTC/thumbnail metadata,
-  /// and no recoverable OCR match for any forbidden redacted token.
-  static func auditCleanExport(_ data: Data, forbiddenSubstrings: [String]) throws -> CleanExportAudit {
+  /// Check our raster exports for extra frames, source metadata, thumbnails and visible tokens.
+  /// An unavailable recognizer must not turn into a successful audit.
+  static func auditCleanExport(
+    _ data: Data, forbiddenSubstrings: [String],
+    recognize: (CGImage) throws -> String = { try ImageReading.words($0, layout: .original) }
+  ) throws -> CleanExportAudit {
     guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-      let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+      CGImageSourceGetStatus(source) == .statusComplete,
+      let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+      CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete
     else {
       return CleanExportAudit(frameCount: 0, hasSensitiveMetadata: true, leakedTokens: forbiddenSubstrings)
     }
     let frames = CGImageSourceGetCount(source)
-    var hasSensitiveMeta = false
+    var hasSensitiveMeta = !ExportRasterAudit.hasOnlyPrimaryImage(data, source: source)
     if let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] {
       if let gps = props[kCGImagePropertyGPSDictionary] as? [String: Any], !gps.isEmpty {
         hasSensitiveMeta = true
@@ -164,7 +171,7 @@ enum EditorRedactionFinder {
       let benignPrefixes: Set<String> = ["tiff", "exif", "png", "jfif"]
       let benignNames: Set<String> = [
         "Orientation", "PixelXDimension", "PixelYDimension", "ColorSpace",
-        "XResolution", "YResolution", "ResolutionUnit",
+        "XResolution", "YResolution", "ResolutionUnit", "TileWidth", "TileLength",
       ]
       for tag in tags {
         let prefix = (CGImageMetadataTagCopyPrefix(tag) as String?)?.lowercased() ?? ""
@@ -175,7 +182,7 @@ enum EditorRedactionFinder {
       }
     }
 
-    let recognized = (try? ImageReading.words(image)) ?? ""
+    let recognized = try recognize(image)
     let leaked = forbiddenSubstrings.filter { !$0.isEmpty && recognized.localizedCaseInsensitiveContains($0) }
     return CleanExportAudit(frameCount: frames, hasSensitiveMetadata: hasSensitiveMeta, leakedTokens: leaked)
   }

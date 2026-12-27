@@ -175,8 +175,8 @@ struct ShelfPreview {
   private(set) var urls: [URL] = []
 
   mutating func open(_ url: URL, in shelf: Shelf, selection: Set<URL>) {
-    let group = shelf.chosen(selection)
-    guard shelf.urls.contains(url), !shelf.missing.contains(url) else {
+    let group = shelf.chosen(selection).filter { shelf.accesses[$0]?.captureUnchanged != false }
+    guard shelf.urls.contains(url), !shelf.missing.contains(url), shelf.accesses[url]?.captureUnchanged != false else {
       self = ShelfPreview()
       return
     }
@@ -189,7 +189,7 @@ struct ShelfPreview {
       urls = []
       return
     }
-    let visible = Set(shelf.chosen([]))
+    let visible = Set(shelf.chosen([]).filter { shelf.accesses[$0]?.captureUnchanged != false })
     urls.removeAll { !visible.contains($0) }
     if !visible.contains(current) {
       self.current = nil
@@ -202,6 +202,9 @@ struct ShelfDrag: NSViewRepresentable {
   typealias Callback = @MainActor (Bool, NSDragOperation) -> Void
   let urls: [URL]
   var accesses: [URL: ShelfAccess] = [:]
+  var validateDrag: (@MainActor () -> Bool)?
+  var onDragFailure: (@MainActor (String) -> Void)?
+  var onWaiting: ShotFileDrag.Waiting?
   var onClick: (@MainActor () -> Void)?
   var onDoubleClick: (@MainActor () -> Void)?
   var onDrag: Callback = { _, _ in }
@@ -209,6 +212,9 @@ struct ShelfDrag: NSViewRepresentable {
   func updateNSView(_ nsView: Handle, context: Context) {
     nsView.urls = urls
     nsView.accesses = accesses
+    nsView.validateDrag = validateDrag
+    nsView.onDragFailure = onDragFailure
+    nsView.onWaiting = onWaiting
     nsView.onDoubleClick = onDoubleClick
     nsView.onClick = onClick
     nsView.onDrag = onDrag
@@ -229,11 +235,31 @@ struct ShelfDrag: NSViewRepresentable {
         if press != nil && urls.contains(where: { oldValue[$0] !== accesses[$0] }) { press = nil }
       }
     }
+    var validateDrag: (@MainActor () -> Bool)?
+    var onDragFailure: (@MainActor (String) -> Void)?
+    var onWaiting: ShotFileDrag.Waiting?
     var onClick: (@MainActor () -> Void)?
     var onDoubleClick: (@MainActor () -> Void)?
     private var press: NSPoint?
     var onDrag: Callback = { _, _ in }
-    private var active: (sequence: Int, report: Callback, retained: [ShelfAccess], internalDrop: Bool)?
+    var promisedReadGrace: Duration = .seconds(30)
+    private var prepared: (handoff: ShotFileDrag, files: Shelf)?
+    private var active: (sequence: Int, report: Callback, files: Shelf,
+                         internalDrop: Bool, handoff: ShotFileDrag?, waiting: ShotFileDrag.Waiting?,
+                         board: NSPasteboard.Name?, version: Int?, local: ShelfCaptureDrop?)?
+
+    private var selection: Shelf {
+      Shelf(urls: urls, accesses: urls.reduce(into: [:]) { $0[$1] = accesses[$1] })
+    }
+
+    func prepareWriters() throws -> [any NSPasteboardWriting] {
+      guard active == nil, !urls.isEmpty else { throw ShelfImages.Failure.configuration }
+      prepared = nil
+      let files = selection
+      let handoff = try ShotFileDrag(urls: files.urls, accesses: files.accesses, requestTimeout: promisedReadGrace)
+      if handoff.hasPromises { prepared = (handoff, files) }
+      return handoff.writers
+    }
 
     // Internal actions can report copy before their chooser or file operation completes.
     static func markInternalDrop(_ sender: NSDraggingInfo) {
@@ -242,16 +268,67 @@ struct ShelfDrag: NSViewRepresentable {
       source.active?.internalDrop = true
     }
 
+    static func claimCaptures(_ sender: NSDraggingInfo) throws -> ShelfCaptureDrop? {
+      guard let source = sender.draggingSource as? Handle else { return nil }
+      guard let drag = source.active, drag.sequence == sender.draggingSequenceNumber,
+        drag.local == nil, sender.draggingSourceOperationMask.contains(.copy)
+      else { throw ShelfIntakeError.changed }
+      guard drag.handoff != nil else { return nil }
+      let board = sender.draggingPasteboard
+      guard board.name == drag.board, board.changeCount == drag.version,
+        ShelfContentBoard.matches(board, local: drag.files), board.changeCount == drag.version,
+        source.active?.sequence == drag.sequence, source.active?.local == nil
+      else { throw ShelfIntakeError.changed }
+      let transfer = ShelfCaptureDrop(drag.files)
+      source.active?.local = transfer
+      return transfer
+    }
+
     // SwiftUI may rebind this handle to another shelf during an AppKit drag.
-    func begin(_ sequence: Int) {
+    func begin(_ sequence: Int, board: NSPasteboard? = nil) {
       guard active == nil else { return }
-      active = (sequence, onDrag, urls.compactMap { accesses[$0] }, false)
+      active = (sequence, onDrag, prepared?.files ?? selection, false, prepared?.handoff,
+                onWaiting, board?.name, board?.changeCount, nil)
+      prepared = nil
       onDrag(true, [])
     }
     func end(_ sequence: Int, operation: NSDragOperation) {
       guard let current = active, current.sequence == sequence else { return }
       active = nil
-      current.report(false, current.internalDrop && operation == .copy ? .generic : operation)
+      if let local = current.local, let handoff = current.handoff {
+        // No native file promise was requested for this drop. Drain any
+        // outstanding reads and report the actual atomic intake result.
+        let report = current.report
+        handoff.finish(.generic, timeout: promisedReadGrace) { _ in
+          local.finish(operation, report: report)
+        }
+        return
+      }
+      // A receiver may open the URL after reporting .copy, even after the
+      // sender clears the shelf. Keep only its temporary files, not the view,
+      // callback, other security scopes or the whole batch.
+      if operation == .copy {
+        let promised = current.files.accesses.values.filter { $0.isPromised && $0.sealedShot == nil }
+        if !promised.isEmpty {
+          Task.detached(priority: .utility) { [grace = promisedReadGrace] in
+            try? await Task.sleep(for: grace)
+            withExtendedLifetime(promised) {}
+          }
+        }
+      }
+      // AppKit only reports an operation for the whole drag. When it contains
+      // both image promises and plain URLs a PNG-only target can accept the
+      // former without ever reading the latter. Keep the mixed selection.
+      let mixed = current.handoff != nil && current.files.urls.contains {
+        current.files.accesses[$0]?.sealedShot == nil
+      }
+      let report = current.report, keepReferences = current.internalDrop || mixed
+      let complete: @MainActor (NSDragOperation) -> Void = { result in
+        report(false, keepReferences && result == .copy ? .generic : result)
+      }
+      if let handoff = current.handoff {
+        handoff.finish(operation, timeout: promisedReadGrace, waiting: current.waiting, complete: complete)
+      } else { complete(operation) }
     }
     override var mouseDownCanMoveWindow: Bool { false }
     override func mouseDown(with event: NSEvent) { press = event.locationInWindow }
@@ -266,12 +343,21 @@ struct ShelfDrag: NSViewRepresentable {
       let delta = event.locationInWindow
       guard hypot(delta.x - origin.x, delta.y - origin.y) >= 4 else { return }
       press = nil
+      guard validateDrag?() != false else { return }
+      let writers: [any NSPasteboardWriting]
+      do { writers = try prepareWriters() }
+      catch {
+        onDragFailure?("截图已变化或无法读取，本次未拖出。请重新截取或移除该图后重试。")
+        return
+      }
       let point = convert(event.locationInWindow, from: nil)
-      let items = urls.map { url in
-        let item = NSDraggingItem(pasteboardWriter: url as NSURL)
+      let items = zip(urls, writers).map { url, writer in
+        let item = NSDraggingItem(pasteboardWriter: (writer as? ShotFileItem)?.provider ?? writer)
+        let icon = writer is ShotFileItem
+          ? NSWorkspace.shared.icon(for: .png) : NSWorkspace.shared.icon(forFile: url.path)
         item.setDraggingFrame(
           CGRect(x: point.x - 16, y: point.y - 16, width: 32, height: 32),
-          contents: NSWorkspace.shared.icon(forFile: url.path))
+          contents: icon)
         return item
       }
       let session = beginDraggingSession(with: items, event: event, source: self)
@@ -281,7 +367,8 @@ struct ShelfDrag: NSViewRepresentable {
       _ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext
     ) -> NSDragOperation { .copy }
     func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint) {
-      begin(session.draggingSequenceNumber)
+      prepared?.handoff.bindInlineImages(to: session.draggingPasteboard)
+      begin(session.draggingSequenceNumber, board: session.draggingPasteboard)
     }
     func draggingSession(
       _ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation
@@ -296,7 +383,8 @@ extension ShelfDrag {
     onDrag: @escaping Callback = { _, _ in }
   ) {
     let revision = model.deck.fileRevision
-    self.init(urls: urls, accesses: accesses, onClick: onClick, onDoubleClick: onDoubleClick) {
+    self.init(urls: urls, accesses: accesses, onDragFailure: { [weak model] in model?.say($0) },
+              onClick: onClick, onDoubleClick: onDoubleClick) {
       [weak model] began, operation in
       guard !began, operation == .copy else { onDrag(began, operation); return }
       guard let model, !model.shelfStorage.restoring, !model.shelfArchiveBlocked,
@@ -370,6 +458,18 @@ struct ShelfMenuRequest {
   @MainActor func startReading(in model: Model, pending: Bool) {
     guard validate(in: model, pending: pending) else { return }
     model.reading.begin(files, shelf: model.shelf)
+  }
+
+  // Extensions can suggest a shortcut, never decide what Image I/O can read.
+  // A known text snippet, web link or directory cannot be a misnamed raster.
+  func canTryImages(in shelf: Shelf) -> Bool {
+    !files.isEmpty && files.allSatisfy { file in
+      guard file.isFileURL, !file.hasDirectoryPath, !shelf.missing.contains(file) else { return false }
+      switch shelf.accesses[file]?.content {
+      case .text, .link: return false
+      case nil, .png: return true
+      }
+    }
   }
 
   @MainActor func export(in model: Model, pending: Bool, output: ShelfComposition.Output? = nil) {
@@ -577,7 +677,7 @@ struct ShelfBrowser: View {
       Text("仅支持可用的普通原件，请排除文件夹和临时内容")
     }
     Divider()
-    Button("即时动作与收藏…") { model.shelfPreferences = .actions }
+    Button("快捷操作与收藏…") { model.shelfPreferences = .actions }
   }
 
   private func readingCommand(_ request: ShelfMenuRequest) -> some View {
@@ -591,25 +691,34 @@ struct ShelfBrowser: View {
     let request = ShelfMenuRequest(model: model, origin: origin, selection: selected)
     if Self.imageBatch(request.files) {
       HStack(spacing: 8) {
-        Label("\(request.files.count) 张图片", systemImage: "photo.on.rectangle")
-          .font(.callout).foregroundStyle(Color.studioDetail)
         Spacer()
-        if request.files.count > 1 {
-          Button("拼图…") { request.export(in: model, pending: pending, output: .collage) }
-        } else {
+        if request.files.count == 1 {
           Button("提取文字…") { request.startReading(in: model, pending: pending) }
         }
-        Button("转 PDF…") { request.export(in: model, pending: pending, output: .pdf) }
-        Button("转换格式…") { request.export(in: model, pending: pending) }
-          .panelHint("缩放图片、转换格式或去除拍摄信息")
-      }.disabled(pending || !model.acceptsShelfFiles)
+        exportCommands(request)
+      }.frame(height: 28).disabled(pending || !model.acceptsShelfFiles)
+    } else if model.shelf.urls.contains(where: { Self.imageFile($0) }) {
+      // Selecting only the images in a mixed shelf should not move the items.
+      Color.clear.frame(height: 28).accessibilityHidden(true)
     }
   }
 
-  static func imageBatch(_ files: [URL]) -> Bool {
-    !files.isEmpty && files.allSatisfy {
-      !$0.hasDirectoryPath && UTType(filenameExtension: $0.pathExtension)?.conforms(to: .image) == true
+  @ViewBuilder private func exportCommands(_ request: ShelfMenuRequest) -> some View {
+    if request.files.count > 1 {
+      Button("拼图…") { request.export(in: model, pending: pending, output: .collage) }
+        .panelHint("竖拼、横拼或排列成网格")
     }
+    Button("导出 PDF…") { request.export(in: model, pending: pending, output: .pdf) }
+    Button("转换格式…") { request.export(in: model, pending: pending) }
+      .panelHint("缩放图片、转换格式或移除拍摄信息")
+  }
+
+  private static func imageFile(_ file: URL) -> Bool {
+    !file.hasDirectoryPath && UTType(filenameExtension: file.pathExtension)?.conforms(to: .image) == true
+  }
+
+  static func imageBatch(_ files: [URL]) -> Bool {
+    !files.isEmpty && files.allSatisfy { imageFile($0) }
   }
 
   var body: some View {
@@ -621,17 +730,18 @@ struct ShelfBrowser: View {
       VStack(spacing: 8) {
         ShelfTrashBanner(model: model)
         let origins = model.shelf.fileOrigins()
+        let names = ShelfFileNames(model.shelf.urls, accesses: model.shelf.accesses)
         if list {
           ClayScroll {
-            LazyVStack {
-              ForEach(model.shelf.urls, id: \.self) { url in tile(url, folder: origins[url]).clayRow() }
+            LazyVStack(spacing: 4) {
+              ForEach(model.shelf.urls, id: \.self) { url in tile(url, names: names, folder: origins[url]) }
             }
-          }
+          }.background(Color.studioPanel, in: RoundedRectangle(cornerRadius: 9))
         } else {
           ClayScroll(.horizontal) {
             LazyHStack(spacing: 10) {
               ForEach(model.shelf.urls, id: \.self) { url in
-                tile(url, folder: origins[url], reserveFolder: !origins.isEmpty)
+                tile(url, names: names, folder: origins[url], reserveFolder: !origins.isEmpty)
               }
             }
           }
@@ -648,9 +758,11 @@ struct ShelfBrowser: View {
               }
             }
           }.panelHint("切换当前架的视图")
-          Button(selected.isEmpty ? "全选" : "取消选择") { selected = selected.isEmpty ? Set(files) : [] }
-          Text(selected.isEmpty ? "共 \(model.shelf.urls.count) 项" : "选中 \(files.count) 项").font(
-            .caption)
+          SelectAllButton(clear: !selected.isEmpty, clearTitle: "取消选择") {
+            selected = selected.isEmpty ? Set(files) : []
+          }.disabled(selected.isEmpty && files.isEmpty)
+          Text(selected.isEmpty ? "共 \(model.shelf.urls.count) 项" : "已选 \(files.count) 项")
+            .font(.caption).foregroundStyle(Color.studioDetail)
           Spacer()
           if pending { ProgressView().controlSize(.small) }
           Label("拖出", systemImage: "arrow.up.right.square").font(.callout).padding(.horizontal, 10)
@@ -679,10 +791,10 @@ struct ShelfBrowser: View {
             Divider()
             destinations(request)
             readingCommand(request)
-            Button("图片制成 PDF…") { request.export(in: model, pending: pending, output: .pdf) }
-            Button("拼图…") { request.export(in: model, pending: pending, output: .collage) }
-              .disabled(request.files.count < 2)
-            Button("图片缩放、转换与去除拍摄信息…") { request.export(in: model, pending: pending) }
+            if Self.imageBatch(request.files) { exportCommands(request) }
+            else if request.canTryImages(in: model.shelf) {
+              Menu("按图片处理") { exportCommands(request) }
+            }
           }.clayMenu().fixedSize().disabled(files.isEmpty || pending)
           Divider().frame(height: 18).padding(.horizontal, 4)
           Button(selected.isEmpty ? "清空此架…" : "移出所选…") {
@@ -779,7 +891,7 @@ struct ShelfBrowser: View {
   // shelf is cleared while the item provider is still servicing the drop.
   private func promisedProvider(_ access: ShelfAccess, url: URL) -> NSItemProvider {
     let provider = NSItemProvider()
-    guard access.owns(url) else { return provider }
+    guard access.owns(url), access.sealedShot == nil else { return provider }
     let type = UTType(filenameExtension: url.pathExtension) ?? .data
     provider.suggestedName = url.lastPathComponent
     provider.registerFileRepresentation(
@@ -802,19 +914,19 @@ struct ShelfBrowser: View {
     }
   }
 
-  @ViewBuilder private func tile(_ url: URL, folder: String?, reserveFolder: Bool = false) -> some View {
+  @ViewBuilder private func tile(_ url: URL, names: ShelfFileNames, folder: String?, reserveFolder: Bool = false) -> some View {
     let content = model.shelf.accesses[url]?.content
     let promised = model.shelf.accesses[url]?.isPromised == true
-    let title = content?.title ?? url.lastPathComponent
+    let title = names.rowTitle(url, content: content)
     if model.shelf.missing.contains(url) {
       Button {
         model.relink(url)
       } label: {
         Label {
-          ShelfFileLabel(title: "重新定位 · " + title, folder: folder, grid: !list, reserveFolder: reserveFolder)
+          ShelfFileLabel(title: "重新定位「" + title + "」", folder: folder, grid: !list, reserveFolder: reserveFolder)
         } icon: { Image(systemName: "exclamationmark.triangle") }
         .frame(maxWidth: list ? .infinity : 102)
-      }.help(url.path).contextMenu {
+      }.help(names.hint(url)).contextMenu {
         ShelfTransferMenu(model: model, origin: origin, urls: [url]) { selected.remove(url) }
         Button("移出") { removeItem(url) }
       }
@@ -826,18 +938,18 @@ struct ShelfBrowser: View {
       let hint: String =
         switch disposition {
         case .ephemeral:
-          title + " · 仅本次可用，请拖到访达或用「复制到…」保存持久副本"
+          "「" + title + "」仅本次可用，拖到访达或用「复制到…」保存副本"
         case .savedCopy:
-          title + " · 已随架保存副本，重启仍可读；需要长期文件路径请先「复制到…」"
+          "「" + title + "」已随架保存。需要长期可用的路径时，请先用「复制到…」"
         case .original:
-          url.path + " · 磁盘原件引用"
+          "原文件位于 " + url.path
         }
       let label = [title, folder, disposition.badge].compactMap { $0 }.joined(separator: "，")
       let tile = tileLabel(url, content: content,
         label: ShelfFileLabel(title: title, folder: folder, grid: !list, reserveFolder: reserveFolder),
         disposition: disposition, active: active)
       Group {
-        if content == nil && !promised {
+        if content == nil && (!promised || model.shelf.accesses[url]?.sealedShot != nil) {
           let targets = active ? files : [url]
           tile.overlay {
             ShelfDrag(model: model, origin: origin, urls: targets, accesses: model.shelf.accesses,
@@ -886,24 +998,36 @@ struct ShelfBrowser: View {
           width: list ? 20 : 52, height: list ? 20 : 52)
       }
       label
-      Text(disposition.badge)
-        .font(.caption.bold()).lineLimit(1).fixedSize().padding(.horizontal, 6).padding(.vertical, 2)
-        .foregroundStyle(disposition == .ephemeral ? Color.studioAccent : Color.studioDetail)
-        .background(
-          (disposition == .ephemeral ? Color.honey.opacity(0.22)
-            : disposition == .savedCopy ? Color.studioAccent.opacity(0.12)
-            : Color.studioDetail.opacity(0.10)),
-          in: Capsule()
-        )
+      if disposition == .ephemeral {
+        Text(disposition.badge).font(.caption.bold()).fixedSize()
+          .padding(.horizontal, 6).padding(.vertical, 2)
+          .foregroundStyle(Color.studioAccent)
+          .background(Color.honey.opacity(0.22), in: Capsule())
+      } else if disposition == .savedCopy {
+        Text(disposition.badge).font(.caption).foregroundStyle(Color.studioDetail).fixedSize()
+          .padding(.vertical, 2)
+      } else if !list {
+        // Align file names with neighboring temporary items without a default badge.
+        Text("").font(.caption).lineLimit(1, reservesSpace: true).padding(.vertical, 2).accessibilityHidden(true)
+      }
       if list {
         Spacer()
-        if active { Image(systemName: "checkmark.circle.fill") }
+        selectionMark(active)
       }
-    }.frame(width: list ? nil : 112).padding(7).background(
-      RoundedRectangle(cornerRadius: 13).fill(active ? Color.honey.opacity(0.24) : Color.clear)
+    }.frame(width: list ? nil : 112).padding(.horizontal, list ? 12 : 7).padding(.vertical, list ? 11 : 7)
+    .background(
+      RoundedRectangle(cornerRadius: 10).fill(active ? Color.studioAccent.opacity(0.12) : Color.clear)
     )
-    .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(active ? Color.honey : .clear))
+    .overlay(alignment: .topTrailing) {
+      if !list { selectionMark(active).padding(6) }
+    }
     .contentShape(Rectangle())
+  }
+
+  private func selectionMark(_ active: Bool) -> some View {
+    Image(systemName: active ? "checkmark.circle.fill" : "circle")
+      .foregroundStyle(active ? Color.studioAccent : Color.studioDetail)
+      .frame(width: 18, height: 18).accessibilityHidden(true)
   }
 
   @ViewBuilder private func itemMenu(_ url: URL, active: Bool, canRelink: Bool) -> some View {
@@ -920,8 +1044,12 @@ struct ShelfBrowser: View {
     destinations(request)
     readingCommand(request)
     let single = ShelfMenuRequest(model: model, origin: origin, selection: [url])
-    Button("导出此图片副本…") { single.export(in: model, pending: pending) }
-      .disabled(single.files.isEmpty || pending || !model.acceptsShelfFiles)
+    if single.canTryImages(in: model.shelf) {
+      Button(Self.imageBatch(single.files) ? "转换格式…" : "按图片转换格式…") {
+        single.export(in: model, pending: pending)
+      }
+        .disabled(pending || !model.acceptsShelfFiles)
+    }
     if canRelink { Button("重新定位…") { model.relink(url) } }
     Button("从暂存架移出") { removeItem(url) }
 

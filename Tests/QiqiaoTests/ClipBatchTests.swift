@@ -28,7 +28,7 @@ private func batchClip(_ text: String, parts: [Clip.Part]? = nil) -> Clip {
   batch.toggle(rich)
   let selected = try batch.resolve(in: history, visible: visible)
   let original = try selected.combined(plain: false)
-  #expect(original.title == "合并复制 · 2 条")
+  #expect(original.title == "合并复制 2 条")
   #expect(original.parts == rich.parts + a.parts)
   #expect(original.size == original.parts.flatMap(\.values).reduce(0) { $0 + $1.count })
   let text = try selected.combined(plain: true)

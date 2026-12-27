@@ -383,7 +383,15 @@ private func minimumError(_ a: ScanLines, _ b: ScanLines) -> Int {
     let result = try #require(session.finish(.copy(ShotClipboard(board))))
     if abort { session.close() }
     await result.value
-    #expect(model.scrolling == nil && board.changeCount == version)
+    #expect(board.changeCount == version)
+    if abort {
+      #expect(model.scrolling == nil)
+    } else {
+      // A denied final frame leaves the confirmed content available for
+      // explicit recovery, without silently publishing an incomplete image.
+      #expect(model.scrolling === session && session.paused && session.partial && !session.exporting)
+      #expect(session.stitch.height == 240 && session.hint.contains("录屏授权"))
+    }
   }
 }
 

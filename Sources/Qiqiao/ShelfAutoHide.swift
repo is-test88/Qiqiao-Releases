@@ -54,12 +54,12 @@ struct ShelfHideOptions: View {
   @Bindable var hide: ShelfAutoHide
 
   var body: some View {
-    Toggle("拖出最后一项后自动收起", isOn: $hide.afterCopy)
+    StudioToggleRow("拖出最后一项后自动收起", isOn: $hide.afterCopy)
+      .help("取消拖动或对方未接收时，浮窗会保留。固定的暂存架不会自动收起。")
     Text("闲置多久后收起").fontWeight(.medium)
     let delays = ShelfAutoHide.delays
     StudioScale(name: "闲置多久后收起", labels: ["关闭", "15 秒", "1 分钟", "5 分钟"],
       index: Binding(get: { delays.firstIndex(of: hide.delay) ?? 0 }, set: { hide.delay = delays[$0] }))
-    Text("固定的架不会自动收起。取消拖动或对方未接收时，浮窗会保留。")
-      .font(.callout).foregroundStyle(Color.secondary)
+      .help("固定的暂存架不会自动收起")
   }
 }

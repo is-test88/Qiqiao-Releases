@@ -2,6 +2,44 @@
 // invalidate an entire scanline. Match small neighborhoods independently.
 // Keep the x coordinate in the descriptor: scrolling is strictly vertical.
 extension ScanLines {
+  // WindowServer can report a complete frame while a vertical tile still
+  // shows the previous viewport. A good match elsewhere would advance the
+  // canvas twice when that tile catches up. Measure the independent evidence
+  // per column, ignoring flat backgrounds, edge controls and local repaints.
+  func movingColumns(to next: ScanLines, by shift: Int, previously moving: UInt64) throws -> UInt64 {
+    let overlap = height - abs(shift)
+    guard overlap >= 48 else { return 0 }
+    let margin = min(height / 8, overlap / 5)
+    let span = overlap - 2 * margin
+    let start = margin + max(0, -shift)
+    var advanced: UInt64 = 0, stalled: UInt64 = 0
+    for x in 2..<(Self.columns - 2) {
+      var changed = 0, aligned = 0, held = 0, zones = 0
+      for row in 0..<span {
+        let i = (start + row) * Self.columns + x
+        let old = Int(pixels[i]), shifted = Int(pixels[i + shift * Self.columns])
+        guard abs(old - shifted) >= 12 else { continue }
+        let actual = Int(next.pixels[i])
+        changed += 1
+        if abs(actual - shifted) <= 3 { aligned += 1 }
+        if abs(actual - old) <= 3 { held += 1 }
+        zones |= 1 << (row * 4 / span)
+      }
+      guard changed >= max(8, span / 40), zones.nonzeroBitCount >= 3 else { continue }
+      if aligned * 10 >= changed * 9 { advanced |= 1 << x }
+      if held * 10 >= changed * 9 { stalled |= 1 << x }
+    }
+    // A fixed sidebar has never moved. A stale interior tile may be visible
+    // even on the very first step if content advances on both sides of it.
+    if advanced != 0 {
+      let interior = (UInt64.max << advanced.trailingZeroBitCount) & (UInt64.max >> advanced.leadingZeroBitCount)
+      let suspect = stalled & (moving | interior)
+      // Space between two glyphs can leave an uninformative column.
+      if suspect.nonzeroBitCount >= 2 { throw StitchError.ambiguous }
+    }
+    return advanced
+  }
+
   private func patches() throws -> [UInt64: Int] {
     let n = Self.columns
     var index = [UInt64: Int](minimumCapacity: height)

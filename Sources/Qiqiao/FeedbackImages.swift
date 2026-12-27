@@ -39,30 +39,50 @@ enum FeedbackImage {
   }
 }
 
+extension IssueComposer {
+  var canAddImages: Bool {
+    !loadingImages && !sending && receipt == nil && draft.images.count < FeedbackImage.limit
+  }
+
+  // The file chooser and the decoder both return asynchronously relative
+  // to the draft. Never attach an earlier selection to a new report.
+  func attach(to id: UUID, count: Int, load: @escaping @Sendable () -> [Data?]) async {
+    guard draft.id == id, canAddImages, count > 0 else { return }
+    guard count <= FeedbackImage.limit - draft.images.count else {
+      error = "每条反馈最多附 \(FeedbackImage.limit) 张截图，请重新选择。"
+      return
+    }
+    loadingImages = true
+    error = nil
+    defer { loadingImages = false }
+    let results = await Task.detached(priority: .userInitiated, operation: load).value
+    guard draft.id == id, !sending, receipt == nil, !Task.isCancelled else { return }
+    for case let data? in results where draft.images.count < FeedbackImage.limit {
+      draft.images.append(data)
+    }
+    if results.contains(where: { $0 == nil }) {
+      error = "有图片无法读取，请选择 32 MB 以内的截图。"
+    }
+  }
+}
+
 struct FeedbackImages: View {
   @Bindable var composer: IssueComposer
-  @State private var preview: Data?
-  @State private var picking = false
-  private var full: Bool { composer.draft.images.count >= FeedbackImage.limit }
+  let choose: () -> Void
+  let preview: (NSImage) -> Void
 
-  private func add(_ load: @escaping @Sendable () -> [Data?]) {
-    guard !composer.loadingImages, !composer.sending, !full else { return }
-    composer.loadingImages = true
+  private func remove(_ index: Int, data: Data) {
+    guard !composer.loadingImages, !composer.sending, composer.draft.images.indices.contains(index),
+          composer.draft.images[index] == data else { return }
+    composer.draft.images.remove(at: index)
     composer.error = nil
-    Task {
-      let results = await Task.detached(priority: .userInitiated, operation: load).value
-      defer { composer.loadingImages = false }
-      for case let data? in results where !full { composer.draft.images.append(data) }
-      if results.contains(where: { $0 == nil }) {
-        composer.error = "有图片无法读取，请选择 32 MB 以内的截图。"
-      }
-    }
   }
 
   private func paste() {
     let board = NSPasteboard.general
     if let data = board.data(forType: .png) ?? board.data(forType: .tiff) {
-      add { [FeedbackImage.jpeg(data)] }
+      let id = composer.draft.id
+      Task { await composer.attach(to: id, count: 1) { [FeedbackImage.jpeg(data)] } }
     } else {
       composer.error = "剪贴板里没有图片，请先复制截图。"
     }
@@ -71,50 +91,31 @@ struct FeedbackImages: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       HStack {
-        Button { picking = true } label: { Label("添加截图", systemImage: "photo.badge.plus") }
+        Button("添加截图…", action: choose)
         Button("粘贴图片") { paste() }
         if composer.loadingImages { ProgressView().controlSize(.small) }
         Spacer()
-        Text("选填 · \(composer.draft.images.count)/3").font(.caption).foregroundStyle(.secondary)
+        Text("\(composer.draft.images.count)/\(FeedbackImage.limit)").font(.caption).foregroundStyle(.secondary)
+          .help("截图选填，最多添加 \(FeedbackImage.limit) 张")
       }
-      .disabled(full || composer.loadingImages)
+      .disabled(!composer.canAddImages)
       if !composer.draft.images.isEmpty {
         HStack(spacing: 14) {
           ForEach(Array(composer.draft.images.enumerated()), id: \.offset) { index, data in
             if let image = NSImage(data: data) {
-              Button { preview = data } label: {
+              Button { preview(image) } label: {
                 Image(nsImage: image).resizable().scaledToFit().frame(width: 104, height: 58)
                   .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
-              }.buttonStyle(.plain).accessibilityLabel("预览截图 \(index + 1)")
+              }.buttonStyle(.plain).help("放大查看").accessibilityLabel("预览截图 \(index + 1)")
                 .overlay(alignment: .topTrailing) {
-                  Button {
-                    composer.draft.images.remove(at: index)
-                    composer.error = nil
-                  } label: {
+                  Button { remove(index, data: data) } label: {
                     Image(systemName: "xmark.circle.fill").font(.title3)
                       .symbolRenderingMode(.palette).foregroundStyle(.white, .black.opacity(0.75))
                   }.buttonStyle(.plain).accessibilityLabel("移除截图 \(index + 1)")
                 }
             }
           }
-        }
-      }
-    }
-    .fileImporter(isPresented: $picking, allowedContentTypes: [.png, .jpeg, .heic, .tiff, .webP],
-                  allowsMultipleSelection: true) { result in
-      guard case let .success(urls) = result else { return }
-      guard urls.count <= FeedbackImage.limit - composer.draft.images.count else {
-        composer.error = "一条反馈最多附 3 张截图，请重新选择。"
-        return
-      }
-      add { urls.map(FeedbackImage.read) }
-    }
-    .sheet(isPresented: Binding(get: { preview != nil }, set: { if !$0 { preview = nil } })) {
-      if let preview, let image = NSImage(data: preview) {
-        VStack {
-          Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: 720, maxHeight: 440)
-          Button("关闭预览") { self.preview = nil }.keyboardShortcut(.cancelAction)
-        }.padding()
+        }.disabled(composer.loadingImages)
       }
     }
   }

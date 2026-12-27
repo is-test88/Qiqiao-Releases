@@ -15,6 +15,7 @@ REASONS = {
     "UserDefaults": ["CA92.1"],
     "SystemBootTime": ["35F9.1"],
     "FileTimestamp": ["C617.1", "3B52.1"],
+    "DiskSpace": ["E174.1"],
 }
 SOURCE = {
     "UserDefaults": r"\b(UserDefaults|AppStorage)\b",
@@ -136,7 +137,7 @@ def check(archive):
 
 def self_test():
     rows = [{"NSPrivacyAccessedAPIType": PREFIX + key, "NSPrivacyAccessedAPITypeReasons": [reason]}
-            for key, reason in (("UserDefaults", "CA92.1"), ("SystemBootTime", "35F9.1"))]
+            for key, reason in (("UserDefaults", "CA92.1"), ("SystemBootTime", "35F9.1"), ("DiskSpace", "E174.1"))]
 
     def with_file_reasons(reasons):
         return rows + [{"NSPrivacyAccessedAPIType": PREFIX + "FileTimestamp",
@@ -150,6 +151,11 @@ def self_test():
     bad_reasons = (["C617.1"], ["3B52.1"], ["C617.1", "DDA9.1"], ["C617.1", "3B52.1", "3B52.1"],
                    ["C617.1", "3B52.1", "?"], ["C617.1", 1], "C617.1")
     malformed = [dict(NSPrivacyAccessedAPITypes=with_file_reasons(value)) for value in bad_reasons]
+    malformed.append(dict(NSPrivacyAccessedAPITypes=[
+        entry for entry in valid if entry["NSPrivacyAccessedAPIType"] != PREFIX + "DiskSpace"]))
+    malformed.append(dict(NSPrivacyAccessedAPITypes=[
+        dict(entry, NSPrivacyAccessedAPITypeReasons=["?"])
+        if entry["NSPrivacyAccessedAPIType"] == PREFIX + "DiskSpace" else entry for entry in valid]))
     for invalid in (dict(NSPrivacyAccessedAPITypes=rows), dict(NSPrivacyTracking=0),
                     dict(NSPrivacyAccessedAPITypes=valid + valid[:1]),
                     dict(NSPrivacyAccessedAPITypes=[dict(valid[0], NSPrivacyAccessedAPITypeReasons=["?"]),
@@ -162,7 +168,7 @@ def self_test():
     for token in ("lstat", "fstat", "fstatat", "st_birthtimespec", "st_mtimespec"):
         require(re.search(SOURCE["FileTimestamp"], token), "源码线索漏检 " + token)
     for symbol in ("_lstat", "_lstat$INODE64", "_fstat", "_fstat$INODE64", "_fstatat", "_fstatat$INODE64"):
-        hits = binary_signals(symbol + "\n_NSURLFileSizeKey", "001  systemUptime\n002  standardUserDefaults")
+        hits = binary_signals(symbol + "\n_NSURLFileSizeKey\n_fstatfs", "001  systemUptime\n002  standardUserDefaults")
         require({key for key in hits if hits[key]} == set(REASONS), "符号分类错误")
     for symbol in ("_statfs$INODE64", "_fstatfs$INODE64", "_statvfs", "_fstatvfs"):
         require(binary_signals(symbol, "")["DiskSpace"], "磁盘容量符号漏检 " + symbol)
@@ -171,7 +177,8 @@ def self_test():
     for line in ("fstat(fd, &s)", ".volumeIsLocalKey", ".volumeIsLocal"):
         require(not re.search(SOURCE["DiskSpace"], line), "磁盘容量源码误报 " + line)
     try:
-        compare(REASONS, {"DiskSpace": ["Sample.swift:2"]}, "源码", verbose=False)
+        compare({k: v for k, v in REASONS.items() if k != "DiskSpace"},
+                {"DiskSpace": ["Sample.swift:2"]}, "源码", verbose=False)
     except ValueError as error:
         require("Sample.swift:2" in str(error), "未定位磁盘容量线索")
     else:

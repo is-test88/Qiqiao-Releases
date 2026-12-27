@@ -104,14 +104,14 @@ struct PaperIllustration: View {
   @Environment(\.colorSchemeContrast) private var contrast
   @Environment(\.colorScheme) private var scheme
 
-  private static let paper: [(Color, Color)] = [
-    (.init(red: 1, green: 0.69, blue: 0.22), .init(red: 0.99, green: 0.34, blue: 0.06)),
-    (.init(red: 1, green: 0.51, blue: 0.17), .init(red: 0.82, green: 0.22, blue: 0.06)),
-    (.init(red: 1, green: 0.84, blue: 0.40), .init(red: 1, green: 0.55, blue: 0.11)),
-    (.init(red: 1, green: 0.81, blue: 0.27), .init(red: 1, green: 0.48, blue: 0.07)),
-    (.init(red: 0.97, green: 0.42, blue: 0.18), .init(red: 0.78, green: 0.19, blue: 0.12)),
-    (.init(red: 1, green: 0.82, blue: 0.33), .init(red: 0.98, green: 0.44, blue: 0.08)),
-    (.init(red: 0.46, green: 0.75, blue: 0.79), .init(red: 0.12, green: 0.47, blue: 0.61)),
+  private static let paper: [Color] = [
+    .init(red: 1, green: 0.55, blue: 0.14),
+    .init(red: 0.90, green: 0.33, blue: 0.10),
+    .init(red: 1, green: 0.76, blue: 0.28),
+    .init(red: 1, green: 0.69, blue: 0.20),
+    .init(red: 0.85, green: 0.26, blue: 0.12),
+    .init(red: 1, green: 0.61, blue: 0.16),
+    .init(red: 0.20, green: 0.58, blue: 0.68),
   ]
 
   var body: some View {
@@ -119,7 +119,6 @@ struct PaperIllustration: View {
     ZStack {
       ForEach(PaperScene.cuts.indices, id: \.self) { i in
         let pose = poses[i]
-        let colors = Self.paper[i]
         // Rotate about the centroid, never about a far-away corner. The
         // centre travels in a straight line even when turning half a circle.
         let points = PaperScene.cuts[i]
@@ -131,8 +130,7 @@ struct PaperIllustration: View {
           p.addLines(points.map { CGPoint(x: ($0.x + 4) * unit, y: ($0.y + 4) * unit) })
           p.closeSubpath()
         }
-        shape.fill(LinearGradient(colors: [colors.0, colors.1],
-          startPoint: .init(x: 0.5, y: 0.34), endPoint: .init(x: 0.72, y: 0.65)))
+        shape.fill(Self.paper[i])
           .overlay(shape.stroke(scheme == .dark ? Color.studioPanel : .white,
             style: StrokeStyle(lineWidth: contrast == .increased ? 1.6 : max(0.7, unit * 0.062), lineJoin: .round)))
           .frame(width: unit * 8, height: unit * 8)
@@ -219,7 +217,7 @@ struct PaperAlbum: View {
   private var artwork: some View {
     Button { step(1) } label: {
       ZStack {
-        PaperSky(scene: scene)
+        Color.primary.opacity(0.045)
         PaperIllustration(scene: scene)
           .animation(reduce || quiet ? nil : .spring(duration: 0.54, bounce: 0.09), value: scene)
       }.frame(width: 288, height: 178)
@@ -276,58 +274,5 @@ struct PaperAlbum: View {
     }.buttonStyle(.plain)
       .keyboardShortcut(n == 1 ? .rightArrow : .leftArrow, modifiers: [])
       .accessibilityLabel(n == 1 ? "下一幅" : "上一幅")
-  }
-}
-
-private struct PaperSky: View {
-  let scene: PaperScene
-  @Environment(\.colorScheme) private var scheme
-  var body: some View {
-    let dark = scheme == .dark
-    let tint: Color = dark ? .white : .init(red: 0.12, green: 0.44, blue: 0.59)
-    ZStack {
-      LinearGradient(colors: [Color.cyan.opacity(dark ? 0.14 : 0.13),
-        .orange.opacity(dark ? 0.08 : 0.06)], startPoint: .top, endPoint: .bottom)
-      Canvas { context, size in
-        var dots = Path()
-        for row in 0...8 {
-          for col in 0...14 {
-            dots.addEllipse(in: CGRect(x: CGFloat(10 + 19 * col), y: CGFloat(12 + 19 * row), width: 1.3, height: 1.3))
-          }
-        }
-        context.fill(dots, with: .color(tint.opacity(0.18)))
-        if scene == .boat || scene == .fish || scene == .peaks {
-          var ripples = Path()
-          for (x, y, width) in [(54, 152, 46), (43, 159, 21), (186, 152, 51), (209, 159, 14), (119, 165, 38)] {
-            ripples.addRoundedRect(in: CGRect(x: x, y: y, width: width, height: 2), cornerSize: CGSize(width: 1, height: 1))
-          }
-          context.fill(ripples, with: .color(tint.opacity(0.33)))
-        }
-        if scene == .fish {
-          for (x,y,r) in [(220,61,4),(227,46,7),(216,30,3)] {
-            context.stroke(Path(ellipseIn: CGRect(x: x, y: y, width: 2*r, height: 2*r)),
-              with: .color(tint.opacity(0.42)), lineWidth: 1.3)
-          }
-        } else if scene != .peaks {
-          let sun = CGRect(x: scene == .boat || scene == .bird ? 45 : 211, y: 30, width: 27, height: 27)
-          if dark {
-            let moon = Path(ellipseIn: sun).subtracting(Path(ellipseIn: sun.offsetBy(dx: 7, dy: -5)))
-            context.fill(moon, with: .color(.white.opacity(0.77)))
-            for (x, y, r) in [(23.0, -10.0, 3.0), (-17, 23, 2), (13, 14, 1.5)] {
-              let cx = sun.midX + x, cy = sun.midY + y
-              var star = Path()
-              star.move(to: CGPoint(x: cx - r, y: cy))
-              star.addLine(to: CGPoint(x: cx + r, y: cy))
-              star.move(to: CGPoint(x: cx, y: cy - r))
-              star.addLine(to: CGPoint(x: cx, y: cy + r))
-              context.stroke(star, with: .color(.white.opacity(0.66)), lineWidth: 1)
-            }
-          } else {
-            context.fill(Path(ellipseIn: sun), with: .color(.orange.opacity(0.42)))
-            context.stroke(Path(ellipseIn: sun.insetBy(dx: -5, dy: -5)), with: .color(tint.opacity(0.16)), lineWidth: 1)
-          }
-        }
-      }.accessibilityHidden(true)
-    }
   }
 }

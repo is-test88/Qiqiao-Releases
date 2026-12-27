@@ -13,19 +13,21 @@ extension Model {
       feedback(ShelfIntakeError.busy.rawValue)
       return false
     }
-    let source: Shelf
+    // A Finder drop can come from any open shelf, regardless of selection.
+    // Resolve its lease before creating the batch or starting a chooser.
+    let accesses = deck.snapshot.accesses
+    let files = urls.map { ActionBatch.source($0, in: accesses) }
     if let pageID {
       guard let page = deck.pages.first(where: { $0.id == pageID }),
-        Set(page.shelf.chosen([])).isSuperset(of: urls)
+        Set(page.shelf.chosen([])).isSuperset(of: files)
       else {
         feedback(ShelfDeck.Failure.selection.rawValue)
         return false
       }
-      source = page.shelf
-    } else { source = shelf }
+    }
     return shelfActionRunner.run(
-      action, urls: urls, existing: source.accesses, outputID: outputID,
-      copied: { markCopy(version: $0) }, feedback: feedback)
+      action, urls: files, existing: accesses, outputID: outputID,
+      copied: { [weak self] in self?.markCopy(version: $0) }, feedback: feedback)
   }
 }
 
@@ -52,19 +54,60 @@ struct ShelfFileIdentity: Equatable, Sendable {
 
 private struct ActionBatch {
   let files: [URL]
+  let names: ShelfFileNames
   let scopes: [ShelfAccess]
   let identities: [ShelfFileIdentity]
+  let captures: [URL: ShelfImageInput]
+
+  static func source(_ url: URL, in existing: [URL: ShelfAccess]) -> URL {
+    guard ShelfIntake.local(url), existing[url] == nil, url.query == nil, url.fragment == nil,
+      url.path(percentEncoded: true).removingPercentEncoding == url.path else { return url }
+    // Finder may use the physical path for the standard /var and /tmp
+    // aliases. Do not resolve arbitrary user symlinks into trusted sources.
+    let path = url.path
+    let alternate: String
+    if path.hasPrefix("/private/var/") || path.hasPrefix("/private/tmp/") {
+      alternate = String(path.dropFirst("/private".count))
+    } else if path.hasPrefix("/var/") || path.hasPrefix("/tmp/") {
+      alternate = "/private" + path
+    } else { return url }
+    let candidate = URL(fileURLWithPath: alternate, isDirectory: false)
+    return existing[candidate]?.owns(candidate) == true ? candidate : url
+  }
 
   init?(_ urls: [URL], existing: [URL: ShelfAccess]) {
     guard !urls.isEmpty, urls.allSatisfy(ShelfIntake.local) else { return nil }
+    for url in urls where existing[url]?.owns(url) != true {
+      guard !ShelfLink.referencesPromise(url), !ShelfScratch.isTemporary(url) else { return nil }
+    }
     files = urls
+    names = ShelfFileNames(urls, accesses: existing)
     scopes = urls.compactMap { existing[$0] ?? existing[$0.standardizedFileURL] ?? ShelfAccess($0) }
     identities = urls.compactMap(ShelfFileIdentity.init)
-    guard identities.count == urls.count else { return nil }
+    captures = urls.reduce(into: [:]) { result, url in
+      result[url] = (existing[url] ?? existing[url.standardizedFileURL])?.sealedShot
+    }
+    guard identities.count == urls.count, scopes.allSatisfy(\.captureUnchanged) else { return nil }
   }
 
   var valid: Bool {
-    zip(files, identities).allSatisfy { ShelfFileIdentity($0) == $1 }
+    scopes.allSatisfy(\.captureUnchanged) && zip(files, identities).allSatisfy { ShelfFileIdentity($0) == $1 }
+  }
+
+  // A temporary capture must survive closing the shelf. Publish its verified
+  // PNG inline, keeping ordinary user-owned files as file references.
+  @concurrent func verifiedImages() async throws -> [URL: Data] {
+    var bytes = [URL: Data]()
+    var remaining = 128 * 1024 * 1024
+    for (url, shot) in captures {
+      guard shot.url == url, (shot.byteCount ?? Int.max) <= remaining else {
+        throw ShotBatchDelivery.Failure.largeCopy
+      }
+      let data = try shot.verifiedData(maximumBytes: remaining)
+      remaining -= data.count
+      bytes[url] = data
+    }
+    return bytes
   }
 }
 
@@ -176,7 +219,7 @@ private struct ActionBatch {
 
   @discardableResult fileprivate func run(
     _ action: ShelfAction, urls: [URL], existing: [URL: ShelfAccess], outputID: UUID?,
-    copied: (Int) -> Void,
+    copied: @escaping @MainActor (Int) -> Void,
     feedback: @escaping @MainActor (String) -> Void
   ) -> Bool {
     guard !busy else {
@@ -192,6 +235,35 @@ private struct ActionBatch {
       return false
     }
     if action == .copy || action == .paths {
+      if action == .copy, !batch.captures.isEmpty {
+        let board = services.board(), original = board.changeCount
+        task = Task {
+          defer { task = nil }
+          do {
+            let images = try await batch.verifiedImages()
+            let writers = try urls.map { url -> any NSPasteboardWriting in
+              guard let png = images[url] else { return url as NSURL }
+              let item = NSPasteboardItem()
+              guard Clip.put(png, as: .png, on: item) else { throw CocoaError(.fileWriteUnknown) }
+              return item
+            }
+            try Task.checkCancellation()
+            guard batch.valid else { throw ShelfRelocation.Failure.changed }
+            guard board.changeCount == original else { return feedback("剪贴板已有新内容，未覆盖") }
+            let version = board.clearContents()
+            guard board.writeObjects(writers), board.changeCount == version else {
+              return feedback("复制失败或剪贴板已变化")
+            }
+            copied(version)
+            feedback("已复制 \(urls.count) 项，临时截图按原尺寸 PNG 交付")
+          } catch ShotBatchDelivery.Failure.largeCopy {
+            feedback(ShotBatchDelivery.Failure.largeCopy.localizedDescription)
+          } catch {
+            if !Task.isCancelled { feedback("截图已变化或无法读取，请重新选择") }
+          }
+        }
+        return true
+      }
       defer { withExtendedLifetime(batch) {} }
       if action == .paths && ShelfCopy.requiresSaveBeforePath(urls, accesses: existing) {
         feedback("包含临时或架内副本，请先用「复制到…」保存到磁盘后再复制长期路径")
@@ -270,37 +342,51 @@ private struct ActionBatch {
         }
         guard !Task.isCancelled else { return }
         guard let (target, remember) = selection else { return feedback("已取消") }
-        guard ShelfIntake.local(target), batch.valid else {
-          return feedback("文件或目标位置已变化，请重新选择")
-        }
-        writing = true
+        guard ShelfIntake.local(target) else { return feedback("目标位置不可用，请重新选择") }
         defer { writing = false }
-        let grant = pinned?.grant ?? ShelfAccess(target)
-        let proposed = remember ? Output(target, grant: grant) : nil
-        defer { withExtendedLifetime(grant) {} }
         do {
+          // Bind the selection before checking sources again or yielding to the
+          // file worker. Even an unremembered folder needs a pinned descriptor.
+          var proposed: Output?
           if action == .zip {
-            try await ShelfFiles.archive(urls, to: target, expecting: batch.identities)
+            let output = try ShelfFiles.archiveDestination(target)
+            writing = true
+            guard batch.valid else { throw ShelfRelocation.Failure.changed }
+            try await ShelfFiles.archive(urls, to: output, expecting: batch.identities,
+                                         captures: batch.captures)
           } else {
-            _ = try await ShelfFiles.copy(urls, to: target, expecting: batch.identities,
-              destination: (pinned ?? proposed)?.identity)
+            let folder = try ShelfImageDestination(target)
+            writing = true
+            guard batch.valid else { throw ShelfRelocation.Failure.changed }
+            if remember { proposed = Output(target, grant: folder.access) }
+            _ = try await ShelfFiles.copy(urls, to: folder, expecting: batch.identities,
+              destination: (pinned ?? proposed)?.identity, captures: batch.captures)
+            guard folder.isCurrent else {
+              throw ShelfFiles.Interrupted(completed: urls.count, total: urls.count)
+            }
           }
           if !Task.isCancelled, started == session, remember {
             guard let proposed else { return feedback("复制已完成，无法保留此位置") }
             output = proposed
           }
-          if !Task.isCancelled {
-            if started == session, let location = pinned ?? proposed {
-              lastResult = "已复制 \(urls.count) 项到文件夹"
-              return notify("已复制 \(urls.count) 项到「\(location.shortcut.name)」")
-            }
-            feedback(action == .zip ? "已生成 ZIP" : "已复制 \(urls.count) 项到文件夹")
+          if started == session, let location = pinned ?? proposed {
+            lastResult = "已复制 \(urls.count) 项到文件夹"
+            return notify("已复制 \(urls.count) 项到「\(location.shortcut.name)」")
           }
+          feedback(action == .zip ? "已生成 ZIP" : "已复制 \(urls.count) 项到文件夹")
+        } catch is CancellationError {
+          feedback("已取消，未写入目标位置")
         } catch let error as ShelfFiles.Interrupted {
-          feedback(action == .zip ? "打包中断，未生成 ZIP。请检查文件和可用空间" : error.message)
+          if let outputID, let pinned, ShelfFileIdentity(pinned.url) != pinned.identity { forgetOutput(outputID) }
+          if action == .zip {
+            feedback(error.cancelled ? "已取消，未生成 ZIP" : "打包中断，未生成 ZIP。请检查文件和可用空间")
+          } else {
+            feedback(error.message)
+          }
         } catch is ShelfFiles.VerificationFailed {
           feedback("已保留原副本，但目标文件校验未通过，请更换磁盘或重试")
-        } catch ShelfRelocation.Failure.changed {
+        } catch ShelfRelocation.Failure.changed, ShelfImages.Failure.changed, ShelfImages.Failure.sourceChanged,
+                ShotSaveDestination.Failure.changed {
           if let outputID { forgetOutput(outputID) }
           feedback("文件或目标位置已变化，请重新选择")
         } catch let error as CocoaError where error.code == .fileWriteFileExists {
@@ -387,8 +473,18 @@ private struct ActionBatch {
     guard let batch else { return }
     let files = batch.files
     index = (index + files.count + delta) % files.count
-    title = "\(files[index].lastPathComponent) · \(index + 1) / \(files.count)"
-    viewer.previewItem = files[index] as NSURL
+    let name = batch.names.title(files[index])
+    title = files.count == 1 ? name : "\(name)（第 \(index + 1) 项，共 \(files.count) 项）"
+    viewer.previewItem = PreviewItem(url: files[index], title: name)
+  }
+
+  private final class PreviewItem: NSObject, QLPreviewItem {
+    let previewItemURL: URL?
+    let previewItemTitle: String?
+    init(url: URL, title: String) {
+      previewItemURL = url
+      previewItemTitle = title
+    }
   }
 
   override func cancelOperation(_ sender: Any?) { close() }

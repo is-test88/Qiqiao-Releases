@@ -3,7 +3,7 @@ import Testing
 
 @testable import Qiqiao
 
-@MainActor private final class ShelfDragSample: NSObject, NSDraggingInfo {
+@MainActor final class ShelfDragSample: NSObject, NSDraggingInfo {
   var draggingSourceOperationMask: NSDragOperation = .copy
   var draggingDestinationWindow: NSWindow?
   var draggingLocation: NSPoint = .zero

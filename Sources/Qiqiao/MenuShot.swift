@@ -102,7 +102,10 @@ struct MenuStill {
     config.showsCursor = false
     // A translucent menu needs its real backdrop, including areas beyond
     // the parent window. Capture just this crop before ending menu tracking.
-    let filter = SCContentFilter(display: monitor, excludingWindows: [])
+    let overlays = ShotBatchWindows.overlayIDs
+    let filter = SCContentFilter(display: monitor, excludingWindows: content.windows.filter {
+      $0.owningApplication?.processID == getpid() && overlays.contains($0.windowID)
+    })
     let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
     return Self(display: display, frame: frame.offsetBy(dx: display.frame.minX, dy: display.frame.minY),
                 image: image)

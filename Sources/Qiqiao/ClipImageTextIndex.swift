@@ -44,9 +44,10 @@ actor ClipImageTextIndex {
   private var inputs: [UUID: Data] = [:]
   private var revision = 0
   private struct Job {
-    let token = UUID()
+    let token: UUID
     let data: Data
-    let task: Task<String?, Never>
+    let task: Task<Void, Never>
+    var waiters: [UUID: CheckedContinuation<String?, Never>] = [:]
   }
   private var jobs: [UUID: Job] = [:]
   private let reader: @Sendable (Data) async -> String?
@@ -74,10 +75,7 @@ actor ClipImageTextIndex {
     cache = cache.filter { liveIDs.contains($0.key) }
     attempted.formIntersection(liveIDs)
     inputs = inputs.filter { liveIDs.contains($0.key) }
-    for (id, job) in jobs where !liveIDs.contains(id) {
-      job.task.cancel()
-      jobs[id] = nil
-    }
+    for id in jobs.keys where !liveIDs.contains(id) { cancelJob(id) }
     return cache
   }
 
@@ -88,39 +86,136 @@ actor ClipImageTextIndex {
       let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
       let width = properties[kCGImagePropertyPixelWidth] as? Int,
       let height = properties[kCGImagePropertyPixelHeight] as? Int,
-      (16...32767).contains(width), (16...65535).contains(height), width <= 160_000_000 / height,
-      let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+      (16...32767).contains(width), (16...65535).contains(height), width <= 160_000_000 / height
     else { return nil }
+    if needsTiles(width: width, height: height), let strips = try? PNGStripSource(history: data),
+      strips.width == width, strips.height == height
+    {
+      do {
+        var result = TallText(height: height)
+        try forEachTile(strips) { result.append($0, top: $1) }
+        return result.text
+      } catch PNGStripSource.Failure.unsupported {
+        // Other PNG layouts still use ImageIO at original depth.
+      } catch { return nil }
+    }
+    guard let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
     return recognizeImage(image)
   }
 
   static func imageData(for clip: Clip) -> Data? {
-    guard clip.parts.count == 1, let part = clip.parts.first else { return nil }
+    guard clip.compactText == nil, clip.parts.count == 1, let part = clip.parts.first else { return nil }
     return part[NSPasteboard.PasteboardType.png.rawValue]
       ?? part[NSPasteboard.PasteboardType.tiff.rawValue]
+  }
+
+  private func cancelJob(_ id: UUID) {
+    guard let job = jobs.removeValue(forKey: id) else { return }
+    job.task.cancel()
+    for waiter in job.waiters.values { waiter.resume(returning: nil) }
+  }
+
+  // The first image may survive while the rest of a batch is removed. Wake
+  // the old batch immediately without interrupting a shared recognition.
+  private func unsubscribe(_ waiter: UUID, from id: UUID) {
+    guard let cancelled = jobs[id]?.waiters.removeValue(forKey: waiter) else { return }
+    cancelled.resume(returning: nil)
+    if !validIDs.contains(id), jobs[id]?.waiters.isEmpty == true { cancelJob(id) }
+  }
+
+  private func finish(_ id: UUID, token: UUID, text: String?) {
+    guard jobs[id]?.token == token, let job = jobs.removeValue(forKey: id) else { return }
+    for waiter in job.waiters.values { waiter.resume(returning: text) }
   }
 
   // A second sync or an explicit copy can join the recognition already in
   // progress. Never publish an old reply after the payload has been replaced.
   func read(_ clip: Clip) async -> String? {
     guard !Task.isCancelled, let input = Self.imageData(for: clip) else { return nil }
-    if inputs[clip.id] == input, let value = cache[clip.id] { return value }
-    let job: Job
-    if let existing = jobs[clip.id], existing.data == input {
-      job = existing
-    } else {
-      jobs[clip.id]?.task.cancel()
-      job = Job(data: input, task: Task { [reader] in await reader(input) })
-      jobs[clip.id] = job
+    let id = clip.id, waiter = UUID()
+    if inputs[id] == input, let value = cache[id] { return value }
+    let value: String? = await withTaskCancellationHandler {
+      await withCheckedContinuation { continuation in
+        guard !Task.isCancelled else { continuation.resume(returning: nil); return }
+        if jobs[id]?.data != input {
+          cancelJob(id)
+          let token = UUID()
+          let task = Task { [reader, weak self] in
+            guard !Task.isCancelled else { return }
+            let text = await reader(input)
+            await self?.finish(id, token: token, text: text)
+          }
+          jobs[id] = Job(token: token, data: input, task: task)
+        }
+        jobs[id]?.waiters[waiter] = continuation
+      }
+    } onCancel: {
+      Task { await self.unsubscribe(waiter, from: id) }
     }
-    let value = await job.task.value
-    if jobs[clip.id]?.token == job.token { jobs[clip.id] = nil }
-    return job.task.isCancelled || Task.isCancelled ? nil : value
+    return Task.isCancelled ? nil : value
   }
 
   static func tileRows(y: Int, height: Int, total: Int, overlap: Int) -> Range<Double> {
     let inset = Double(overlap / 2) / Double(height)
     return (y == 0 ? 0 : inset)..<(y + height == total ? 1 : 1 - inset)
+  }
+
+  // Smaller native-resolution windows reduce Vision's need to rescale fine
+  // type. Both the memory and file paths keep an 80 px margin on each seam.
+  private static let tileHeight = 1200
+  private static let overlap = 160
+  private static func needsTiles(width: Int, height: Int) -> Bool {
+    height > 2400 && Double(height) / Double(width) > 2.2
+  }
+
+  private struct TallText {
+    let height: Int
+    var lines: [String] = []
+    mutating func append(_ tile: CGImage, top: Int) {
+      let rows = tileRows(y: top, height: tile.height, total: height, overlap: overlap)
+      guard let chunk = try? autoreleasepool(invoking: {
+        try ImageReading.words(tile, rows: rows, background: true, layout: .readable)
+      }) else { return }
+      for raw in chunk.split(separator: "\n") {
+        let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !line.isEmpty { lines.append(line) }
+      }
+    }
+    var text: String? { lines.isEmpty ? nil : lines.joined(separator: "\n") }
+  }
+
+  // Use the exact same native-size, overlapping OCR windows without decoding
+  // an entire long capture. A partial result must not survive a failed trailer.
+  static func forEachTile(_ source: PNGStripSource, use: (CGImage, Int) throws -> Void) throws {
+    let stride = source.width * 4
+    var buffer = Data(count: stride * min(source.height, tileHeight))
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { throw PNGStripSource.Failure.unsupported }
+    var top = 0, row = 0
+    try source.readRows(convertedTo: .sRGB) { bytes in
+      let offset = (row - top) * stride
+      buffer.withUnsafeMutableBytes { (output: UnsafeMutableRawBufferPointer) in
+        output[offset..<(offset + stride)].copyBytes(from: bytes)
+      }
+      row += 1
+      guard row - top == tileHeight || row == source.height else { return }
+      try autoreleasepool {
+        let pixels = buffer.prefix((row - top) * stride)
+        guard let provider = CGDataProvider(data: pixels as CFData),
+          let tile = CGImage(width: source.width, height: row - top, bitsPerComponent: 8,
+            bitsPerPixel: 32, bytesPerRow: stride, space: space,
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue), provider: provider,
+            decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+        else { throw PNGStripSource.Failure.unsupported }
+        try use(tile, top)
+      }
+      if row < source.height {
+        buffer.withUnsafeMutableBytes { (output: UnsafeMutableRawBufferPointer) in
+          let base = output.baseAddress!
+          _ = memmove(base, base + (tileHeight - overlap) * stride, overlap * stride)
+        }
+        top = row - overlap
+      }
+    }
   }
 
   static func recognizeImage(_ image: CGImage) -> String? {
@@ -129,34 +224,23 @@ actor ClipImageTextIndex {
     guard width >= 16, height >= 16, width <= 32767, height <= 65535 else { return nil }
 
     // Slice tall images so Vision does not downsample text into illegibility.
-    if height > 2400 && Double(height) / Double(max(1, width)) > 2.2 {
-      let tileHeight = 1800
-      let overlap = 140
-      var lines: [String] = []
+    if needsTiles(width: width, height: height) {
+      var result = TallText(height: height)
       var y = 0
       while y < height {
         if Task.isCancelled { return nil }
         let h = min(tileHeight, height - y)
         let rect = CGRect(x: 0, y: y, width: width, height: h)
-        let rows = tileRows(y: y, height: h, total: height, overlap: overlap)
-        if let tile = image.cropping(to: rect),
-          let chunk = try? autoreleasepool(invoking: { try ImageReading.words(tile, rows: rows, background: true) })
-        {
-          for rawLine in chunk.split(separator: "\n") {
-            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !line.isEmpty {
-              lines.append(line)
-            }
-          }
-        }
+        if let tile = image.cropping(to: rect) { result.append(tile, top: y) }
         if y + h >= height { break }
         y += tileHeight - overlap
       }
-      let joined = lines.joined(separator: "\n")
-      return joined.isEmpty ? nil : joined
+      return result.text
     }
 
-    guard let raw = try? autoreleasepool(invoking: { try ImageReading.words(image, background: true) }) else {
+    guard let raw = try? autoreleasepool(invoking: {
+      try ImageReading.words(image, background: true, layout: .readable)
+    }) else {
       return nil
     }
     let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)

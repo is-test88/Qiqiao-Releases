@@ -7,6 +7,16 @@ import Foundation
 struct LocalStorage {
   let directory: URL
 
+  // TMPDIR can point at a remote volume. Check the actual open object
+  // before writing even the first byte. Never log or retain volume data.
+  static func hasSpace(on descriptor: Int32, for bytes: Int, localOnly: Bool = false) -> Bool? {
+    var volume = statfs()
+    guard bytes >= 0, fstatfs(descriptor, &volume) == 0, volume.f_bsize > 0 else { return nil }
+    if localOnly && volume.f_flags & UInt32(MNT_LOCAL) == 0 { return false }
+    let block = UInt64(volume.f_bsize)
+    return (UInt64(bytes) + block - 1) / block <= volume.f_bavail
+  }
+
   func read(_ name: String, limit: Int) throws -> Data? {
     let fd = open(directory.appendingPathComponent(name).path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
     guard fd >= 0 else {

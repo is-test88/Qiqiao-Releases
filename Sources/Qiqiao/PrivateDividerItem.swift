@@ -98,7 +98,7 @@ import AppKit
     button.image = NSImage(systemSymbolName: hidden ? "lock.fill" : "lock.open", accessibilityDescription: label)
     button.imagePosition = hidden ? .imageTrailing : .imageOnly
     button.alignment = hidden ? .right : .center
-    button.toolTip = label + " · ⌘ 拖动调整位置"
+    button.toolTip = label + "，按住 ⌘ 拖动可调整位置"
     button.setAccessibilityLabel(label)
     button.setAccessibilityHelp(button.toolTip)
   }

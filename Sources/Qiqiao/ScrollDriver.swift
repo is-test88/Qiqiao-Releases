@@ -76,6 +76,17 @@ struct ScrollDriver {
   }
   static let tag: Int64 = 0x5149_5343_524C
 
+  // Count actual input rather than assuming that an unchanged final
+  // location means nobody moved, pressed or dragged the mouse.
+  private static var pointerActivity: UInt64 {
+    var result: UInt64 = 0
+    for type: CGEventType in [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown,
+                              .leftMouseDragged, .rightMouseDragged, .otherMouseDragged] {
+      result += UInt64(CGEventSource.counterForEventType(.hidSystemState, eventType: type))
+    }
+    return result
+  }
+
   /// AppKit discards wheel events sent directly to a PID with windowNumber 0.
   /// Let WindowServer assign the window at the verified point. Recheck the
   /// original hit in the same main-actor turn as the post.
@@ -85,23 +96,23 @@ struct ScrollDriver {
     guard event.type == .scrollWheel, target.bounds.contains(point),
       event.getIntegerValueField(.eventTargetUnixProcessID) == Int64(target.pid),
       event.getIntegerValueField(.eventSourceUserData) == tag,
-      NSEvent.pressedMouseButtons == 0, let origin = CGEvent(source: nil)?.location,
-      current() == target else { return false }
-    let moves = CGEventSource.counterForEventType(.hidSystemState, eventType: .mouseMoved)
+      current() == target, NSEvent.pressedMouseButtons == 0 else { return false }
+    let activity = pointerActivity
+    guard let origin = CGEvent(source: nil)?.location, pointerActivity == activity else { return false }
+    let deadline = ContinuousClock.now + .milliseconds(100)
     event.post(tap: .cgSessionEventTap)
     guard origin != point else { return true }
-    // Delivery can also relocate the pointer. Restore it only if the posted
-    // pulse moved it to this point and the user has not touched the mouse.
-    // A cancelled capture must still let the last pulse settle.
-    Task { @MainActor in
-      let deadline = ContinuousClock.now + .milliseconds(40)
+    // WindowServer delivers asynchronously, sometimes while the main
+    // actor is rendering the preview. Don't tie this short guard to its
+    // run loop or to the lifetime of the cancelled scroll driver.
+    Task.detached(priority: .userInitiated) {
       while ContinuousClock.now < deadline {
         try? await Task.sleep(for: .milliseconds(2))
-        guard ContinuousClock.now < deadline, NSEvent.pressedMouseButtons == 0,
-          CGEventSource.counterForEventType(.hidSystemState, eventType: .mouseMoved) == moves,
-          let location = CGEvent(source: nil)?.location else { return }
+        guard let location = CGEvent(source: nil)?.location else { return }
         if location == origin { continue }
-        if location == point { CGWarpMouseCursorPosition(origin) }
+        guard location == point, NSEvent.pressedMouseButtons == 0, pointerActivity == activity,
+          ContinuousClock.now < deadline, CGEvent(source: nil)?.location == point else { return }
+        CGWarpMouseCursorPosition(origin)
         return
       }
     }

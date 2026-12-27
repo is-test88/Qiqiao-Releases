@@ -37,7 +37,7 @@ struct ClipRelinkTests {
     let linked = result.entries[1]
     #expect(linked.created == item.created && linked.source == item.source)
     #expect(linked.pinned && linked.boardID == board.id)
-    #expect(linked.title == "4 项 · " + new.path)
+    #expect(linked.title == Clip.titlePrefix(count: 4) + new.path)
     #expect(
       linked.parts[0] == [
         Tag.fileURL.rawValue: updated, Tag.URL.rawValue: updated,

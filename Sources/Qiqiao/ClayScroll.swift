@@ -155,34 +155,65 @@ private struct ClayRail: View {
     }
   }
 }
+// Predict the same viewport for layout and zoom. SwiftUI can report the new
+// image size one pass before the rails take space away from the old viewport.
+struct ScrollRails {
+  static let gutter: CGFloat = 14
+  let vertical: Bool
+  let horizontal: Bool
+  let viewport: CGSize
+
+  init(_ axes: Axis.Set, available: CGSize, extent: CGSize) {
+    // Start from the full frame. Otherwise two obsolete rails can keep
+    // each other alive after the content shrinks or the panel grows.
+    let needsY = axes.contains(.vertical) && extent.height > available.height + 0.5
+    let needsX = axes.contains(.horizontal) && extent.width > available.width + 0.5
+    vertical = needsY || (needsX && axes.contains(.vertical)
+      && extent.height > available.height - Self.gutter + 0.5)
+    horizontal = needsX || (needsY && axes.contains(.horizontal)
+      && extent.width > available.width - Self.gutter + 0.5)
+    viewport = CGSize(width: max(0, available.width - (vertical ? Self.gutter : 0)),
+                      height: max(0, available.height - (horizontal ? Self.gutter : 0)))
+  }
+
+  func zoomOrigin(from previous: CGSize, visible: CGRect, to size: CGSize) -> CGPoint? {
+    guard vertical || horizontal, viewport.width > 0, viewport.height > 0,
+      previous.width > 0, previous.height > 0, !visible.isEmpty, previous != size else { return nil }
+    // Keep the part the user was viewing. When an axis fit, its negative
+    // inset and half-pixel rounding are not a deliberate pan.
+    func offset(_ old: CGFloat, _ shown: CGFloat, _ center: CGFloat,
+                _ length: CGFloat, _ span: CGFloat) -> CGFloat {
+      let ratio = old <= shown || abs(center - old / 2) <= 1 ? 0.5 : center / old
+      return max(0, min(length - span, length * ratio - span / 2))
+    }
+    return CGPoint(
+      x: offset(previous.width, visible.width, visible.midX, size.width, viewport.width),
+      y: offset(previous.height, visible.height, visible.midY, size.height, viewport.height))
+  }
+}
+
 struct ClayScroll<Content: View>: View {
   let axes: Axis.Set
   let mapsVerticalWheel: Bool
+  let preservesZoomFocus: Bool
   let content: Content
   @State private var position = ScrollPosition()
   @State private var wheel = WheelTarget()
   @State private var available = CGSize.zero
   @State private var extent = CGSize.zero
   @State private var visible = CGRect.zero
-  init(_ axes: Axis.Set = .vertical, mapsVerticalWheel: Bool = false, @ViewBuilder content: () -> Content) {
+  init(_ axes: Axis.Set = .vertical, mapsVerticalWheel: Bool = false, preservesZoomFocus: Bool = false,
+       @ViewBuilder content: () -> Content) {
     self.axes = axes
     self.mapsVerticalWheel = mapsVerticalWheel && axes == .horizontal
+    self.preservesZoomFocus = preservesZoomFocus && axes.contains([.horizontal, .vertical])
     self.content = content()
   }
   var body: some View {
-    // Start from the full frame. Using the inset viewport here lets two obsolete
-    // rails keep each other alive after the content shrinks or the panel grows.
-    let gutter: CGFloat = 14
-    let needsY = axes.contains(.vertical) && extent.height > available.height + 0.5
-    let needsX = axes.contains(.horizontal) && extent.width > available.width + 0.5
-    let vertical =
-      needsY
-      || (needsX && axes.contains(.vertical)
-        && extent.height > available.height - gutter + 0.5)
-    let horizontal =
-      needsX
-      || (needsY && axes.contains(.horizontal)
-        && extent.width > available.width - gutter + 0.5)
+    let gutter = ScrollRails.gutter
+    let rails = ScrollRails(axes, available: available, extent: extent)
+    let vertical = rails.vertical
+    let horizontal = rails.horizontal
     // Single-axis content must get the same proposal before and after overflow.
     // Keep its edge inside the scroll view so the rail never covers row actions.
     let dual = axes.contains([.horizontal, .vertical])
@@ -194,15 +225,15 @@ struct ClayScroll<Content: View>: View {
     }
       .scrollIndicators(.never)
       .scrollPosition($position)
-      .onScrollGeometryChange(for: CGSize.self) {
-        $0.contentSize
-      } action: { _, new in
-        extent = new
-      }
-      .onScrollGeometryChange(for: CGRect.self) {
-        CGRect(origin: $0.contentOffset, size: $0.containerSize)
-      } action: { _, new in
-        visible = new
+      .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { old, new in
+        extent = new.contentSize
+        visible = CGRect(origin: new.contentOffset, size: new.containerSize)
+        guard preservesZoomFocus, old.contentSize != new.contentSize else { return }
+        let next = ScrollRails(axes, available: available, extent: new.contentSize)
+        if let point = next.zoomOrigin(from: old.contentSize,
+          visible: CGRect(origin: old.contentOffset, size: old.containerSize), to: new.contentSize) {
+          position.scrollTo(point: point)
+        }
       }
       .padding(.trailing, dual && vertical ? gutter : 0)
       .padding(.bottom, dual && horizontal ? gutter : 0)

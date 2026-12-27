@@ -92,18 +92,34 @@ enum BarGlyphs {
   }
 }
 
+extension BarRecovery.Owner {
+  @MainActor var runningApplication: NSRunningApplication? {
+    guard pid > 0, let launched, !bundle.isEmpty,
+      let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
+      app.bundleIdentifier == bundle, app.processStartDate == launched else { return nil }
+    return app
+  }
+
+  // Launch Services can supply the running app before supplying its icon.
+  // Only use the bundle of this process incarnation, never a name or a
+  // lookup by bundle identifier that could return a different installation.
+  @MainActor func icon(primary: (NSRunningApplication) -> NSImage? = { $0.icon }) -> NSImage? {
+    guard let app = runningApplication else { return nil }
+    if let image = primary(app) { return image }
+    guard let url = app.bundleURL, url.isFileURL, url.pathExtension == "app" else { return nil }
+    return NSWorkspace.shared.icon(forFile: url.path)
+  }
+}
+
 // Grouping is per application. Resolve the app icon on the first draw, independently
 // of screen capture and AX. Only the interactive strip needs live status images.
 @MainActor final class BarGroupIcons {
   private var icons: [BarRecovery.Owner: NSImage] = [:]
 
   func icon(for row: Target) -> NSImage? {
-    guard row.pid > 0, let started = row.launched, !row.bundle.isEmpty else { return nil }
     let owner = BarRecovery.Owner(row)
     if let icon = icons[owner] { return icon }
-    guard let app = NSRunningApplication(processIdentifier: row.pid), !app.isTerminated,
-      app.bundleIdentifier == row.bundle, app.processStartDate == started,
-      let source = app.icon else { return nil }
+    guard let source = owner.icon() else { return nil }
     let size = NSSize(width: 20, height: 20)
     let proposed = NSRect(origin: .zero, size: size)
     var rect = proposed

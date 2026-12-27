@@ -31,11 +31,14 @@ struct CycleProfileEditor: View {
 
   var body: some View {
     Group {
-      WorkspacePage {
-        WorkspaceGroup("按住 ⌥ 选择，松开切换") { controls }
+      // Keep the confirmation buttons outside the independently scrolling reviews.
+      if session.pending != nil || exporting {
+        controls.padding(16).workspaceSurface().padding(4)
+      } else {
+        WorkspacePage { controls.padding(16).workspaceSurface() }
       }
     }
-    .font(.system(size: 12)).foregroundStyle(Color.ink)
+    .font(WorkspaceType.row).foregroundStyle(Color.ink)
     .buttonStyle(ClayButton()).toggleStyle(ClaySwitch())
     .disabled(session.busy)
     .onExitCommand(perform: cancel)
@@ -79,101 +82,77 @@ struct CycleProfileEditor: View {
     VStack(alignment: .leading, spacing: 12) {
       HStack {
         returnButton
-        Label("窗口切换偏好无法读取", systemImage: "exclamationmark.triangle")
+        Label("无法读取窗口切换设置", systemImage: "exclamationmark.triangle")
           .font(.headline).accessibilityAddTraits(.isHeader)
         Spacer()
       }
       VStack(alignment: .leading, spacing: 5) {
         Text("已保留原设置，暂停更改和导入导出。").fontWeight(.semibold)
         Text("请返回「切换例外」修复规则，或使用原版本的七巧恢复设置。")
-      }.frame(maxWidth: .infinity, alignment: .leading).padding(10).bed(14)
+      }.frame(maxWidth: .infinity, alignment: .leading)
     }
   }
 
-  private func applicationsOnly(_ appearance: CycleAppearance) -> Bool {
-    appearance.appsOnly || !model.catalog.trusted
+  private func usesWindowFilters(_ appearance: CycleAppearance) -> Bool {
+    appearance.usesWindowFilters(authorized: model.catalog.trusted, bindings: model.shortcut.cycleBindings)
   }
 
   @ViewBuilder private var settings: some View {
     let appearance = session.value.appearance
-    let applications = applicationsOnly(appearance)
+    let showWindowFilters = usesWindowFilters(appearance)
     HStack {
       returnButton
-
-      if applications {
-        Text("按应用切换，窗口状态和分组暂不生效").font(.caption)
-      }
       Spacer()
       Button(action: { session.undo() }) {
         Label("撤销", systemImage: "arrow.uturn.backward")
       }.disabled(!session.undoAvailable).panelHint("撤销上一次设置更改")
       Button("恢复默认…") { session.requestReset() }
-        .accessibilityHint("预览将被清除的例外和要恢复的切换偏好")
+        .panelHint("确认后将恢复默认设置并清空切换例外。")
     }
     HStack(spacing: 12) {
-      Label("浮窗主题", systemImage: "paintpalette").frame(width: 80, alignment: .leading)
+      Text("浮窗主题").fixedSize()
       ClaySegments(values: CycleTheme.allCases, selection: setting(\.theme)) { $0.label }
         .accessibilityElement(children: .contain).accessibilityLabel("浮窗主题")
-
-    }.clayRow()
-    HStack(spacing: 16) { behavior; Spacer() }.clayRow()
+    }
     HStack(spacing: 12) {
-      Label("显示延迟", systemImage: "timer").frame(width: 80, alignment: .leading)
+      Text("显示延时").fixedSize()
       ClaySegments(values: CycleDelay.allCases, selection: setting(\.delay)) { $0.label }
-        .accessibilityElement(children: .contain).accessibilityLabel("浮窗显示延迟")
-        .panelHint("延迟浮窗出现的时间，方便快速切换")
-      let position = appearance.desktopScope.label
-      let state = appearance.windowScope.label
-      let summary = applications ? position : position + " · " + state
-      let hint = "屏幕位置适用于应用和窗口。窗口状态仅用于按窗口切换。主面板筛选不变。"
-      Menu {
-        Menu("屏幕位置 · " + position) {
-          CycleDesktopChoices(scope: setting(\.desktopScope))
-        }
-        Menu("窗口状态 · " + state + (applications ? "（暂不生效）" : "")) {
-          CycleScopeChoices(scope: setting(\.windowScope), applications: applications)
-        }
-      } label: {
-        Label("范围 · " + summary, systemImage: "line.3.horizontal.decrease.circle")
-          .lineLimit(1).frame(minWidth: 132, alignment: .leading)
-      }.clayMenu().fixedSize()
-        .accessibilityLabel("快捷切换的屏幕位置与窗口状态")
-        .accessibilityValue(summary)
-        .accessibilityHint(hint).help(hint)
-    }.clayRow()
-    HStack {
-      Menu {
-        CyclePointerChoices(mode: setting(\.pointer))
-      } label: {
-        Text("指针跟随 · " + appearance.pointer.label).lineLimit(1)
-      }.clayMenu().fixedSize()
-        .accessibilityLabel("指针跟随焦点")
-        .accessibilityValue(appearance.pointer.label)
-        .accessibilityHint(CyclePointerChoices.hint)
-        .help(CyclePointerChoices.hint)
-      if session.busy {
-        ProgressView().controlSize(.small).accessibilityLabel("正在处理配置文件")
+        .accessibilityElement(children: .contain).accessibilityLabel("显示延时")
+        .panelHint("快速切换时可跳过浮窗。")
+    }
+    HStack(spacing: 32) {
+      StudioToggleRow("切换动效", isOn: setting(\.animated))
+        .panelHint("优先遵循系统的「减少动态效果」设置。")
+      if showWindowFilters {
+        StudioToggleRow("按应用分组", isOn: setting(\.grouped))
+          .panelHint("按窗口切换时，将同一应用的窗口排在一起。")
       }
-      let note =
-        reduceMotion && session.value.appearance.animated
-        ? "系统已减少动态效果。"
-        : "当前有 \(session.value.rules.items.count) 条例外。"
-      status(note + "导出文件会明文保存应用名和标题关键词。")
-      Button(action: { session.chooseFile() }) {
-        Label("导入…", systemImage: "square.and.arrow.down")
-      }.accessibilityHint("选取文件后先对照设置，确认后才会替换")
-      Button(action: { exporting = true }) {
-        Label("导出…", systemImage: "square.and.arrow.up")
-      }.accessibilityHint("导出前可查看将以明文保存的内容")
+    }
+    HStack(spacing: 12) {
+      Text("显示范围")
+      Picker("屏幕位置", selection: setting(\.desktopScope)) {
+        ForEach(DesktopScope.allCases, id: \.self) { Text($0.label).tag($0) }
+      }.labelsHidden().fixedSize().panelHint(appearance.desktopScope.hint)
+      if showWindowFilters {
+        Picker("窗口状态", selection: setting(\.windowScope)) {
+          ForEach(WindowScope.allCases, id: \.self) { Text($0.label).tag($0) }
+        }.labelsHidden().fixedSize().panelHint("仅用于按窗口切换的快捷键")
+      }
+      Spacer(minLength: 4)
+      Picker("指针跟随焦点", selection: setting(\.pointer)) {
+        ForEach(CyclePointerMode.allCases, id: \.self) { Text($0.label).tag($0) }
+      }.fixedSize().panelHint(CyclePointerChoices.hint)
+    }.frame(minHeight: 28)
+    HStack {
+      if session.busy {
+        ProgressView().controlSize(.small).accessibilityLabel("正在处理设置文件")
+      }
+      status(reduceMotion && appearance.animated ? "系统已开启减少动态效果" : "")
+      Button("导入设置…") { session.chooseFile() }
+        .fixedSize().panelHint("先核对设置和例外，确认后替换。")
+      Button("导出设置…") { exporting = true }
+        .fixedSize().panelHint("文件会明文保存应用名称、标识和标题关键词。")
     }.frame(minHeight: 32)
-  }
-
-  @ViewBuilder private var behavior: some View {
-      Toggle("动效", isOn: setting(\.animated)).fixedSize()
-        .help("系统开启「减少动态效果」时优先遵循系统设置")
-      let hint = applicationsOnly(session.value.appearance) ? "已保留设置，按应用切换时暂不生效" : "按当前排序将同一应用的窗口相邻显示"
-      Toggle("同应用窗口放在一起", isOn: setting(\.grouped)).fixedSize()
-        .help(hint).accessibilityHint(hint)
   }
 
   private func status(_ hint: String) -> some View {
@@ -184,7 +163,7 @@ struct CycleProfileEditor: View {
   }
 
   private var warning: String {
-    session.resetting ? "恢复默认会清空全部切换例外" : "导入会替换当前切换偏好和全部例外"
+    session.resetting ? "恢复默认会清空全部切换例外" : "导入会替换当前切换设置和全部例外"
   }
 
   @ViewBuilder private func comparison(_ next: CycleProfile) -> some View {
@@ -199,8 +178,8 @@ struct CycleProfileEditor: View {
       details(session.resetting ? "恢复后" : "导入后", next)
     }
     HStack {
-      status("请核对应用名和标题关键词，导出时会明文保存。滚动可看全部。")
-      Button(session.resetting ? "恢复并清空例外" : "确认替换", role: .destructive) {
+      status("请核对应用名称和标题关键词。")
+      Button(session.resetting ? "恢复并清空例外" : "替换设置和例外", role: .destructive) {
         session.confirm()
       }.accessibilityHint(warning)
       Button("取消", action: cancel).buttonStyle(ClayButton(primary: true))
@@ -216,7 +195,7 @@ struct CycleProfileEditor: View {
     }
     details("将要导出", session.value)
     HStack {
-      Text("请保存在可信位置。导入不改变快捷键开关，已开启时按新例外生效。")
+      Text("请保存在可信位置，分享前请检查内容。")
       Spacer()
       Button("取消", action: cancel)
       Button("选择保存位置…") {
@@ -230,70 +209,47 @@ struct CycleProfileEditor: View {
     let appearance = profile.appearance
     let rules = profile.rules.items
     let fallback = !appearance.appsOnly && !model.catalog.trusted
-    let heading = "\(title) · \(rules.count) 条例外"
-    return VStack(alignment: .leading, spacing: 4) {
-      Text(heading).fontWeight(.semibold).accessibilityAddTraits(.isHeader)
+    return VStack(alignment: .leading, spacing: 8) {
+      HStack {
+        Text(title).fontWeight(.semibold).accessibilityAddTraits(.isHeader)
+        Spacer()
+        Text("\(rules.count) 条例外").foregroundStyle(Color.studioDetail)
+      }
       ClayScroll {
-        VStack(alignment: .leading, spacing: 2) {
-          Text(
-            "\(appearance.theme.label) · \(appearance.delay.label) · 动效\(appearance.animated ? "开" : "关")"
-          )
-          Text("指针跟随焦点 · " + appearance.pointer.label)
-            .help(CyclePointerChoices.hint).accessibilityHint(CyclePointerChoices.hint)
-          Text(layout(appearance))
-          VStack(alignment: .leading, spacing: 2) {
-            Text("配置排序 · " + profile.order.label(applications: appearance.appsOnly))
-            if fallback {
-              Text("当前按应用切换 · " + profile.order.label(applications: true))
-            }
+        VStack(alignment: .leading, spacing: 6) {
+          LabeledContent("浮窗主题", value: appearance.theme.label)
+          LabeledContent("显示延时", value: appearance.delay.label)
+          LabeledContent("切换动效", value: appearance.animated ? "开" : "关")
+          LabeledContent("指针跟随焦点", value: appearance.pointer.label)
+            .panelHint(CyclePointerChoices.hint)
+          LabeledContent("切换对象", value: appearance.appsOnly ? "应用" : "窗口")
+          LabeledContent("切换器样式", value: appearance.style.label(applications: appearance.appsOnly))
+          LabeledContent("大小", value: appearance.size.label)
+          LabeledContent("排序方式", value: profile.order.label(applications: appearance.appsOnly))
+          if fallback {
+            LabeledContent("当前按应用切换", value: profile.order.label(applications: true))
           }
-          .fixedSize(horizontal: false, vertical: true)
-          .accessibilityElement(children: .combine)
-          Text("屏幕位置 · " + appearance.desktopScope.label)
-          if appearance.desktopScope != .all {
-            Text(
-              applicationsOnly(appearance)
-                ? CycleDesktopChoices.appHint : CycleDesktopChoices.windowHint
-            )
-            .fixedSize(horizontal: false, vertical: true)
-            if appearance.desktopScope == .offScreen {
-              Text(CycleDesktopChoices.offScreenHint).fixedSize(horizontal: false, vertical: true)
-            }
-          }
-          Text("窗口状态 · " + appearance.windowScope.label)
-          Text("同应用窗口放在一起 · " + (appearance.grouped ? "开" : "关"))
-          if applicationsOnly(appearance) {
-            Text("按应用切换时，窗口状态和分组暂不生效，屏幕位置仍有效。")
+          LabeledContent("屏幕位置", value: appearance.desktopScope.label)
+            .panelHint(appearance.desktopScope.hint)
+          LabeledContent("窗口状态", value: appearance.windowScope.label)
+          LabeledContent("按应用分组", value: appearance.grouped ? "开" : "关")
+          if !usesWindowFilters(appearance) {
+            Text("按应用切换时，窗口状态和分组暂不生效。")
+              .font(WorkspaceType.detail).foregroundStyle(Color.studioDetail)
           }
           ForEach(rules) { rule in
             Divider()
             Text(verbatim: describe(rule)).fixedSize(horizontal: false, vertical: true)
           }
         }.frame(maxWidth: .infinity, alignment: .leading)
-      }.accessibilityElement(children: .contain).accessibilityLabel(heading + "，切换偏好和例外详情")
-    }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).clayRow()
-  }
-
-  private func layout(_ value: CycleAppearance) -> String {
-    let style =
-      switch value.style {
-      case .detail: "完整列表"
-      case .title: value.appsOnly ? "仅应用名称" : "仅标题"
-      case .icon: "仅图标"
-      }
-    let size =
-      switch value.size {
-      case .compact: "紧凑"
-      case .regular: "标准"
-      case .large: "大"
-      }
-    return [value.appsOnly ? "应用优先" : "窗口优先", style, size].joined(separator: " · ")
+      }.accessibilityElement(children: .contain).accessibilityLabel(title + "的切换设置和例外")
+    }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
   }
 
   private func describe(_ rule: CycleRule) -> String {
-    let action = rule.pause ? "让出快捷键" : "排除"
     let target = rule.bundle.isEmpty ? "所有应用" : "\(rule.name)（\(rule.bundle)）"
-    let keyword = rule.title.isEmpty ? "" : " · 标题包含「\(rule.title)」"
-    return action + " · " + target + keyword
+    if rule.pause { return "\(target) 位于前台时让出快捷键" }
+    if rule.title.isEmpty { return "排除 \(target)" }
+    return "排除 \(target) 中标题包含「\(rule.title)」的窗口"
   }
 }

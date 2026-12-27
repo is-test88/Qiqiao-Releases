@@ -126,7 +126,7 @@ struct BarSpacingMenu: View {
   let strip: BarStrip
 
   var body: some View {
-    Menu("工具条图标间距 · " + strip.spacing.title) {
+    Menu("工具条图标间距（" + strip.spacing.title + "）") {
       Picker("图标间距", selection: Binding(get: { strip.spacing }, set: { strip.setSpacing($0) })) {
         ForEach(BarStripSpacing.allCases, id: \.self) { value in
           Text(value.title).tag(value)

@@ -12,17 +12,20 @@ import SwiftUI
     cancel()
     task = Task {
       do {
+        let found = try await EditorRedactionFinder.find(in: source, marks: marks)
+        guard !Task.isCancelled else { return }
+        guard !found.isEmpty else {
+          task = nil
+          notice("未找到可遮挡内容，请检查图片，必要时手动添加实色遮挡")
+          return
+        }
+        // Only the review UI needs a full image. Keep it out of the
+        // recognition peak and do not render it on empty or cancelled reads.
         guard let visible = try await Capture.readable(source, marks: marks) else {
           throw CocoaError(.fileReadTooLarge)
         }
         try Task.checkCancellation()
-        let found = try await EditorRedactionFinder.find(in: visible)
-        guard !Task.isCancelled else { return }
         task = nil
-        guard !found.isEmpty else {
-          notice("未找到可遮挡内容，请检查图片，必要时手动添加实色遮挡")
-          return
-        }
         suggestions = found
         image = visible
       } catch {
@@ -75,7 +78,7 @@ struct EditorRedactionReview: View {
             HStack {
               Text("识别到 \(session.suggestions.count) 处").font(.headline)
               Spacer()
-              Button(all ? "取消全选" : "全选") {
+              SelectAllButton(clear: all) {
                 for i in session.suggestions.indices { session.suggestions[i].selected = !all }
               }
             }

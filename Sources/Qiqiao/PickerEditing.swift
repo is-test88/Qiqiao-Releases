@@ -47,12 +47,15 @@ extension PickerSession {
     guard canOrganize else { return false }
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     var next = model.history
+    var original: Clip?
     if let source {
       guard let i = next.entries.firstIndex(where: ClipVersion(source).matches),
         next.entries[i].parts == source.parts, next.entries[i].nickname == source.nickname
       else { return false }
+      original = next.entries[i]
       next.entries[i].nickname = trimmed.isEmpty ? nil : trimmed
       guard next.entries[i].validNickname else { return false }
+      if next.entries[i].nickname == source.nickname { work = nil; return true }
       selected = source.id
     } else {
       guard !trimmed.isEmpty, text.utf8.count <= 1_048_576 else { return false }
@@ -67,9 +70,11 @@ extension PickerSession {
       scope(clip.boardID, pinned: clip.pinned && clip.boardID == nil)
       selected = clip.id
     }
+    let previous = request
     model.history = next
-    if let source {
-      rememberOrganization([source])
+    if let original {
+      keepPageAfterRename(previous)
+      rememberOrganization([original])
     }
     work = nil
     return true
@@ -94,6 +99,7 @@ struct InlineCardName: View {
   var body: some View {
     HStack(spacing: 4) {
       TextField("卡片名称", text: $draft.text)
+        .lineLimit(1).frame(minWidth: 0, maxWidth: .infinity)
         .textFieldStyle(.plain).font(.system(size: 13, weight: .semibold))
         .focused($focused).onSubmit(save)
         .onChange(of: draft.text) { draft.error = "" }
@@ -134,13 +140,13 @@ struct PickerEntryForm: View {
         Text(problem).foregroundStyle(.red)
         Spacer()
         Button("取消") { session.work = nil }
-        Button("保存") {
+        Button("保存文本") {
           if !session.saveEntry(text, renaming: nil) {
             problem = "请检查空白、重复内容、1 MiB 上限或收藏板状态"
           }
         }.buttonStyle(ClayButton(primary: true)).keyboardShortcut(.return, modifiers: .command)
       }
-    }.padding().frame(maxWidth: 780)
+    }.padding().frame(maxWidth: .infinity)
   }
 }
 
@@ -180,7 +186,7 @@ struct PickerRemoval: View {
         Button("取消") { session.work = nil }
         Button("删除记录", role: .destructive) { session.confirmRemoval(item, generation: generation) }
       }
-    }.frame(maxWidth: 460).padding()
+    }.frame(maxWidth: .infinity).padding()
   }
 }
 
@@ -200,23 +206,23 @@ struct PickerFilterForm: View {
         Picker("来源", selection: $draft.source) {
           Text("全部来源").tag(String?.none)
           ForEach(session.page?.sources ?? [], id: \.self) { name in
-            Text(name.isEmpty ? "来源未知" : name).tag(Optional(name))
+            Text(name.isEmpty ? "未知来源" : name).tag(Optional(name))
           }
         }
         Picker("收藏板", selection: $draft.boardID) {
           Text("全部收藏板及未归类").tag(UUID?.none)
           ForEach(session.model.history.boards) { Text($0.name).tag(Optional($0.id)) }
         }
-        Toggle("只看已固定", isOn: $draft.pinned)
+        Toggle("只看收藏", isOn: $draft.pinned)
       }
       HStack {
-        Button("重置") { draft = ClipFilter() }
+        Button("重置筛选") { draft = ClipFilter() }
         Spacer()
         Button("取消") { session.work = nil }
         Button("应用筛选") { session.filter = draft; session.work = nil }
           .keyboardShortcut(.defaultAction)
           .disabled(draft.boardID.map { id in !session.model.history.boards.contains { $0.id == id } } ?? false)
       }
-    }.padding().frame(maxWidth: 440).onAppear { draft = session.filter }
+    }.padding().frame(maxWidth: .infinity).onAppear { draft = session.filter }
   }
 }

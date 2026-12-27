@@ -11,7 +11,7 @@ struct CapturePreferences: View {
       StudioRow(
         "标注后快速保存到",
         quick.folder.map {
-          $0.name + (quick.remembered ? " · 已记住" : " · 仅本次运行")
+          $0.name + (quick.remembered ? "（已记住）" : "（仅本次运行）")
         } ?? "未选择文件夹"
       ) {
         Button(quick.folder == nil ? "选择文件夹…" : "更改文件夹…") { choose() }
@@ -73,35 +73,39 @@ struct SwitchPreferences: View {
 
   var body: some View {
     let keys = model.shortcut
+    let apps = profile?.appsOnly == true || access != .controls
+    let showWindowFilters = profile?.usesWindowFilters(authorized: access == .controls, bindings: keys.cycleBindings) == true
+    let cycleHint = "按住 ⌥ 连按 Tab，松开切换，按 Esc 取消。"
+      + (access == .sandbox ? "请在原应用中恢复窗口或查找标签页。" : "")
     VStack(alignment: .leading, spacing: 14) {
       WorkspaceGroup("循环切换", target: .cycle) {
-        if let profile {
-          CycleStyleChooser(
-            style: binding(\.style, .detail), apps: profile.appsOnly || access != .controls)
+        if profile != nil {
+          CycleStyleChooser(style: binding(\.style, .detail), apps: apps)
         }
-        if profile?.style == .detail && profile?.appsOnly == false && access == .controls {
-          Toggle("显示窗口缩略图", isOn: $thumbnails)
+        if profile?.style == .detail && showWindowFilters {
+          StudioToggleRow("显示窗口缩略图", isOn: $thumbnails)
             .panelHint("需要屏幕录制权限，仅在切换时预览可见窗口。")
         }
-        StudioRow("用 ⌥ Tab 切换", keys.cyclePaused ? "已为当前应用暂停" : "按住 ⌥ 连按 Tab，松开切换，Esc 取消") {
+        HStack(spacing: 18) {
+          StudioToggleRow(apps ? "用 ⌥ Tab 切换应用" : "用 ⌥ Tab 切换窗口",
+            isOn: Binding(get: { keys.cycleRequested }, set: keys.setCycling))
+            .panelHint(cycleHint)
           if keys.cycleRulesDamaged {
             Button("修复切换例外…") {
               manage()
               model.cycleRules.open()
-            }
+            }.fixedSize()
           } else if keys.cycleConflict {
-            Button("快捷键冲突 · 重试") { keys.setCycling(true) }
+            Text("快捷键冲突").foregroundStyle(Color.clayWarning)
+            Button("重试") { keys.setCycling(true) }.fixedSize()
+          } else {
+            if keys.cyclePaused { Text("当前应用中已暂停").foregroundStyle(Color.studioDetail) }
+            Button(apps ? "查找应用" : "查找窗口") { model.runFromPreferences(.windows) }.fixedSize()
           }
-          if !keys.cycleRulesDamaged && !keys.cycleConflict {
-            Button("查找窗口") { model.runFromPreferences(.windows) }
-          }
-          Toggle("⌥ Tab 循环切换", isOn: Binding(get: { keys.cycleRequested }, set: keys.setCycling))
-            .labelsHidden().panelHint("按住 ⌥ 连按 Tab，松开切换，Esc 取消")
         }
-        if access != .controls {
-          StudioRow(access == .sandbox ? "当前仅切换应用" : "允许辅助功能后，可切换到具体窗口",
-            access == .sandbox ? "恢复窗口和查找标签页需在原应用中操作。" : nil) {
-            if access != .sandbox { AccessibilitySettingsButton() }
+        if access == .needsPermission {
+          StudioRow("允许辅助功能后可切换到具体窗口") {
+            AccessibilitySettingsButton()
           }
         }
       }.onReceive(
@@ -111,7 +115,6 @@ struct SwitchPreferences: View {
           sandboxed: AppEnvironment.sandboxed, authorized: AXIsProcessTrusted())
       }
       if let profile {
-        let apps = profile.appsOnly || access != .controls
         WorkspaceGroup("切换范围与顺序", target: .order) {
           if access == .controls {
             StudioRow("切换对象") {
@@ -122,14 +125,14 @@ struct SwitchPreferences: View {
             }
             Divider()
           }
-          StudioRow("显示范围", profile.desktopScope.hint) {
+          StudioRow("显示范围") {
             Picker("屏幕位置", selection: binding(\.desktopScope, .all)) {
               ForEach(DesktopScope.allCases, id: \.self) { Text($0.label).tag($0) }
-            }.labelsHidden()
-            if !apps {
+            }.labelsHidden().panelHint(profile.desktopScope.hint)
+            if showWindowFilters {
               Picker("窗口状态", selection: binding(\.windowScope, .all)) {
                 ForEach(WindowScope.allCases, id: \.self) { Text($0.label).tag($0) }
-              }.labelsHidden()
+              }.labelsHidden().panelHint("仅用于按窗口切换的快捷键")
             }
           }
           Divider()
@@ -151,10 +154,9 @@ struct SwitchPreferences: View {
               }
             }.labelsHidden()
           }
-          if !apps {
-            StudioRow("同一应用的窗口放在一起") {
-              Toggle("按应用分组", isOn: binding(\.grouped, false)).labelsHidden()
-            }
+          if showWindowFilters {
+            StudioToggleRow("按应用分组", isOn: binding(\.grouped, false))
+              .panelHint("按窗口切换时，将同一应用的窗口排在一起。")
           }
         }.onReceive(NotificationCenter.default.publisher(for: CycleOrder.changed)) { _ in
           self.profile = try? CycleAppearance.checked(.standard)

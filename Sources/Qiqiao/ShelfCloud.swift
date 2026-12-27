@@ -50,7 +50,7 @@ enum ShelfCloud {
 
   func present() -> NSPanel {
     let panel = NSPanel(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
-    panel.title = "七巧 · 暂存架"
+    panel.title = "七巧暂存架"
     panel.isReleasedWhenClosed = false
     panel.hidesOnDeactivate = false
     let view = NSHostingView(rootView: ShelfCloudControls(wait: self))

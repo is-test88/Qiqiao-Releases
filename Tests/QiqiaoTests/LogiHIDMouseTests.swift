@@ -377,7 +377,31 @@
   }
 
   @MainActor
-  @Test func myMouseDiscoveryReadbackRestoreConflictYieldAndEasySwitchSafety() async {
+  @Test func hostSwitchCannotFollowSelectionOrReusedPairing() async throws {
+    let mock = MockLogiTransport()
+    var original = mxMaster3S(id: "one", connection: .bolt, slot: 1)
+    let other = mxMaster3S(id: "two", connection: .bolt, slot: 2)
+    mock.devices = [original, other]
+    let controller = MyMouseController(transport: mock, conflictProvider: { nil })
+    await controller.refresh()
+    let request = try #require(LogiHostSwitch(original.hostChannels[1], on: original))
+    controller.selectedID = other.id
+    #expect(await controller.switchHost(request) == false)
+    controller.selectedID = original.id
+    original.hostChannels[1] = LogiHostChannel(index: 2, name: "另一台电脑", paired: true, current: false)
+    mock.devices = [original, other]
+    await controller.refresh()
+    #expect(await controller.switchHost(request) == false)
+    mock.devices = [other]
+    await controller.refresh()
+    #expect(await controller.switchHost(request) == false)
+    #expect(mock.switchedChannels.isEmpty)
+    let fresh = try #require(LogiHostSwitch(other.hostChannels[1], on: other))
+    #expect(await controller.switchHost(fresh))
+    #expect(mock.switchedChannels.count == 1 && mock.switchedChannels.first?.deviceID == other.id)
+  }
+
+  @MainActor @Test func myMouseDiscoveryReadbackRestoreConflictYieldAndEasySwitchSafety() async throws {
     let mock = MockLogiTransport()
     // Bolt slot 1 + Bolt slot 2 (multi-device on one receiver) + Bluetooth dual same-model MX Master 3S
     let bolt1 = mxMaster3S(id: "bolt-slot-1", connection: .bolt, slot: 1)
@@ -427,9 +451,10 @@
     activeConflict.value = nil
 
     // 7. Easy-Switch rejects unpaired channel 3, accepts paired channel 2, and guards identity after disconnect
-    let unpaired = await controller.switchHost(toChannel: 3, on: "bolt-slot-1")
-    #expect(!unpaired)
-    let switched = await controller.switchHost(toChannel: 2, on: "bolt-slot-1")
+    #expect(LogiHostSwitch(bolt1.hostChannels[0], on: bolt1) == nil)
+    #expect(LogiHostSwitch(bolt1.hostChannels[2], on: bolt1) == nil)
+    let request = try #require(LogiHostSwitch(bolt1.hostChannels[1], on: bolt1))
+    let switched = await controller.switchHost(request)
     #expect(switched)
     #expect(mock.switchedChannels.last?.channel == 2)
     #expect(controller.lastDisconnectedForHostSwitch == "bolt-slot-1")

@@ -209,6 +209,21 @@ private func ocrSample(_ text: String) throws -> CGImage {
   }
 }
 
+@Test func shelfReadingIssuesDoNotExposeBackingFilenames() {
+  let name = "图像 · 资料\n内部副本「B」.png"
+  let failures: [ShelfImages.Failure] = [.input(name), .multiple(name), .limit(name), .encoding(name)]
+  for failure in failures {
+    // Standalone exports must identify their input. A named reading row must not
+    // expose an underlying scratch filename, even when it contains punctuation.
+    #expect(failure.message.contains(name))
+    #expect(!failure.rowMessage.isEmpty)
+    #expect(!failure.rowMessage.contains("内部副本"))
+    #expect(!failure.rowMessage.contains("资料"))
+  }
+  #expect(Set(failures.map(\.rowMessage)).count == failures.count)
+  #expect(ShelfImages.Failure.sourceChanged.rowMessage == ShelfImages.Failure.sourceChanged.message)
+}
+
 @MainActor @Test func shelfReadingTargetsAndStaleRequests() async throws {
   let model = Model()
   let origin = model.deck.selected

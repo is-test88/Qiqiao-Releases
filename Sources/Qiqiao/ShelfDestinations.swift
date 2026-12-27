@@ -14,7 +14,7 @@ struct ShelfReceiptMenu: View {
   var body: some View {
     Menu("本次分享记录") {
       ForEach(model.shareReceipts) { row in
-        Text(row.time.formatted(date: .omitted, time: .standard) + " · " + row.channel + " · " + String(row.count) + " 项")
+        Text("\(row.time.formatted(date: .omitted, time: .standard)) 通过\(row.channel)分享 \(row.count) 项")
         Text(row.message)
         Divider()
       }
@@ -26,6 +26,7 @@ struct ShelfReceiptMenu: View {
 // Freeze the requested order and retain security scopes across system UI and callbacks.
 struct ShelfDestination: Sendable {
   let files: [URL]
+  let names: ShelfFileNames
   private let scopes: [ShelfAccess]
   private let identities: [ShelfFileIdentity]
 
@@ -34,12 +35,13 @@ struct ShelfDestination: Sendable {
       files.allSatisfy({ $0.isFileURL && !shelf.missing.contains($0) })
     else { return nil }
     self.files = files
+    names = ShelfFileNames(files, accesses: shelf.accesses)
     scopes = files.compactMap { shelf.accesses[$0] }
     identities = files.compactMap(ShelfFileIdentity.init)
   }
 
   func readable() -> Bool {
-    identities.count == files.count
+    identities.count == files.count && scopes.allSatisfy(\.captureUnchanged)
       && zip(files, identities).allSatisfy { ShelfFileIdentity($0) == $1 }
   }
 
@@ -104,7 +106,7 @@ extension Model {
     let names = applications.map { FileManager.default.displayName(atPath: $0.path) }
     let counts = Dictionary(grouping: names, by: { $0 })
     for (url, name) in zip(applications, names) {
-      let title = counts[name]?.count == 1 ? name : name + " · " + url.path
+      let title = counts[name]?.count == 1 ? name : name + "（" + url.path + "）"
       let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
       item.toolTip = url.path
       item.image = workspace.icon(forFile: url.path)

@@ -27,16 +27,16 @@ struct ShelfPageMenu: View {
       }
       #endif
       if model.shelfActionRunner.busy {
-        Text(model.shelfActionRunner.writing ? "正在写入文件…" : "正在处理即时动作…")
+        Text(model.shelfActionRunner.writing ? "正在写入文件…" : "正在执行快捷操作…")
       } else if !model.shelfActionRunner.lastResult.isEmpty {
-        Text("上次导出 · " + model.shelfActionRunner.lastResult)
+        Text(model.shelfActionRunner.lastResult)
       }
       if let shortcut = model.shelfActionRunner.shortcut {
         Button("忘记快速复制位置「\(shortcut.name)」") {
           model.shelfActionRunner.forgetOutput(shortcut.id)
         }.panelHint("从操作菜单移除 " + shortcut.path + "，保留所有文件")
       }
-      Button("即时动作与收藏…") { model.shelfPreferences = .actions }
+      Button("快捷操作与收藏…") { model.shelfPreferences = .actions }
       Button("自动接收文件…") { model.shelfPreferences = .watch }
       Button("浮窗自动收起…") {
         model.shelfPreferences = .autoHide
@@ -54,7 +54,7 @@ struct ShelfPageMenu: View {
           if item.id != id { model.changeShelf(id) { try $0.select(item.id) } }
         } label: {
           Label(
-            item.name + " · " + String(item.shelf.urls.count),
+            item.name,
             systemImage: item.id == id ? "checkmark" : (item.pinned ? "pin.fill" : "folder"))
         }
       }
@@ -65,13 +65,13 @@ struct ShelfPageMenu: View {
         }
       }
       if let latest = closed.first {
-        Button("重新打开「\(latest.name)」 · \(latest.count) 项") {
+        Button("重新打开「\(latest.name)」（\(latest.count) 项）") {
           model.changeShelf(id) { try $0.reopen(latest.id) }
         }.disabled(!model.deck.canReopen)
         if closed.count > 1 {
           Menu("更早关闭的架") {
-            ForEach(Array(closed.enumerated().dropFirst()), id: \.element.id) { index, item in
-              Button("\(index + 1). \(item.name) · \(item.count) 项") {
+            ForEach(closed.dropFirst(), id: \.id) { item in
+              Button("重新打开「\(item.name)」（\(item.count) 项）") {
                 model.changeShelf(id) { try $0.reopen(item.id) }
               }
             }
@@ -82,17 +82,17 @@ struct ShelfPageMenu: View {
     } label: {
       Text(page.name).lineLimit(1).truncationMode(.middle)
     }.menuStyle(.borderlessButton).menuIndicator(.visible).tint(Color.ink)
-      .font(.system(size: 12, weight: .semibold))
-      .padding(.leading, 32).padding(.trailing, 10).frame(maxWidth: 264)
+      .font(.body)
+      .padding(.leading, 32).padding(.trailing, 10).frame(maxWidth: .infinity)
       .frame(height: 34)
       .modifier(ClayPlate())
       .overlay(alignment: .leading) {
         Image(systemName: page.pinned ? "pin.fill" : "folder.fill")
-          .foregroundStyle(page.tint.color.gradient).padding(.leading, 10)
+          .foregroundStyle(page.tint.color).padding(.leading, 10)
           .allowsHitTesting(false).accessibilityHidden(true)
       }
       .accessibilityLabel("当前暂存架，" + page.name + (page.pinned ? "，已固定" : ""))
-      .panelHint("切换、新建或设置暂存架 · " + page.name)
+      .panelHint("切换、新建或设置暂存架")
       .confirmationDialog(
         "关闭「\(page.name)」？",
         isPresented: Binding(
@@ -143,7 +143,7 @@ struct ShelfPageEditor: View {
   var body: some View {
     VStack(spacing: 12) {
       HStack {
-        Text("暂存架设置").font(.headline)
+        Text("暂存架名称").font(.headline)
         Spacer()
         Text(
           model.shelfStorage.enabled && !model.shelfStorage.locked
@@ -162,10 +162,10 @@ struct ShelfPageEditor: View {
           Button {
             color = index
           } label: {
-            Circle().fill(tint.color.gradient).frame(width: 24, height: 24)
+            Circle().fill(tint.color).frame(width: 24, height: 24)
               .overlay {
                 if color == index { Image(systemName: "checkmark").bold().foregroundStyle(.white) }
-              }.shadow(color: tint.color.opacity(0.3), radius: 2, y: 2)
+              }
           }.buttonStyle(.plain).accessibilityLabel(tint.rawValue).panelHint(tint.rawValue)
             .accessibilityAddTraits(index == color ? .isSelected : [])
         }
@@ -177,7 +177,7 @@ struct ShelfPageEditor: View {
         Toggle("固定此架，防止关闭", isOn: $pinned)
         Spacer()
         Button("取消", action: finish)
-        Button("完成", action: apply).buttonStyle(ClayButton(primary: true))
+        Button("保存设置", action: apply).buttonStyle(ClayButton(primary: true))
       }
     }.padding(.horizontal, 12).onAppear { typing = true }
   }
@@ -222,7 +222,7 @@ struct ShelfTransferMenu: View {
 
   var body: some View {
     ForEach([false, true], id: \.self) { copy in
-      Menu((copy ? "复制引用到" : "移到") + "其他架 · \(urls.count) 项") {
+      Menu((copy ? "复制到" : "移到") + "其他暂存架（\(urls.count) 项）") {
         Text("仅调整暂存架，原文件不变")
         Button("新建暂存架") { transfer(nil, copy: copy) }
           .disabled(model.deck.pages.count >= ShelfDeck.maxPages)

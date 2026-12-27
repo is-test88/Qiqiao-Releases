@@ -14,7 +14,9 @@ struct EditorFrame {
     try Task.checkCancellation()
     var moved = MarkHistory()
     if history.canUndo || history.canRedo || !history.marks.isEmpty {
-      guard let area else { throw ShotMigration.Failure.displayChanged }
+      // A new screen grab may have different pixels. Never reinterpret a crop
+      // (including one on the redo stack) on a different underlying image.
+      guard let area, !history.hasCropHistory else { throw ShotMigration.Failure.displayChanged }
       let migration = try ShotMigration(from: area, to: target, oldShadow: self.shadow, newShadow: shadow)
       guard size == migration.sourceSize,
         CGSize(width: next.width, height: next.height) == migration.targetSize
@@ -71,6 +73,7 @@ struct SelectionReview: View {
   }
 
   @concurrent static func composite(_ frame: EditorFrame) async -> CGImage? {
-    frame.history.marks.isEmpty ? frame.image : Flatten.image(frame.image, marks: frame.history.marks)
+    guard let visible = EditorCrop(frame.image, rect: frame.history.crop).visible else { return nil }
+    return frame.history.marks.isEmpty ? visible : Flatten.image(visible, marks: frame.history.marks)
   }
 }

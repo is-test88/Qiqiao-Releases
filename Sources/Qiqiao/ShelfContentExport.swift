@@ -33,7 +33,7 @@ import UniformTypeIdentifiers
       case .png(let data):
         remaining -= data.count
         guard remaining >= 0 else { throw ShelfIntakeError.unavailable }
-        ready = item.setData(data, forType: .png)
+        ready = Clip.put(data, as: .png, on: item)
       }
       guard ready, remaining >= 0 else { throw CocoaError(.fileWriteUnknown) }
       items.append(item)

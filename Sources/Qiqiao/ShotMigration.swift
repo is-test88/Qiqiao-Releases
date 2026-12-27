@@ -17,7 +17,7 @@ struct ShotMigration {
       let pad = CGFloat(shadow ? ShotShadow.margin : 0)
       if shadow { _ = try ShotShadow.canvas(width: g.width, height: g.height) }
       size = CGSize(width: CGFloat(g.width) + 2 * pad, height: CGFloat(g.height) + 2 * pad)
-      let scale = area.display.scale
+      let scale = area.pixelScale
       // ShotGeometry.source is top-left based, unlike ShotArea.rect.
       origin = CGPoint(
         x: (g.source.minX * scale).rounded() - pad,
@@ -32,14 +32,16 @@ struct ShotMigration {
   var targetSize: CGSize { target.size }
 
   init(from oldArea: ShotArea, to newArea: ShotArea, oldShadow: Bool, newShadow: Bool) throws {
-    guard oldArea.display == newArea.display else { throw Failure.displayChanged }
+    guard oldArea.display == newArea.display, oldArea.pixelScale == newArea.pixelScale
+    else { throw Failure.displayChanged }
     source = try Canvas(oldArea, shadow: oldShadow)
     target = try Canvas(newArea, shadow: newShadow)
   }
 
   func migrate(_ history: MarkHistory) throws -> MarkHistory {
     if source.origin == target.origin && source.content == target.content { return history }
-    return try history.mappingMarks { mark in try move(mark) }
+    guard !history.hasCropHistory else { throw Failure.invalidGeometry }
+    return try history.mappingMarks(to: target.size) { mark in try move(mark) }
   }
 
   private func move(_ mark: Mark) throws -> Mark {
@@ -52,6 +54,9 @@ struct ShotMigration {
     else { throw Failure.invalidGeometry }
 
     var next = mark
+    if let clip = mark.contentClip {
+      next.contentClip = clip.offsetBy(dx: dx, dy: dy).intersection(target.content)
+    }
     next.strokeReference = mark.strokeReference ?? Mark.baseThickness(old)
     next.points = try mark.points.map { point in
       let x = point.x * old.width + dx
@@ -65,15 +70,15 @@ struct ShotMigration {
     let bounds = mark.bounds(old)
     let visible: CGRect
     switch mark.ink {
-    case .redact:
-      visible = bounds.integral.insetBy(dx: -1, dy: -1)
+    case .redact, .mosaic:
+      visible = mark.coverage(in: old)
       // Normalization can round an integral edge inward by one pixel.
-      let redrawn = next.bounds(new).integral.insetBy(dx: -1, dy: -1)
+      let redrawn = next.coverage(in: new)
       guard redrawn.contains(visible.offsetBy(dx: dx, dy: dy)) else { throw Failure.maskChanged }
     case .box, .ellipse, .line, .pen, .arrow:
       let pad = mark.thickness(old) / 2
       visible = bounds.insetBy(dx: -pad, dy: -pad)
-    case .mosaic, .label, .number, .highlight:
+    case .label, .number, .highlight:
       visible = bounds
     }
 

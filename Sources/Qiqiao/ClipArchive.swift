@@ -53,7 +53,7 @@ struct ClipArchive: Codable, Sendable {
   // representation of the same item. Optional attachments never transfer access grants.
   var fileCount: Int {
     entries.reduce(0) { total, clip in
-      total + clip.parts.count { $0[Tag.fileURL.rawValue] != nil }
+      total + (clip.compactText == nil ? clip.parts.count { $0[Tag.fileURL.rawValue] != nil } : 0)
     }
   }
 
@@ -62,7 +62,7 @@ struct ClipArchive: Codable, Sendable {
   func assets(for entries: [Clip]) -> [ClipAttachment] {
     guard let attachments, !attachments.isEmpty else { return [] }
     var pending = Set(attachments.map(\.reference))
-    for clip in entries {
+    for clip in entries where clip.compactText == nil {
       for part in clip.parts {
         if let reference = part[Tag.fileURL.rawValue] {
           pending.remove(reference)
@@ -110,12 +110,13 @@ struct ClipArchive: Codable, Sendable {
         clip.source.utf8.count <= 1024, clip.source.rangeOfCharacter(from: .controlCharacters) == nil
       else { throw Failure.metadata }
       metadata -= clip.title.utf8.count + clip.source.utf8.count + (clip.nickname?.utf8.count ?? 0)
-      guard metadata >= 0, (1...64).contains(clip.parts.count),
+      guard metadata >= 0, (1...64).contains(clip.partCount),
         (0...min(remaining, 16 * 1024 * 1024)).contains(clip.size)
       else { throw Failure.capacity }
+      guard let parts = clip.contentKey.resolved else { throw Failure.payload }
       var budget = clip.size
-      for part in clip.parts {
-        guard part[SheetBlocks.tag] == nil || clip.parts.count == 1,
+      for part in parts {
+        guard part[SheetBlocks.tag] == nil || parts.count == 1,
           !part.isEmpty, part.count <= Self.tags.count,
           part.keys.allSatisfy(Self.tags.contains), Clip.safe(Array(part.keys))
         else { throw Failure.payload }
@@ -129,7 +130,7 @@ struct ClipArchive: Codable, Sendable {
       // ClipFiles.init parses URLs only. Never call selection(), create bookmarks,
       // resolve symlinks or check access to the original files during migration.
       guard ClipFiles(clip).entries.allSatisfy({ $0.url != nil }) else { throw Failure.reference }
-      for part in clip.parts {
+      for part in parts {
         try Self.validate(part)
         if !pending.isEmpty, let reference = part[Tag.fileURL.rawValue] {
           pending.remove(reference)

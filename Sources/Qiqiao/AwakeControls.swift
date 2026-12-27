@@ -58,13 +58,9 @@ struct AwakeControls: View {
           .overlay(alignment: .topTrailing) {
             if let duration = proposedDuration {
               TimelineView(.everyMinute) { clock in
-                Label(WakePreview.label(minutes: duration, active: model.power.active, now: clock.date),
-                  systemImage: duration == 0 ? "infinity" : "clock")
-                  .font(.system(size: 12, weight: .medium)).monospacedDigit()
-                  .foregroundStyle(Color.studioInk)
-                  .padding(.horizontal, 10).padding(.vertical, 6)
-                  .background(Color.studioPanel.opacity(0.94), in: Capsule())
-                  .padding(14)
+                Text(WakePreview.label(minutes: duration, active: model.power.active, now: clock.date))
+                  .font(WorkspaceType.row).foregroundStyle(Color.studioDetail)
+                  .padding(16)
               }.allowsHitTesting(false).accessibilityHidden(true)
             }
           }
@@ -74,8 +70,6 @@ struct AwakeControls: View {
       if showBatteryRules || model.power.autoAC {
         WorkspaceGroup("电源规则", target: .battery) {
           powerControls
-          Text(model.power.unplug ? "拔电会结束所有七巧唤醒，包括手动计时。" : "拔电只结束接电触发的唤醒，手动计时继续。")
-            .font(.callout).foregroundStyle(Color.studioDetail)
         }
       }
       WorkspaceGroup("启动与通知", target: .launch) {
@@ -100,17 +94,16 @@ struct AwakeControls: View {
     let lit = power.active ? power.display : power.keepDisplay
     let session = power.sessionID
     return VStack(alignment: .leading, spacing: 12) {
-      HStack(spacing: 8) {
-        Image(systemName: lit ? "sun.max.fill" : "desktopcomputer").foregroundStyle(Color.studioAccent)
-        Text(power.active ? (lit ? "屏幕常亮中" : "电脑唤醒中") : "未开启唤醒").font(.headline)
-        if power.active {
+      if power.active {
+        HStack(spacing: 8) {
+          Text(lit ? "屏幕常亮中" : "电脑唤醒中").font(.headline)
           if power.end != nil {
             Button("+15 分钟") {
               guard session == power.sessionID else { return }
               model.say(power.extend(minutes: 15) ? "已延长 15 分钟" : "无法延长，请检查电量和结束时间")
             }.keyboardShortcut("=", modifiers: .command).buttonStyle(.bordered)
           }
-          Button("停止") { if session == power.sessionID { power.stop() } }
+          Button("停止唤醒") { if session == power.sessionID { power.stop() } }
             .help("停止七巧的计时。其他应用仍可能让电脑保持唤醒。")
             .buttonStyle(.bordered)
         }
@@ -123,10 +116,10 @@ struct AwakeControls: View {
         Text(power.sessionSummary).foregroundStyle(.secondary)
       } else if power.active {
         Text("持续唤醒").font(.title.bold())
-        Text(power.sourceAC || power.unplug ? power.sessionSummary : "手动开启 · 退出七巧时结束")
+        Text(power.sourceAC || power.unplug ? power.sessionSummary : "手动开启，退出七巧时结束")
           .foregroundStyle(.secondary)
       } else {
-        Text(power.idleReason ?? "选择时长即可开始").font(.title2.weight(.medium))
+        Text(power.idleReason ?? "选择唤醒时长").font(.title2.weight(.medium))
       }
       Picker("唤醒方式", selection: Binding(get: { lit }, set: { value in
         guard session == power.sessionID else { return }
@@ -136,19 +129,14 @@ struct AwakeControls: View {
         Text("保持屏幕常亮").tag(true)
       }.pickerStyle(.segmented).labelsHidden().frame(width: 278)
         .panelHint("两种方式都保持电脑运行，切换不改变结束时间")
-    }.padding(.horizontal, 24).padding(.vertical, 18)
-      .frame(maxWidth: .infinity, minHeight: 160, alignment: .leading)
-      .background(
-        WakeHorizon(
-          active: power.active, lit: lit, remaining: power.end?.timeIntervalSince(now),
-          length: power.sessionLength)
-      )
+    }.padding(.horizontal, 16).padding(.vertical, 14)
+      .frame(maxWidth: .infinity, minHeight: 104, alignment: .leading)
       .help(power.active ? sessionDetails : "退出七巧时结束唤醒")
   }
 
   private var sessionDetails: String {
     let power = model.power
-    return power.sessionSummary + " · " + (power.display ? "屏幕常亮" : "允许屏幕休眠")
+    return power.sessionSummary + "，" + (power.display ? "屏幕常亮" : "允许屏幕休眠")
   }
 
   private var showBatteryRules: Bool {
@@ -168,10 +156,10 @@ struct AwakeControls: View {
     return HStack(spacing: 18) {
 
       if showBatteryRules {
-        Toggle("接电时唤醒", isOn: $power.autoAC).panelHint("接电自动开启，拔电后结束自动唤醒")
-        Toggle("拔电时停止", isOn: $power.unplug)
+        StudioToggleRow("接电时唤醒", isOn: $power.autoAC).panelHint("接电自动开启，拔电后结束自动唤醒")
+        StudioToggleRow("拔电时停止", isOn: $power.unplug)
           .panelHint("开启后，手动和启动时的唤醒也会在拔电时结束")
-        Toggle("低于 20% 停止", isOn: $power.protect)
+        StudioToggleRow("低于 20% 停止", isOn: $power.protect).panelHint("电量低于 20% 时，自动结束唤醒")
       } else {
         // A temporarily unavailable battery must not trap an enabled automatic rule.
         if power.autoAC { Toggle("接电时唤醒", isOn: $power.autoAC) }
@@ -269,7 +257,7 @@ struct AwakeControls: View {
       customControls
     } else {
       HStack(spacing: 6) {
-        ForEach(WakeMenuTimes.options, id: \.self) { n in
+        ForEach(Power.presetMinutes, id: \.self) { n in
           let title = n == 0 ? "持续" : WakeMenuTimes.label(n)
           let selected = model.power.selectedMinutes == n
           Button {
@@ -277,7 +265,7 @@ struct AwakeControls: View {
             model.startPower(n, display: model.power.keepDisplay)
           } label: {
             Text(title).lineLimit(1).font(.callout.monospacedDigit()).frame(maxWidth: .infinity, minHeight: 34)
-              .fontWeight(selected ? .semibold : .regular)
+              .fontWeight(.medium)
               .foregroundStyle(selected ? Color.studioAccent : Color.studioInk)
               .background(selected ? Color.foldOrange.opacity(0.15) : Color.studioDetail.opacity(0.09), in: Capsule())
               .overlay(Capsule().strokeBorder(selected ? Color.studioAccent : .clear))
@@ -327,27 +315,26 @@ private struct LaunchControls: View {
         Text("启动与通知").font(.headline)
         Spacer()
       } }
-      HStack {
-        Toggle("启动时唤醒 1 小时", isOn: $settings.wake)
-        Spacer()
-        Toggle(
-          "自动结束时通知",
-          isOn: Binding(
-            get: { settings.notify }, set: { value in Task { await settings.setNotify(value) } })
+      HStack(spacing: 30) {
+        StudioToggleRow("启动时唤醒 1 小时", isOn: $settings.wake)
+        StudioToggleRow("自动结束时通知", isOn: Binding(
+          get: { settings.notify }, set: { value in Task { await settings.setNotify(value) } })
         ).disabled(settings.asking)
+          .panelHint("到期或电量低时提醒，手动停止和退出时不通知")
       }
-      VStack(alignment: .leading, spacing: 3) {
-        Text(notificationHint)
-      }.font(.callout).frame(maxWidth: .infinity, alignment: .leading)
-    }.frame(width: 510)
+      if let notificationHint {
+        Text(notificationHint).font(.callout).foregroundStyle(Color.studioDetail)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      }
+    }.frame(maxWidth: .infinity)
       .task { await refresh() }
       .onReceive(
         NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
       ) { _ in Task { await refresh() } }
   }
-  private var notificationHint: String {
+  private var notificationHint: String? {
     if !settings.notificationError.isEmpty { return settings.notificationError }
     if settings.permission == .denied { return "通知已被关闭。请先在“系统设置 → 通知 → 七巧”中允许，再开启此项。" }
-    return "仅在到期、低电量等自动停止时提醒。手动停止和退出时静默。"
+    return nil
   }
 }

@@ -61,7 +61,30 @@ import Testing
   strip.present(reduced: true, collapsedOnly: true)
   defer { strip.close() }
   #expect(strip.icon(pending) != nil)
+  var reused = pending
+  reused.launched = start.addingTimeInterval(1)
+  #expect(strip.icon(reused) == nil)
   #expect(strip.icon(item(false, start)) != nil)
   #expect(strip.icon(item(false, start.addingTimeInterval(1))) == nil)
   #expect(strip.height == 36)
+}
+
+@MainActor @Test func barIconFallsBackOnlyToTheVerifiedOwnerWhenLaunchServicesHasNoImage() throws {
+  let app = try #require(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first)
+  let launch = try #require(app.processStartDate)
+  var target = Target(pid: app.processIdentifier, name: "Finder", detail: "", appOnly: true,
+                      bundle: "com.apple.finder", launched: launch)
+  var reads = 0
+  func missing(_ live: NSRunningApplication) -> NSImage? {
+    reads += 1
+    #expect(live.processIdentifier == app.processIdentifier)
+    return nil
+  }
+  #expect(BarRecovery.Owner(target).icon(primary: missing) != nil)
+  target.launched = nil
+  #expect(BarRecovery.Owner(target).icon(primary: missing) == nil)
+  target.launched = launch
+  target.bundle = "local.qiqiao.mismatch"
+  #expect(BarRecovery.Owner(target).icon(primary: missing) == nil)
+  #expect(reads == 1)
 }

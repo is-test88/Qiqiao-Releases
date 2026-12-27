@@ -39,17 +39,19 @@ struct PickerBoards: View {
   private func tab(
     _ name: String, icon: String, color: Color, count: Int, active: Bool, action: @escaping () -> Void
   ) -> some View {
-    Button(action: action) {
+    let hint = icon == "folder.fill" ? "切换收藏板，右键编辑" : icon == "star.fill" ? "查看加星标的记录" : "查看剪贴板历史"
+    return Button(action: action) {
       HStack(spacing: 5) {
         Image(systemName: icon).foregroundStyle(color).frame(width: 16)
         Text(verbatim: name).lineLimit(1).truncationMode(.middle)
           .frame(maxWidth: icon == "folder.fill" ? 140 : nil)
-        if !compact { Text("\(count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
       }.padding(.horizontal, 10).frame(height: 28)
         .background {
           if active { RoundedRectangle(cornerRadius: 7).fill(Color.studioAccent.opacity(0.15)) }
         }.contentShape(Rectangle())
-    }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : []).panelHint(icon == "folder.fill" ? "切换收藏板 · 右键编辑" : icon == "star.fill" ? "查看加星标的记录" : "查看剪贴板历史").disabled(session.draft != nil)
+    }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
+      .panelHint("「\(name)」共 \(count) 条。" + hint)
+      .disabled(session.draft != nil)
   }
 
   var body: some View {
@@ -188,7 +190,7 @@ struct PickerBoardMenu: View {
         .foregroundStyle(group?.tint.color ?? Color.clayCaption).lineLimit(1).truncationMode(
           .middle)
     }.menuStyle(.borderlessButton).frame(width: 94)
-      .help((group?.name ?? "加入收藏板") + " · " + item.created.formatted())
+      .help((group?.name ?? "加入收藏板") + "\n" + item.created.formatted())
       .disabled(!session.canOrganize)
   }
 }
@@ -266,11 +268,12 @@ struct PickerDestinationView: View {
                     Circle().fill(board.tint.color).frame(width: 9, height: 9)
                     Text(verbatim: board.name).lineLimit(1).truncationMode(.middle)
                     Spacer()
-                    if i == destination.index { Text("↩") }
+                    Text("↩").opacity(i == destination.index ? 1 : 0).accessibilityHidden(true)
                   }.padding(6).contentShape(Rectangle())
                     .background(Color.studioAccent.opacity(i == destination.index ? 0.16 : 0),
                       in: RoundedRectangle(cornerRadius: 6))
                 }.buttonStyle(.plain).id(i).help(board.name)
+                  .accessibilityAddTraits(i == destination.index ? .isSelected : [])
               }
             }
           }.frame(height: min(180, CGFloat(choices.count) * 34))

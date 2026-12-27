@@ -34,25 +34,52 @@ function carryForward(source, out, current) {
   }
 }
 
-export function stageUpdates(source, out, release) {
-  const [current] = releasePlan([release.tag_name])
-  assert(current && release.draft === false && release.prerelease === false, 'Expected a stable release')
-  const target = join(out, String(current.build))
-  const read = name => readFileSync(join(source, String(current.build), name))
-  mkdirSync(target, {recursive: true})
+// Both the website build and signed staging need the same five inputs.
+// Reject an incomplete set before writing any downloads.
+export function readCurrent(source, {version, build}) {
+  const read = name => readFileSync(join(source, String(build), name))
   const notes = read('release.txt')
-  assert.equal(notes.toString(), release.body, 'Signed release notes differ')
-  writeFileSync(join(target, 'release.txt'), notes)
-  for (const ext of ['zip', 'dmg']) {
-    const name = 'Qiqiao-' + current.version + '-universal.' + ext
+  assert(notes.toString().trim(), 'Empty release.txt')
+  function archive(ext) {
+    const name = 'Qiqiao-' + version + '-universal.' + ext
     const bytes = read(name), sums = read(name + '.sha256')
+    assert(bytes.length > 0 && bytes.length <= 25 * 1024 ** 2, 'Invalid Pages file size: ' + name)
     const digest = createHash('sha256').update(bytes).digest('hex')
     assert.equal(sums.toString().trim().split(/\s+/)[0], digest, name)
-    if (ext === 'zip') {
-      assert.equal(release.assets[0].name, name)
-      assert.equal(release.assets[0].size, bytes.length)
-      assert.equal(release.assets[0].digest, 'sha256:' + digest)
-    }
+    return {name, bytes, sums, digest}
+  }
+  return {notes, zip: archive('zip'), dmg: archive('dmg')}
+}
+
+// Repacking the same build changes its hashes without changing the links.
+// Check both visible values and every copy button, including the install dialog.
+export function verifyDownloadPage(html, build, {dmg, zip}) {
+  assert(html.includes('/updates/' + build + '/release.txt'), 'Website build differs')
+  const expected = new Map([dmg, zip].map(a => [a.name, a.digest]))
+  const seen = new Set()
+  for (const [button, name] of html.matchAll(/<button\b[^>]*\bdata-copy-verify="([^"]+)"[^>]*>/g)) {
+    const digest = expected.get(name)
+    assert(digest && button.includes('data-sha="' + digest + '"'), 'Verification command differs: ' + name)
+    seen.add(name)
+  }
+  for (const [name, digest] of expected) {
+    assert(seen.has(name) && html.includes('<code>' + digest + '</code>'), 'Missing or stale download hash: ' + name)
+  }
+}
+
+export function stageUpdates(source, out, release, html) {
+  const [current] = releasePlan([release.tag_name])
+  assert(current && release.draft === false && release.prerelease === false, 'Expected a stable release')
+  const {notes, zip, dmg} = readCurrent(source, current)
+  assert.equal(notes.toString(), release.body, 'Signed release notes differ')
+  assert.equal(release.assets[0].name, zip.name)
+  assert.equal(release.assets[0].size, zip.bytes.length)
+  assert.equal(release.assets[0].digest, 'sha256:' + zip.digest)
+  verifyDownloadPage(html, current.build, {dmg, zip})
+  const target = join(out, String(current.build))
+  mkdirSync(target, {recursive: true})
+  writeFileSync(join(target, 'release.txt'), notes)
+  for (const {name, bytes, sums} of [zip, dmg]) {
     writeFileSync(join(target, name), bytes)
     writeFileSync(join(target, name + '.sha256'), sums)
   }

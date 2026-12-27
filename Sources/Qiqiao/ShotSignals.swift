@@ -3,10 +3,11 @@ import AudioToolbox
 import UserNotifications
 
 enum ShotCompletion: String, Sendable {
-  case saved, copied, pinned
+  case saved, copied, pinned, pinnedHidden
 }
 
 @MainActor enum ShotSignals {
+  static let hiddenPinMessage = "贴图已加入隐藏组，右键点七巧菜单栏图标，选择「恢复全部贴图」"
   // Keep the default UI sound policy so macOS can silence interface effects.
   private static let pop: SystemSoundID? = {
     let url = URL(fileURLWithPath: "/System/Library/Sounds/Pop.aiff")
@@ -31,6 +32,7 @@ enum ShotCompletion: String, Sendable {
       case .saved: "截图已保存，可在访达中查看。"
       case .copied: "截图已复制，按 ⌘V 粘贴。"
       case .pinned: "贴图已置顶，选中后按 Esc 关闭。"
+      case .pinnedHidden: hiddenPinMessage + "。"
       }
     // Replace the previous completion without displacing wake reminders or playing a second sound.
     return UNNotificationRequest(identifier: "shot.completion", content: content, trigger: nil)

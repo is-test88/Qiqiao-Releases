@@ -85,7 +85,7 @@ struct ClipMigrationView: View {
         }.frame(minHeight: 30).layoutPriority(1)
       }
     }
-    .frame(maxWidth: 650, maxHeight: 180)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
     .font(.system(size: 12)).foregroundStyle(Color.ink).buttonStyle(ClayButton())
     .onExitCommand(perform: leave)
     .onChange(of: flow.archive != nil) { _, loaded in
@@ -215,8 +215,10 @@ struct ClipMigrationView: View {
   private func summary(_ result: ClipMerge) -> some View {
     VStack(alignment: .leading, spacing: 4) {
       HStack(spacing: 16) {
-        Text("新增 \(result.added) 条 · 新建 \(result.newBoards) 个收藏板").fontWeight(.semibold)
-        Text("跳过重复 \(result.duplicates) 条、过期 \(result.expired) 条")
+        Text("新增 \(result.added) 条记录").fontWeight(.semibold)
+        if result.newBoards > 0 { Text("新建 \(result.newBoards) 个收藏板") }
+        if result.duplicates > 0 { Text("跳过 \(result.duplicates) 条重复记录") }
+        if result.expired > 0 { Text("跳过 \(result.expired) 条过期记录") }
       }.accessibilityElement(children: .combine)
       if result.conflicts > 0 {
         Label("跳过 \(result.conflicts) 条冲突记录，保留本机内容。", systemImage: "exclamationmark.triangle")
@@ -237,7 +239,7 @@ private struct AttachmentSelection: View {
     let selected = flow.attachmentCount
     let size = ByteCountFormatter.string(
       fromByteCount: Int64(flow.attachmentBytes), countStyle: .file)
-    let status = selected == 0 ? "\(references) 个文件位置" : "已选 \(selected) 个附件 · \(size)"
+    let status = selected == 0 ? "\(references) 个文件位置" : "已选 \(selected) 个附件，共 \(size)"
     Text(status).monospacedDigit().lineLimit(1).help(status).accessibilityLabel(status)
     Spacer(minLength: 0)
     Button(selected == 0 ? "选择附件…" : "继续添加…") { flow.pickFiles(model) }

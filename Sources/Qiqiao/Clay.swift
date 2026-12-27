@@ -34,20 +34,9 @@ struct Outline: Shape {
 struct Bird: View {
   var body: some View {
     ZStack {
-      Outline("37,47 78,2 99,25 75,47")
-        .fill(LinearGradient(
-          colors: [Color(red: 1.0, green: 0.694, blue: 0.29), Color(red: 0.973, green: 0.455, blue: 0.157),
-                   Color(red: 0.898, green: 0.337, blue: 0.094)],
-          startPoint: .top, endPoint: .bottomTrailing))
-      Outline("2,83 37,47 61,83")
-        .fill(LinearGradient(
-          colors: [Color(red: 1.0, green: 0.592, blue: 0.196), Color(red: 0.875, green: 0.31, blue: 0.071)],
-          startPoint: .bottomLeading, endPoint: .topTrailing))
-      Outline("37,47 75,47 75,98 53,83")
-        .fill(LinearGradient(
-          colors: [Color(red: 1.0, green: 0.647, blue: 0.239), Color(red: 0.957, green: 0.388, blue: 0.133),
-                   Color(red: 0.839, green: 0.282, blue: 0.063)],
-          startPoint: .topLeading, endPoint: .bottomTrailing))
+      Outline("37,47 78,2 99,25 75,47").fill(Color(red: 1, green: 0.57, blue: 0.19))
+      Outline("2,83 37,47 61,83").fill(Color(red: 0.96, green: 0.45, blue: 0.14))
+      Outline("37,47 75,47 75,98 53,83").fill(Color(red: 0.86, green: 0.33, blue: 0.10))
       GeometryReader { proxy in
         let w = proxy.size.width, h = proxy.size.height
         Path { p in
@@ -65,91 +54,18 @@ struct Bird: View {
   }
 }
 struct SoftPress: ButtonStyle {
-  @Environment(\.studio) private var studio
   var selected = false
-  var radius: CGFloat = 13
+  var radius: CGFloat = 7
   var raised = true
-  @Environment(\.accessibilityReduceMotion) var reduce
-  @Environment(\.clayQuiet) var quiet
-  @ViewBuilder func makeBody(configuration: Configuration) -> some View {
-    if studio {
-      configuration.label.modifier(ClayPlate(down: configuration.isPressed, active: selected, inline: !raised))
-    } else {
-      Surface(
-      label: configuration.label, down: configuration.isPressed, selected: selected, radius: radius,
-      raised: raised, still: reduce || quiet)
-    }
-  }
-  private struct Surface: View {
-    let label: Configuration.Label
-    let down, selected: Bool
-    let radius: CGFloat
-    let raised, still: Bool
-    @Environment(\.isEnabled) private var enabled
-    @State private var over = false
-    var body: some View {
-      let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-      let lift = down ? 1.0 : (over ? 6.0 : 3.5)
-      label.foregroundStyle(selected ? .clayActionInk : Color.ink)
-        .background {
-          if raised {
-            shape.fill(
-              LinearGradient(
-                colors: selected
-                  ? [
-                    Color(red: 1, green: 0.62, blue: 0.15), .honey,
-                    Color.clayOrangeEnd,
-                  ]
-                  : [
-                    Color.clayButtonTop, .cream,
-                    Color.clayButtonBottom,
-                  ], startPoint: .topLeading, endPoint: .bottomTrailing)
-            )
-            .overlay(
-              shape.strokeBorder(
-                LinearGradient(
-                  colors: [.clayRim.opacity(0.8), .clear, .shadowClay.opacity(0.18)],
-                  startPoint: .top, endPoint: .bottom), lineWidth: 1.4)
-            )
-            .shadow(color: .shadowClay.opacity(0.28), radius: 1, y: 1.8)
-            .shadow(color: .shadowClay.opacity(0.31), radius: lift, y: lift + 1)
-          }
-        }.contentShape(shape)
-        .scaleEffect(!still && down ? 0.956 : 1)
-        .offset(y: still ? 0 : (down ? 1.6 : over ? -2.5 : 0))
-        .animation(
-          still ? nil : (down ? .easeOut(duration: 0.06) : .spring(duration: 0.22, bounce: 0.32)),
-          value: down
-        )
-        .animation(still ? nil : .easeOut(duration: 0.15), value: over)
-        .opacity(enabled ? 1 : 0.46).onHover { over = enabled && $0 }
-    }
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label.modifier(ClayPlate(
+      down: configuration.isPressed, active: selected, inline: !raised, radius: radius))
   }
 }
 extension EnvironmentValues { @Entry var clayQuiet = false }
-func insetShade(_ opacity: Double, depth: CGFloat) -> LinearGradient {
-  LinearGradient(colors: [.shadowClay.opacity(opacity), .shadowClay.opacity(0)],
-    startPoint: .top, endPoint: UnitPoint(x: 0.5, y: depth))
-}
 extension View {
   func bed(_ radius: CGFloat) -> some View {
-    let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-    return background(StudioInset(radius: radius, shape: shape))
-  }
-}
-private struct StudioInset: View {
-  let radius: CGFloat
-  let shape: RoundedRectangle
-  @Environment(\.studio) private var studio
-  var body: some View {
-    if studio {
-      RoundedRectangle(cornerRadius: min(10, radius)).fill(Color.primary.opacity(0.055))
-    } else {
-      // A short gradient preserves the inset without a Metal inner-shadow pass.
-      shape.fill(Color.clayInset)
-        .overlay(shape.fill(insetShade(0.26, depth: 0.12)))
-        .shadow(color: .clayRim.opacity(0.9), radius: 1, y: 1)
-    }
+    background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: min(10, radius)))
   }
 }
 struct ClayFolder: View {
@@ -159,7 +75,7 @@ struct ClayFolder: View {
   var body: some View {
     let open = opened || over
     ZStack {
-      RoundedRectangle(cornerRadius: 16).fill(.blue.gradient).padding(18)
+      RoundedRectangle(cornerRadius: 16).fill(Color.blue).padding(18)
       Image(nsImage: Art.folder).resizable().clipShape(
         Outline("4,43 5,17 8,10 13,5 19,2 35,2 44,7 74,6 80,8 85,14 87,24 87,80 4,80")
       )

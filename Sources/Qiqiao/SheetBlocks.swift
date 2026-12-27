@@ -1,9 +1,9 @@
 import AppKit
 import Compression
 
-// Each frame ends on a cell boundary. Only the compressed bytes enter history,
-// the encrypted store and the search index. No temporary plaintext files.
-struct SheetBlocks {
+// Spreadsheet frames end on cell boundaries. Large plain text can reuse the
+// codec in memory only. It is never tagged or persisted as a spreadsheet.
+struct SheetBlocks: Sendable {
   static let tag = "local.qiqiao.tsv.blocks.v1"
   static let maxInput = 128 << 20
   static let budget = 16 << 20
@@ -42,17 +42,48 @@ struct SheetBlocks {
   static func pack(_ data: Data) -> Data? {
     guard data.count <= maxInput, data.count >= 2 << 20,
       data.prefix(65536).contains(9), data.prefix(65536).contains(where: { $0 == 10 || $0 == 13 }) else { return nil }
+    return encode(data, plainText: false)
+  }
+
+  static func compactText(_ data: Data) -> SheetBlocks? {
+    guard (1 << 20 ... budget).contains(data.count), !looksLikeGrid(data),
+      let bytes = encode(data, plainText: true), let blocks = SheetBlocks(bytes),
+      blocks.matches(data) else { return nil }
+    return blocks
+  }
+
+  // Compare every byte before releasing the original. Non-zero Data slice
+  // offsets are valid, including pasteboard parts decoded from an archive.
+  func matches(_ data: Data) -> Bool {
+    guard count == data.count else { return false }
+    var start = data.startIndex
+    for i in ranges.indices {
+      guard let decoded = block(i), decoded == data[start..<(start + decoded.count)] else { return false }
+      start += decoded.count
+    }
+    return start == data.endIndex
+  }
+
+  private static func encode(_ data: Data, plainText: Bool) -> Data? {
+    let limit = plainText ? data.count / 2 : budget
+    // Long-lived text frames use anonymous pages. Append one frame at a time
+    // so there is no second multi-MiB staging allocation left after eviction.
+    let output = plainText ? try? LargeImageBuffer(limit) : nil
+    guard !plainText || output != nil else { return nil }
     return data.withUnsafeBytes { (src: UnsafeRawBufferPointer) -> Data? in
       let input = src.bindMemory(to: UInt8.self).baseAddress!
       // Growing a multi-MiB Data frame by frame leaves large allocations
       // resident after history eviction. Bound scratch space to one export.
       var out = Data()
-      out.reserveCapacity(min(data.count, budget))
+      out.reserveCapacity(plainText ? stride : min(data.count, budget))
       var buffer = [UInt8](repeating: 0, count: stride + 4096)
       var offset = 0
       while offset < src.count {
         var end = min(offset + stride, src.count)
-        if end < src.count {
+        if plainText {
+          guard let boundary = ClipPayload.blockEnd(src, start: offset) else { return nil }
+          end = boundary
+        } else if end < src.count {
           while end > offset && src[end-1] != 9 && src[end-1] != 10 && src[end-1] != 13 { end -= 1 }
           guard end - offset >= stride / 2 else { return nil }
         }
@@ -62,17 +93,23 @@ struct SheetBlocks {
         // Prefer fast LZ4 on repeated cells. Use LZFSE for denser numeric
         // columns so they do not evict a whole history of ordinary copies.
         var n = compression_encode_buffer(&buffer, stride + 4096, input + offset, length, nil, COMPRESSION_LZ4_RAW)
-        let dense = n > length / 8
+        if plainText, offset == 0, n > length * 3 / 4 { return nil }
+        let dense = !plainText && n > length / 8
         if dense {
           n = compression_encode_buffer(&buffer, stride + 4096, input + offset, length, nil, COMPRESSION_LZFSE)
         }
-        guard n > 0, out.count + n + 8 <= budget else { return nil }
+        guard n > 0, out.count + n + 8 <= limit else { return nil }
         for value in [length | (dense ? denseFlag : 0), n] {
           withUnsafeBytes(of: UInt32(value).littleEndian) { out.append(contentsOf: $0) }
         }
         out.append(buffer, count: n)
+        if let output {
+          do { try output.append(out) } catch { return nil }
+          out.removeAll(keepingCapacity: true)
+        }
         offset = end
       }
+      if let output { return output.snapshot() }
       guard out.count < data.count else { return nil }
       // Do not keep the scratch capacity for every small compressed entry.
       return out.withUnsafeBytes { Data($0) }
@@ -132,7 +169,7 @@ struct SheetBlocks {
 
 extension Clip {
   var sheetBlocks: SheetBlocks? {
-    guard parts.count == 1 else { return nil }
+    guard compactText == nil, parts.count == 1 else { return nil }
     return parts[0][SheetBlocks.tag].flatMap(SheetBlocks.init)
   }
 

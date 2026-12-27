@@ -12,15 +12,16 @@ enum CycleOrder: String, CaseIterable {
   var chronological: Bool { self == .newest || self == .oldest }
 
   func label(applications: Bool) -> String {
-    if self == .front && applications { return "前台应用优先（默认）" }
+    if self == .front && applications { return "前台应用优先" }
     if self == .title && applications { return CycleOrder.name.label }
     guard chronological else { return label }
-    return (applications ? "应用启动时间" : "窗口首次发现") + (self == .newest ? " · 新到旧" : " · 旧到新")
+    let basis = applications ? "应用启动时间" : "窗口首次发现时间"
+    return "\(basis)（\(label)）"
   }
 
   var label: String {
     switch self {
-    case .front: "前台与可见窗口（默认）"
+    case .front: "前台与可见窗口优先"
     case .recent: "最近使用的应用（本次运行）"
     case .name: "应用名称"
     case .title: "窗口标题"
@@ -68,35 +69,19 @@ enum CycleOrder: String, CaseIterable {
   }
 }
 
-struct CycleScopeChoices: View {
-  @Binding var scope: WindowScope
-  let applications: Bool
-
-  var body: some View {
-    if applications {
-      Text("按应用切换时保留设置，暂不筛选窗口")
-      Divider()
-    }
-    Picker("窗口状态", selection: $scope) {
-      ForEach(WindowScope.allCases, id: \.self) { Text($0.label).tag($0) }
-    }.pickerStyle(.inline)
-  }
-}
-
 struct CycleDesktopChoices: View {
   @Binding var scope: DesktopScope
+  let applications: Bool
 
-  static let appHint = "应用有一个窗口在屏就算在屏，全部窗口都在屏外才算屏外。"
-  static let windowHint = "找不到窗口时，可试试「位置未知」。"
-  static let offScreenHint = "屏外也可能是最小化或隐藏，无法据此判断是否在其他桌面。"
+  static let appHint = "应用的所有窗口都在屏外时，才算屏外。"
+  static let offScreenHint = "屏外也包括最小化或隐藏的窗口。"
 
   var body: some View {
     Picker("屏幕位置", selection: $scope) {
       ForEach(DesktopScope.allCases, id: \.self) { Text($0.label).tag($0) }
     }.pickerStyle(.inline)
     Divider()
-    Text(Self.appHint)
-    Text(Self.windowHint)
+    if applications { Text(Self.appHint) }
     Text(Self.offScreenHint)
   }
 }
@@ -111,13 +96,12 @@ struct CyclePointerChoices: View {
       ForEach(CyclePointerMode.allCases, id: \.self) { Text($0.label).tag($0) }
     }.pickerStyle(.inline)
     Divider()
-    Text("确认切换后，移到窗口可见区域中心")
-    Text("鼠标移动中或按住鼠标键时不移动指针")
-    Text("仅在切换后能看到窗口时移动")
+    Text("正使用鼠标或看不到窗口时，指针留在原处。")
   }
 }
 
 struct CycleOrderMenu: View {
+  let bindings: [CycleBinding]
   @AppStorage(CycleOrder.key) private var value = CycleOrder.front.rawValue
   @State private var appearance = CycleAppearance.load()
 
@@ -139,7 +123,7 @@ struct CycleOrderMenu: View {
   }
 
   var body: some View {
-    Menu("⌥ Tab 切换偏好") {
+    Menu("⌥ Tab 切换设置") {
       let access = DesktopAccess.resolve(
         sandboxed: AppEnvironment.sandboxed, authorized: AXIsProcessTrusted())
       let applications = access != .controls || appearance.appsOnly
@@ -147,24 +131,25 @@ struct CycleOrderMenu: View {
         Text("此版本仅支持切换应用")
       } else {
         Picker("切换对象", selection: select(\.appsOnly)) {
-          Text("窗口优先").tag(false)
-          Text("应用优先").tag(true)
+          Text("窗口").tag(false)
+          Text("应用").tag(true)
         }.pickerStyle(.inline)
         if access == .needsPermission && !appearance.appsOnly {
           Text("未获辅助功能权限，当前按应用切换")
         }
       }
-      Menu("屏幕位置 · " + appearance.desktopScope.label) {
-        CycleDesktopChoices(scope: select(\.desktopScope))
+      Menu("屏幕位置") {
+        CycleDesktopChoices(scope: select(\.desktopScope), applications: applications)
       }
-      Menu("窗口状态 · " + appearance.windowScope.label + (applications ? "（暂不生效）" : "")) {
-        CycleScopeChoices(scope: select(\.windowScope), applications: applications)
+      if appearance.usesWindowFilters(authorized: access == .controls, bindings: bindings) {
+        Picker("窗口状态", selection: select(\.windowScope)) {
+          ForEach(WindowScope.allCases, id: \.self) { Text($0.label).tag($0) }
+        }
+        Toggle("按应用分组", isOn: select(\.grouped)).help("按窗口切换时，将同一应用的窗口排在一起。")
       }
-      Toggle("同应用窗口放在一起" + (applications ? "（暂不生效）" : ""), isOn: select(\.grouped))
-        .help(applications ? "按应用切换时保留分组设置" : "按当前排序将同一应用的窗口相邻显示")
       Divider()
       Picker(
-        "排序",
+        "排序方式",
         selection: Binding(
           get: {
             let current = CycleOrder.resolve(value)
@@ -182,29 +167,25 @@ struct CycleOrderMenu: View {
         Text(applications ? "启动时间未知的应用排在最后" : "从启用后首次切换起记录，同批按应用启动时间排列")
       }
       Divider()
-      Picker("显示", selection: select(\.style)) {
-        Text("完整列表").tag(CycleStyle.detail)
-        Text(applications ? "仅应用名称" : "仅标题").tag(CycleStyle.title)
-        Text("仅图标").tag(CycleStyle.icon)
+      Picker("切换器样式", selection: select(\.style)) {
+        ForEach(CycleStyle.allCases, id: \.self) { Text($0.label(applications: applications)).tag($0) }
       }.pickerStyle(.inline)
       Divider()
       Picker("大小", selection: select(\.size)) {
-        Text("紧凑").tag(CycleSize.compact)
-        Text("标准").tag(CycleSize.regular)
-        Text("大").tag(CycleSize.large)
+        ForEach(CycleSize.allCases, id: \.self) { Text($0.label).tag($0) }
       }.pickerStyle(.inline)
       Divider()
-      Menu("主题 · \(appearance.theme.label)") {
-        Picker("主题", selection: select(\.theme)) {
+      Menu("浮窗主题") {
+        Picker("浮窗主题", selection: select(\.theme)) {
           ForEach(CycleTheme.allCases, id: \.self) { Text($0.label).tag($0) }
         }.pickerStyle(.inline)
       }
-      Menu("显示延时 · \(appearance.delay.label)") {
+      Menu("显示延时") {
         Picker("显示延时", selection: select(\.delay)) {
           ForEach(CycleDelay.allCases, id: \.self) { Text($0.label).tag($0) }
         }.pickerStyle(.inline)
       }
-      Menu("指针跟随焦点 · " + appearance.pointer.label) {
+      Menu("指针跟随焦点") {
         CyclePointerChoices(mode: select(\.pointer))
       }
       Toggle("切换动效", isOn: select(\.animated))

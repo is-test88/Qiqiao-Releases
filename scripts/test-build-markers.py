@@ -1,15 +1,24 @@
 #!/usr/bin/env python3
 """Keep Swift fixture options and the two production build checks in sync, offline."""
 from pathlib import Path
+import plistlib
 import re
 import runpy
+import tempfile
 import unittest
 
 BASE = Path(__file__).resolve().parent
 VERIFY = runpy.run_path(str(BASE / "verify-store.py"))
 CHECK = VERIFY["verify_production_binary"]
-# Both local readers accept requests only from their own parent binary.
-SHIPPING = {b"--mcp-stdio", b"--sheet-reader", b"--history-image-reader"}
+release_tag = runpy.run_path(str(BASE / "release_signing.py"))["release_tag"]
+# Keep exact call sites and multiplicity. Each private worker requires both
+# a dispatcher and a launcher. Classifying a flag alone cannot authorize it.
+WORKERS = {
+    b"--sheet-reader": "SheetBlocks.swift",
+    b"--history-image-reader": "ClipImageReader.swift",
+    b"--capture-heic": "CaptureHEIC.swift",
+}
+SHIPPING = {b"--mcp-stdio", *WORKERS}
 DRIVER_ARGUMENTS = {b"--device", b"--yes"}
 OPTION = re.compile(rb'"(--[A-Za-z][A-Za-z0-9_-]*)"')
 
@@ -47,6 +56,16 @@ def release_lines(data, store):
 
 
 class BuildMarkers(unittest.TestCase):
+    def test_stable_release_metadata(self):
+        release_tag(plistlib.loads((BASE.parent / "Store/Info.plist").read_bytes()))
+        def tag(version, build):
+            return release_tag({"CFBundleShortVersionString": version, "CFBundleVersion": build})
+        self.assertEqual(tag("1.1.0", "351"), "v1.1.0+351")
+        for version, build in (("1.1", "351"), ("1.01.0", "351"), ("1.1.0-rc", "351"),
+                               ("1.1.0", "0"), ("1.1.0", "0351"), ("1.1.0", "9007199254740992")):
+            with self.subTest(version=version, build=build), self.assertRaises(ValueError):
+                tag(version, build)
+
     def test_swift_option_inventory(self):
         literals = set()
         for source in (BASE.parent / "Sources/Qiqiao").glob("*.swift"):
@@ -82,12 +101,10 @@ class BuildMarkers(unittest.TestCase):
                 ("ClipMCP.swift", b"let path = Bundle.main.executableURL?.path ?? CommandLine.arguments[0]"),
             ])
             self.assertEqual(options, [
-                ("App.swift", b"--sheet-reader"),
-                ("App.swift", b"--history-image-reader"),
+                *(("App.swift", option) for option in WORKERS),
                 ("App.swift", b"--mcp-stdio"),
                 ("App.swift", b"--mcp-stdio"),
-                ("ClipImageReader.swift", b"--history-image-reader"),
-                ("SheetBlocks.swift", b"--sheet-reader"),
+                *sorted((source, option) for option, source in WORKERS.items()),
             ])
 
     def test_nested_and_inverted_branches(self):
@@ -101,6 +118,40 @@ class BuildMarkers(unittest.TestCase):
         for invalid in (b"#if DEBUG", b"#if OTHER\n#endif", b"#elseif DEBUG", b"#else", b"#endif"):
             with self.assertRaises(ValueError):
                 list(release_lines(invalid, False))
+
+    def test_release_rejects_machine_paths_before_signing_and_packaging(self):
+        signing = runpy.run_path(str(BASE / "release_signing.py"))
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / "Contents/MacOS/Qiqiao"
+            executable.parent.mkdir(parents=True)
+            executable.write_bytes(b"\x00/Applications/\xff")
+            signing["check_build_paths"](directory)
+            for path in (b"/Users/test/DerivedData", b"/tmp/.qiqiao-build-123/Shot.o"):
+                executable.write_bytes(b"\x00" + path + b"\x00")
+                for operation in ("sign", "verify_signature"):
+                    with self.subTest(path=path, operation=operation):
+                        with self.assertRaisesRegex(ValueError, "构建路径"):
+                            signing[operation](directory)
+
+    def test_distribution_requires_readable_resources_and_executable(self):
+        signing = runpy.run_path(str(BASE / "release_signing.py"))
+        with tempfile.TemporaryDirectory() as directory:
+            app = Path(directory) / "Fixture.app"
+            binary = app / "Contents/MacOS/Qiqiao"
+            binary.parent.mkdir(parents=True)
+            info = app / "Contents/Info.plist"
+            for file, mode in ((app, 0o755), (info.parent, 0o755), (binary.parent, 0o755),
+                               (binary, 0o755), (info, 0o644)):
+                if not file.exists():
+                    file.write_bytes(b"fixture")
+                file.chmod(mode)
+            signing["check_bundle_access"](app)
+            for file, mode in ((app, 0o700), (binary, 0o744), (info, 0o600), (info, 0o666)):
+                original = file.stat().st_mode & 0o777
+                file.chmod(mode)
+                with self.subTest(file=file.name, mode=mode), self.assertRaisesRegex(ValueError, "权限"):
+                    signing["verify_signature"](app)
+                file.chmod(original)
 
     def test_archived_and_current_markers(self):
         markers = VERIFY["DEVELOPMENT_MARKERS"]

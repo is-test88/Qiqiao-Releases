@@ -138,7 +138,7 @@ struct MouseButtonEditor: View {
           if apps.isEmpty { Text("暂无其他应用") }
           ForEach(apps, id: \.processIdentifier) { item in
             if let id = item.bundleIdentifier {
-              Button((item.localizedName ?? id) + " · " + id) { select(id.lowercased()) }
+              Button(item.localizedName.map { $0 + "（" + id + "）" } ?? id) { select(id.lowercased()) }
             }
           }
         }
@@ -163,14 +163,14 @@ struct MouseButtonEditor: View {
       Label("鼠标按键", systemImage: "computermouse")
       Menu {
         ForEach(2...4, id: \.self) { n in
-          Button(name(n) + (n == 2 ? "" : " · 按钮 \(n)") + (mapped.contains(n) ? " · 已设置" : "")) {
+          Button(name(n) + (n == 2 ? "" : "（按钮 \(n)）") + (mapped.contains(n) ? "（已设置）" : "")) {
             number = n
             notice = ""
           }
         }
         Menu("更多按键（5–31）") {
           ForEach(5...31, id: \.self) { n in
-            Button(name(n) + (mapped.contains(n) ? " · 已设置" : "")) {
+            Button(name(n) + (mapped.contains(n) ? "（已设置）" : "")) {
               number = n
               notice = ""
             }
@@ -182,9 +182,9 @@ struct MouseButtonEditor: View {
       .clayMenu().fixedSize().accessibilityLabel("手动选择鼠标按键").panelHint("手动选择鼠标按键").accessibilityValue(name(number))
       Button("录制按键…") { begin(.mouse) }.buttonStyle(ClayButton(primary: true)).accessibilityHint("在本窗口按一次中键或侧键，按 Esc 取消")
       Spacer()
-      Menu("已设置 · \(mapped.count)") {
+      Menu("已设置 \(mapped.count) 个按键") {
         ForEach(mapped, id: \.self) { n in
-          let title = name(n) + " · " + describe(buttons.rules.binding(n, app: app))
+          let title = name(n) + "　" + describe(buttons.rules.binding(n, app: app))
           Button(
             title.count > 36 ? String(title.prefix(23)) + "…" + String(title.suffix(11)) : title
           ) {
@@ -200,7 +200,7 @@ struct MouseButtonEditor: View {
   private func describe(_ value: MouseBinding?) -> String {
     switch value {
     case .shortcut(let key): key.label
-    case .open(let target): "打开" + kindName(target.kind) + " · " + target.name
+    case .open(let target): "打开" + kindName(target.kind) + " " + target.name
     case .system, nil: "系统原样"
     }
   }
@@ -225,7 +225,7 @@ struct MouseButtonEditor: View {
         Menu("预设快捷键") {
           ForEach(MouseShortcut.presets.indices, id: \.self) { i in
             let item = MouseShortcut.presets[i]
-            Button(item.title + " · " + item.shortcut.label) { save(.shortcut(item.shortcut)) }
+            Button(item.title + "（" + item.shortcut.label + "）") { save(.shortcut(item.shortcut)) }
           }
         }.clayMenu().fixedSize()
         Button("录制自定义快捷键…") { begin(.keyboard) }
@@ -242,7 +242,7 @@ struct MouseButtonEditor: View {
       #if !QIQIAO_STORE
         Divider()
         HStack(spacing: 10) {
-          Text("高级动作 · 本机脚本").font(.callout.weight(.medium))
+          Text("运行本机脚本").font(.callout.weight(.medium))
           Spacer()
           if let script = buttons.tools.script {
             Text("\(name(script.button)) → \(script.file.url.lastPathComponent)")

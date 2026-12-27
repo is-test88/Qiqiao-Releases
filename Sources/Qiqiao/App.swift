@@ -113,11 +113,62 @@ enum WorkspaceSheetPolicy {
   private let menuShot = MenuShot()
   var status: NSStatusItem?
   private let wakeIndicator = WakeIndicator()
-  let panel = Popup(
-    contentRect: NSRect(origin: .zero, size: WorkspaceWindow.initial), styleMask: WorkspaceWindow.style,
-    backing: .buffered, defer: true)
+  // Menu commands, global capture and desktop changes don't need a settings
+  // window. Read the existing panel for those checks and build it only when used.
+  private var workspacePanel: Popup?
+  private var workspaceVisible: Bool { workspacePanel?.isVisible == true }
+  var panel: Popup {
+    if let workspacePanel { return workspacePanel }
+    let window = Popup(
+      contentRect: NSRect(origin: .zero, size: WorkspaceWindow.initial), styleMask: WorkspaceWindow.style,
+      backing: .buffered, defer: true)
+    workspacePanel = window
+    configureWorkspace(window)
+    return window
+  }
+
+  private func configureWorkspace(_ window: Popup) {
+    window.backgroundColor = .clear
+    window.isOpaque = false
+    window.hasShadow = true
+    window.isReleasedWhenClosed = false
+    window.hidesOnDeactivate = false
+    window.delegate = self
+    window.closePreview = { [weak self] in
+      guard let self else { return false }
+      if model.reading.active {
+        model.reading.close()
+        return true
+      }
+      guard model.clipPreview != nil else { return false }
+      model.clipPreview = nil
+      return true
+    }
+    window.dismissAction = { [weak self] in self?.dismiss() }
+    // A shared Carbon registration is not the only path. A focused field
+    // or SwiftUI control may receive the physical key directly.
+    window.workspaceCaptureKey = { [weak self] event in
+      guard let self, panel.isKeyWindow, panel.attachedSheet == nil,
+            model.shortcut.matchesAreaKey(event) else { return false }
+      if !event.isARepeat { model.shortcut.invoke?(.area) }
+      return true
+    }
+    #if PREVIEW_FIXTURES
+      if CommandLine.arguments.contains("--snapshot") { return }
+    #endif
+    window.pasteFiles = { [weak self] in
+      guard let self, !model.configuring, model.tab == .shelf, !model.settings, model.query.isEmpty else {
+        return false
+      }
+      model.pasteFiles()
+      return true
+    }
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(recheckBarAccess), name: NSWindow.didBecomeKeyNotification, object: window)
+  }
+
   private var backgroundWorkspace: Bool {
-    panel.isVisible && (!panel.isKeyWindow || !panel.isOnActiveSpace)
+    workspaceVisible && (!panel.isKeyWindow || !panel.isOnActiveSpace)
   }
   private var onClipboard: Bool {
     model.tab == .paste && !model.configuring && !model.settings && model.query.isEmpty
@@ -138,14 +189,21 @@ enum WorkspaceSheetPolicy {
   private var launchImage: URL?
   private var barDisplayRecovery: Task<Void, Never>?
 
+  // A batch sheet has a different parent from the workspace. Treat both as
+  // the active task for navigation, global actions and quit confirmation.
+  private var sheetOwner: NSWindow? {
+    if let panel = model.shotBatch?.windows.panel, panel.attachedSheet != nil { return panel }
+    return workspacePanel?.attachedSheet == nil ? nil : workspacePanel
+  }
+
   private func sheetDecision(for action: WorkspaceSheetAction) -> WorkspaceSheetDecision {
-    WorkspaceSheetPolicy.decide(action: action, appActive: NSApp.isActive, hasSheet: panel.attachedSheet != nil)
+    WorkspaceSheetPolicy.decide(action: action, appActive: NSApp.isActive, hasSheet: sheetOwner != nil)
   }
 
   private func revealActiveSheetIfPresent() -> Bool {
-    guard sheetDecision(for: .workspacePanel) == .revealExistingSheet else { return false }
-    show()
-    panel.attachedSheet?.makeKeyAndOrderFront(nil)
+    guard let owner = sheetOwner else { return false }
+    if owner === workspacePanel { show() } else { owner.makeKeyAndOrderFront(nil) }
+    owner.attachedSheet?.makeKeyAndOrderFront(nil)
     return true
   }
 
@@ -276,12 +334,6 @@ enum WorkspaceSheetPolicy {
         panel.appearance = NSAppearance(named: CommandLine.arguments.contains("--clay-dark") ? .darkAqua : .aqua)
       }
     #endif
-    panel.backgroundColor = .clear
-    panel.isOpaque = false
-    panel.hasShadow = true
-    panel.isReleasedWhenClosed = false
-    panel.hidesOnDeactivate = false
-    panel.delegate = self
     #if PREVIEW_FIXTURES
       let view = installPanelContent()
       if CommandLine.arguments.contains("--snapshot") {
@@ -291,23 +343,16 @@ enum WorkspaceSheetPolicy {
         }
       }
     #endif
-    panel.closePreview = { [weak self] in
-      guard let self else { return false }
-      if model.reading.active {
-        model.reading.close()
-        return true
-      }
-      guard model.clipPreview != nil else { return false }
-      model.clipPreview = nil
-      return true
-    }
-    panel.dismissAction = { [weak self] in self?.dismiss() }
     model.hide = { [weak self] in self?.dismiss() }
+    model.pins.cleanupFailed = { [weak self] in self?.warnPinCleanup() }
+    model.pins.restoreFailed = { [weak self] in
+      self?.toolNotice.notice("部分贴图未能恢复或保存，原缓存已保留。检查空间和权限后，可在菜单中重试。")
+    }
     model.hideForShot = { [weak self] keepWorkspace in
       self?.clipPicker.dismiss()
       self?.toolNotice.prepareForCapture()
       self?.model.pasteTarget = nil
-      guard let self, panel.isVisible, !panel.isMiniaturized else { return }
+      guard let self, workspaceVisible, !panel.isMiniaturized else { return }
       if keepWorkspace {
         // A nonactivating selection panel becomes key for Esc and annotation.
         // Preserve only the appearance the workspace had before that handoff.
@@ -324,8 +369,8 @@ enum WorkspaceSheetPolicy {
     model.clipMCP.onRequest = { [weak self] in
       guard let self, let request = self.model.clipMCP.request else { return }
       guard !self.model.busy, self.model.editing == nil, NSApp.modalWindow == nil,
-        self.panel.attachedSheet == nil, !self.model.clipMigration.active,
-        !self.panel.isVisible || self.model.clipMCP.active
+        self.sheetOwner == nil, !self.model.clipMigration.active,
+        !self.workspaceVisible || self.model.clipMCP.active
           || (self.backgroundWorkspace && self.showingHistory && self.model.clipPreview == nil)
       else {
         self.model.clipMCP.answer(request.id, allow: false)
@@ -350,7 +395,7 @@ enum WorkspaceSheetPolicy {
       }
     }
     switcher.workspaceTarget = { [weak self] in
-      guard let self, panel.isVisible || panel.isMiniaturized else { return nil }
+      guard let panel = self?.workspacePanel, panel.isVisible || panel.isMiniaturized else { return nil }
       return Target(pid: getpid(), name: "七巧", detail: "七巧设置", appOnly: true,
         bundle: Bundle.main.bundleIdentifier ?? "", minimized: panel.isMiniaturized)
     }
@@ -358,14 +403,6 @@ enum WorkspaceSheetPolicy {
     model.shortcut.bindingsChanged = { [weak self] groups in self?.switcher.configureBindings(groups) }
     model.shortcut.cycle = { [weak self] step in self?.advanceCycle(step, binding: nil) }
     model.shortcut.bindingCycle = { [weak self] binding, step in self?.advanceCycle(step, binding: binding) }
-    // A shared Carbon registration is not the only path. A focused field
-    // or SwiftUI control may receive the physical key directly.
-    panel.workspaceCaptureKey = { [weak self] event in
-      guard let self, panel.isKeyWindow, panel.attachedSheet == nil,
-            model.shortcut.matchesAreaKey(event) else { return false }
-      if !event.isARepeat { model.shortcut.invoke?(.area) }
-      return true
-    }
     model.shortcut.invoke = { [weak self] action in
       guard let self else { return }
       switch action {
@@ -520,6 +557,7 @@ enum WorkspaceSheetPolicy {
           catch { exit(25) }
         }
         if CommandLine.arguments.contains("--bar") { model.tab = .bar }
+        var expectedBarRows: [Target.ID]?
         let previewConflict = CommandLine.arguments.contains("--fixtures")
           && CommandLine.arguments.contains("--storage-conflict")
           && (model.settings || model.tab == .shelf)
@@ -768,8 +806,16 @@ enum WorkspaceSheetPolicy {
                 model.catalog.preview.show(row, page: 1) { throw PreviewError.captureFailed }
               }
             } else {
-              model.catalog.rows = ["设计文稿", "讨论记录", "项目进度"].map {
+              let sample = ["设计文稿", "讨论记录", "项目进度"].map {
                 Target(pid: getpid(), name: "示例应用", detail: $0, appOnly: false, bundle: "sample")
+              }
+              if model.tab == .bar && CommandLine.arguments.contains("--bar") {
+                // The list and section counts must come from the same catalog mode.
+                let owner = Target(pid: getpid(), name: "示例应用", detail: "", appOnly: true, bundle: "sample")
+                expectedBarRows = sample.map(\.id)
+                model.catalog.refreshBar(apps: { [owner] }, authorization: { .controls }) { _ in sample }
+              } else {
+                model.catalog.rows = sample
               }
               if model.tab == .windows {
                 model.catalog.access = CommandLine.arguments.contains("--cycle-fallback") ? .sandbox : .controls
@@ -792,7 +838,7 @@ enum WorkspaceSheetPolicy {
                   model.catalog.access = .sandbox
                   model.catalog.filters.desktopScope = .offScreen
                   model.catalog.rows = ["笔记", "阅读器", "日历"].enumerated().map { index, name in
-                    Target(pid: getpid(), name: name, detail: "仅屏外 · 1 个窗口",
+                    Target(pid: getpid(), name: name, detail: "1 个窗口均在屏外",
                       appOnly: true, bundle: "sample." + String(index), hidden: index == 1,
                       placement: index == 2 ? .onScreen : .offScreen)
                   }
@@ -1086,6 +1132,11 @@ enum WorkspaceSheetPolicy {
           }
           if CommandLine.arguments.contains("--strip-backdrop") || CommandLine.arguments.contains("--shelf-expanded") { try? await Task.sleep(for: .seconds(3)) }
           try? await Task.sleep(for: .milliseconds(450))
+          if let expectedBarRows {
+            let catalog = self.model.catalog
+            guard catalog.listedBarRows.map(\.id) == expectedBarRows,
+              catalog.filtered("").map(\.id) == expectedBarRows else { exit(188) }
+          }
           if self.model.configuring && CommandLine.arguments.contains("--shortcuts") {
             await self.openShortcutFixture()
           }
@@ -1146,7 +1197,7 @@ enum WorkspaceSheetPolicy {
               try? await Task.sleep(for: .milliseconds(30))
             }
             guard self.model.pins.count == 1,
-              let pin = NSApp.windows.first(where: { $0.title == "七巧 · 贴图" }),
+              let pin = NSApp.windows.first(where: { $0.delegate === self.model.pins }),
               pin.level == .floating, let content = pin.contentView
             else { exit(11) }
             guard pin.contentMinSize == CGSize(width: 420, height: 145) else { exit(13) }
@@ -1261,13 +1312,6 @@ enum WorkspaceSheetPolicy {
     }
     dragMonitor.configure(self)
     NSApp.servicesProvider = self
-    panel.pasteFiles = { [weak self] in
-      guard let self, !model.configuring, model.tab == .shelf, !model.settings, model.query.isEmpty else {
-        return false
-      }
-      model.pasteFiles()
-      return true
-    }
     NotificationCenter.default.addObserver(
       self, selector: #selector(clockChanged), name: .NSSystemClockDidChange, object: nil)
     model.restoreLibraries()
@@ -1277,8 +1321,8 @@ enum WorkspaceSheetPolicy {
       guard let self else { return false }
       let allowedBySheet = statusMenu
         ? self.sheetDecision(for: .floatingTool) == .proceed
-        : self.panel.attachedSheet == nil
-      return (statusMenu || (panel.isVisible && NSApp.isActive)) && allowedBySheet
+        : sheetOwner == nil
+      return (statusMenu || (workspaceVisible && NSApp.isActive)) && allowedBySheet
         && !model.busy && model.editing == nil && NSApp.modalWindow == nil
         && model.shortcut.bindings[.area] != nil
     }, deliver: { [weak self] still in
@@ -1324,8 +1368,6 @@ enum WorkspaceSheetPolicy {
       bindStatusButton()
     }
     model.divider.repairAnchor = { [weak self] in self?.repairStatus() }
-    NotificationCenter.default.addObserver(
-      self, selector: #selector(recheckBarAccess), name: NSWindow.didBecomeKeyNotification, object: panel)
     model.divider.anchorBound = { [weak self] in
       guard let self, let button = status?.button else { return false }
       return button.target === self && button.action == #selector(toggle) && button.isEnabled
@@ -1394,7 +1436,7 @@ enum WorkspaceSheetPolicy {
           #endif
         #endif
         // LSUIElement launches need to update the allowlist even with settings closed.
-        guard (panel.isVisible && model.tab == .bar && model.observingCatalog)
+        guard (workspaceVisible && model.tab == .bar && model.observingCatalog)
           || (model.divider.compact && model.divider.applicationMode && model.divider.mode != .off)
         else {
           barAccessories = nil
@@ -1405,7 +1447,7 @@ enum WorkspaceSheetPolicy {
         })
         guard accessories != barAccessories else { return }
         barAccessories = accessories
-        if panel.isVisible && model.tab == .bar && model.observingCatalog {
+        if workspaceVisible && model.tab == .bar && model.observingCatalog {
           refreshCatalog()
         } else {
           model.divider.refreshVisibility()
@@ -1444,7 +1486,7 @@ enum WorkspaceSheetPolicy {
       // AppKit may attach the button window one run loop after registration.
       startupCheck = Task { [weak self] in
         do { try await Task.sleep(for: .milliseconds(900)) } catch { return }
-        guard let self, !panel.isVisible, !FirstUse.shared.isVisible else { return }
+        guard let self, !workspaceVisible, !FirstUse.shared.isVisible else { return }
         repairStatus()
         if !statusReachable && !model.busy && model.editing == nil {
           model.openStartup()
@@ -1474,7 +1516,7 @@ enum WorkspaceSheetPolicy {
     model.shotResult.close()
     model.wheel.foregroundChanged()
     if notification.name == NSWorkspace.activeSpaceDidChangeNotification {
-      if panel.isVisible && model.browsingCatalog && model.tab == .windows && model.catalog.filters.desktopScope != .all {
+      if workspaceVisible && model.browsingCatalog && model.tab == .windows && model.catalog.filters.desktopScope != .all {
         model.catalog.refresh(bar: false)
       }
       if !model.barStrip.pinned { model.barStrip.close() }
@@ -1485,8 +1527,9 @@ enum WorkspaceSheetPolicy {
     }
     if notification.name != NSWorkspace.activeSpaceDidChangeNotification {
       model.restoreAfterShot = nil
+      model.shotBatch?.suspend()
       // Conceal the workspace on sleep or a user switch without resetting drafts.
-      if panel.isVisible && !panel.isMiniaturized {
+      if let panel = workspacePanel, panel.isVisible && !panel.isMiniaturized {
         panel.orderOut(nil)
       }
     #if !QIQIAO_STORE
@@ -1536,7 +1579,7 @@ enum WorkspaceSheetPolicy {
     model.divider.recheck()
     clearPreview()
     pendingRefresh?.cancel()
-    guard panel.isVisible, model.observingCatalog else { return }
+    guard workspaceVisible, model.observingCatalog else { return }
     pendingRefresh = Task { [weak self] in
       try? await Task.sleep(for: .milliseconds(350))
       guard !Task.isCancelled, let self, self.panel.isVisible,
@@ -1589,10 +1632,10 @@ enum WorkspaceSheetPolicy {
     let power = model.power
     var state = "七巧"
     if power.active {
-      state += power.display ? " · 保持屏幕常亮" : " · 保持系统唤醒"
-      state += " · " + power.sessionSummary
+      state += power.display ? "\n保持屏幕常亮" : "\n保持系统唤醒"
+      state += "\n" + power.sessionSummary
     } else if let reason = power.lastReason {
-      state += " · " + reason
+      state += "\n" + reason
     }
     button.image = PowerStatusIcon.bird(label: state, collapsed: model.divider.mode == .collapsed)
     wakeIndicator.update(on: button, active: power.active, colored: model.colorPowerIcon)
@@ -1600,22 +1643,22 @@ enum WorkspaceSheetPolicy {
     button.contentTintColor = nil
     let action = model.statusClick
     if action == .divider && model.presentsBarStrip {
-      state += " · 单击显示或关闭下方浮条"
+      state += "\n单击显示或关闭下方浮条"
     } else if action == .divider && model.divider.mode == .off {
-      state += " · 单击设置图标分组"
+      state += "\n单击设置图标分组"
     } else if action == .divider && model.divider.compact {
-      state += model.divider.mode == .collapsed ? " · 单击展开收起组" : " · 单击收起图标"
-    } else { state += " · 单击" + action.title }
+      state += model.divider.mode == .collapsed ? "\n单击展开收起组" : "\n单击收起图标"
+    } else { state += "\n单击" + action.title }
     if model.divider.mode != .off {
-      if !model.divider.compact || action != .divider { state += model.divider.mode == .collapsed ? " · 普通区已收起" : " · 普通区已展开" }
-      if model.divider.privateMode == .collapsed { state += " · 最左区已收起" }
-      state += " · " + model.divider.optionHint
-      if model.divider.showingAllTemporarily { state += " · 临时显示全部中" }
+      if !model.divider.compact || action != .divider { state += model.divider.mode == .collapsed ? "\n普通区已收起" : "\n普通区已展开" }
+      if model.divider.privateMode == .collapsed { state += "\n最左区已收起" }
+      state += "\n" + model.divider.optionHint
+      if model.divider.showingAllTemporarily { state += "\n临时显示全部中" }
     }
-    if model.divider.mode != .off { state += " · ⇧ 点击翻组" }
-    button.toolTip = state + " · 右键选择唤醒时长或打开七巧设置"
+    if model.divider.mode != .off { state += "\n⇧ 点击翻组" }
+    button.toolTip = state + "\n右键选择唤醒时长或打开七巧设置"
     for receiver in button.subviews.compactMap({ $0 as? StatusDrop }) {
-      receiver.toolTip = (button.toolTip ?? state) + " · 拖入文件加入当前架，⇧ 拖入新建架，⌥ 拖入单张图片进行标注"
+      receiver.toolTip = (button.toolTip ?? state) + "\n拖入文件加入当前架，⇧ 拖入新建架，⌥ 拖入单张图片进行标注"
     }
     button.setAccessibilityLabel(button.toolTip)
   }
@@ -1728,10 +1771,16 @@ enum WorkspaceSheetPolicy {
 
   @objc func restoreBar() {
     model.wheel.displaysChanged()
-    if panel.isVisible { recoverWorkspaceFrame() }
+    if workspaceVisible { recoverWorkspaceFrame() }
     model.barStrip.close()
     dragMonitor.cancel()
     floats.recover()
+    if let batch = model.shotBatch, batch.windows.panel != nil {
+      if batch.phase == .reviewing, let window = batch.windows.panel,
+         let frame = WorkspaceWindow.recoveredFrame(window.frame, visibleFrames: NSScreen.screens.map(\.visibleFrame)) {
+        window.setFrame(frame, display: true)
+      } else if !batch.delivering { batch.showCounter() }
+    }
     model.shotTask?.cancel()
     model.lastShot = nil
     model.expireHistory()
@@ -1814,7 +1863,7 @@ enum WorkspaceSheetPolicy {
   }
 
   func windowShouldClose(_ sender: NSWindow) -> Bool {
-    guard sender === panel else { return true }
+    guard let panel = workspacePanel, sender === panel else { return true }
     if panel.attachedSheet == nil && !model.clipMigration.busy && !model.cycleProfile.busy {
       dismiss()
       // Only a deliberate close ends the view lifetime. Overlay transitions,
@@ -1829,7 +1878,7 @@ enum WorkspaceSheetPolicy {
   }
 
   private func togglePanel() {
-    if panel.isVisible && panel.isOnActiveSpace && panel.isKeyWindow { dismiss(); return }
+    if workspaceVisible && panel.isOnActiveSpace && panel.isKeyWindow { dismiss(); return }
     openWorkspace()
   }
   private var workspaceDetached = false
@@ -1873,7 +1922,7 @@ enum WorkspaceSheetPolicy {
     guard NSApp.delegate === self, !isTerminating else { return }
     let policy: NSApplication.ActivationPolicy = visible ? .regular : .accessory
     if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
-    panel.hidesOnDeactivate = false
+    workspacePanel?.hidesOnDeactivate = false
   }
 
   func show() {
@@ -1914,7 +1963,7 @@ enum WorkspaceSheetPolicy {
   func dismiss() {
     model.cycleProfile.close()
     model.wheel.trial.cancel()
-    if model.wheel.buttons.editing, let sheet = panel.attachedSheet {
+    if model.wheel.buttons.editing, let panel = workspacePanel, let sheet = panel.attachedSheet {
       panel.endSheet(sheet, returnCode: .cancel)
     }
     model.divider.editingPrivate = false
@@ -1923,11 +1972,11 @@ enum WorkspaceSheetPolicy {
     model.wheel.editingPreset = false
     if model.wheel.editingRules {
       model.wheel.editingRules = false
-      if let sheet = panel.attachedSheet { panel.endSheet(sheet, returnCode: .cancel) }
+      if let panel = workspacePanel, let sheet = panel.attachedSheet { panel.endSheet(sheet, returnCode: .cancel) }
     }
     if model.clipMCP.active { model.clipMCP.leave() }
     if model.clipMigration.active { model.clipMigration.reset() }
-    panel.orderOut(nil)
+    workspacePanel?.orderOut(nil)
     exposeWorkspace(false)
     model.reading.close()
     if !model.shotFeedback.asking { model.editingFeedback = false }
@@ -1974,8 +2023,28 @@ enum WorkspaceSheetPolicy {
     }
     show()
   }
-  private(set) var isTerminating = false
+  var isTerminating: Bool { model.terminationPending }
+  var presentQuitAlert: (NSAlert) -> NSApplication.ModalResponse = { alert in
+    // A selection panel is above ordinary modal windows.
+    if NSApp.windows.contains(where: { $0.isVisible && $0.contentView is RegionView }) {
+      alert.window.level = .screenSaver
+    }
+    return alert.runModal()
+  }
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    prepareForTermination { sender.reply(toApplicationShouldTerminate: $0) }
+  }
+
+  func prepareForTermination(_ reply: @escaping @MainActor (Bool) -> Void) -> NSApplication.TerminateReply {
+    if let modal = NSApp.modalWindow {
+      modal.makeKeyAndOrderFront(nil)
+      model.updater.disarmPendingInstall()
+      return .terminateCancel
+    }
+    if revealActiveSheetIfPresent() {
+      model.updater.disarmPendingInstall()
+      return .terminateCancel
+    }
     if let editor = model.editing as? EditorWindow, editor.activity.progress != nil {
       model.revealEditor()
       return .terminateCancel
@@ -1994,45 +2063,117 @@ enum WorkspaceSheetPolicy {
       alert.informativeText = "退出会丢弃本次编辑，原记录和已导出的文件不受影响。"
       alert.addButton(withTitle: "继续编辑")
       alert.addButton(withTitle: "放弃并退出")
-      guard alert.runModal() == .alertSecondButtonReturn else {
+      guard presentQuitAlert(alert) == .alertSecondButtonReturn else {
         model.updater.disarmPendingInstall()
         model.select(.paste)
         show()
         return .terminateCancel
       }
     }
-    clipPicker.dismiss()
-    toolNotice.close()
-    model.shotResult.close()
-    model.folderWatch.suspend()
-    model.cancelPromises()
-    model.shelfActionRunner.cancelCloudWait()
+    // Modal alerts run their own event loops. Record exactly which shots
+    // the user is allowing us to discard, including closed temporary pages.
+    let confirmed = pendingShots
+    guard confirmDiscardingShots() else {
+      model.updater.disarmPendingInstall()
+      return .terminateCancel
+    }
     let stores = [model.historyStorage, model.shelfStorage]
     let bar = model.catalog.barStorage
-    isTerminating = true
-    if model.contentTask != nil || model.imageJob.running || model.shelfActionRunner.busy || bar.busy || stores.contains(where: { $0.busy }) {
-      model.record(false)
-      panel.orderOut(nil)
-      Task {
-        await model.contentTask?.value
-        await model.imageJob.task?.value
-        await model.shelfActionRunner.wait()
-        for store in stores { await store.drain() }
-        await bar.drain()
-        let ok = canQuit()
-        if !ok {
-          model.updater.disarmPendingInstall()
-          isTerminating = false
-          show()
-        }
-        sender.reply(toApplicationShouldTerminate: ok)
-      }
-      return .terminateLater
+    func needsDrain() -> Bool {
+      model.contentTask != nil || model.imageJob.running || model.shelfActionRunner.busy
+        || ShotFileHandoff.pending || bar.busy || stores.contains(where: { $0.busy })
     }
-    if canQuit() { return .terminateNow }
+    // Quiesce new inputs without destroying the watcher, its scheduled resume,
+    // or an in-flight folder stream on a veto.
+    model.terminationPending = true
+    let warned = model.unsavedStores
+    let asynchronous = needsDrain()
+    if !asynchronous {
+      guard canQuit() else { cancelTermination(); return .terminateCancel }
+      // A receiver can claim a file while the save warning is on screen.
+      if !needsDrain() && pendingShots.covered(by: confirmed) { return .terminateNow }
+    }
+    Task {
+      if asynchronous, !warned.isEmpty, !canQuit() {
+        cancelTermination()
+        reply(false)
+        return
+      }
+      model.cancelPromises()
+      model.shelfActionRunner.cancelCloudWait()
+      await model.contentTask?.value
+      await model.imageJob.task?.value
+      await model.shelfActionRunner.wait()
+      for store in stores { await store.drain() }
+      await bar.drain()
+      await ShotFileHandoff.drain()
+      // A save can fail and a new screenshot can arrive during the flush.
+      // Consent for older data does not cover either change.
+      guard model.unsavedStores.isSubset(of: warned) || canQuit(),
+        pendingShots.covered(by: confirmed) || confirmDiscardingShots()
+      else {
+        cancelTermination()
+        reply(false)
+        return
+      }
+      await ShotFileHandoff.drain()
+      reply(true)
+    }
+    return .terminateLater
+  }
+
+  private struct PendingShots {
+    let files: Set<URL>
+    let draft: UUID?
+    let batch: ObjectIdentifier?
+    let delivering: Bool
+
+    func covered(by previous: Self) -> Bool {
+      !delivering && files.isSubset(of: previous.files)
+        && (draft == nil || draft == previous.draft) && (batch == nil || batch == previous.batch)
+    }
+  }
+
+  private var pendingShots: PendingShots {
+    let batch = model.shotBatch
+    let files = model.deck.temporaryShotURLs.union(batch?.files.map(\.url) ?? [])
+    return PendingShots(files: files, draft: batch?.draftID,
+      batch: batch.flatMap { $0.hasWork ? ObjectIdentifier($0) : nil }, delivering: batch?.delivering == true)
+  }
+
+  private func cancelTermination() {
     model.updater.disarmPendingInstall()
-    isTerminating = false
-    return .terminateCancel
+    model.terminationPending = false
+  }
+  private func confirmDiscardingShots() -> Bool {
+    let batch = model.shotBatch
+    if batch?.hasWork == true || batch?.delivering == true || model.deck.hasTemporaryShots {
+      let alert = NSAlert()
+      if batch?.delivering == true {
+        alert.messageText = "正在交付截图，请完成后再退出"
+        alert.addButton(withTitle: "返回")
+        _ = presentQuitAlert(alert)
+        batch?.showReview()
+        return false
+      }
+      alert.messageText = "退出会清除临时截图"
+      alert.informativeText = "暂存架和最近关闭的架子中可能有未保存的截图。请先保存需要的图片。已导出的文件不会受影响。"
+      if batch?.phase == .selecting {
+        alert.informativeText = "本张截图还在框选或标注中。退出会放弃本张和本次运行的临时截图，已导出的文件不受影响。"
+      } else if batch?.phase == .editing {
+        alert.informativeText = "正在编辑的截图尚未收下。退出会放弃本张编辑和本次运行的临时截图，已导出的文件不受影响。"
+      }
+      alert.addButton(withTitle: "返回查看")
+      alert.addButton(withTitle: "仍然退出").hasDestructiveAction = true
+      if presentQuitAlert(alert) != .alertSecondButtonReturn {
+        if batch?.phase == .selecting || batch?.phase == .storing { return false }
+        if batch?.phase == .editing { model.revealEditor() }
+        else if batch?.hasWork == true { model.openShotBatch() }
+        else { model.select(.shelf); show() }
+        return false
+      }
+    }
+    return true
   }
   func canQuit() -> Bool {
     guard model.needsSaveWarning else { return true }
@@ -2041,9 +2182,12 @@ enum WorkspaceSheetPolicy {
     alert.informativeText = "仍然退出会丢失未保存的更改。之前的存档可能仍包含你移除的资料。"
     alert.addButton(withTitle: "返回重试")
     alert.addButton(withTitle: "仍然退出")
-    return alert.runModal() == .alertSecondButtonReturn
+    return presentQuitAlert(alert) == .alertSecondButtonReturn
   }
   func applicationWillTerminate(_ notification: Notification) {
+    clipPicker.dismiss()
+    toolNotice.close()
+    model.shotResult.close()
     model.clipExchange.stop()
     ShelfIntentBridge.host = nil
     startupCheck?.cancel()
@@ -2145,7 +2289,7 @@ enum WorkspaceSheetPolicy {
     if model.power.active {
       let item = addCommand(.stop, to: menu, icon: "stop.circle", shortcut: .toggleAwake)
       item.representedObject = session
-      item.title += " · " + model.power.sessionSummary
+      item.title += "（" + model.power.sessionSummary + "）"
       stop = { [weak self, item] in self?.performMenu(item) }
     } else {
       menu.addItem(.sectionHeader(title: "保持电脑唤醒"))
@@ -2173,8 +2317,30 @@ enum WorkspaceSheetPolicy {
     }
     menu.addItem(screen)
     addCommand(.duration, to: menu, icon: "clock", shortcut: .awake)
-    if model.pins.count > 0 || model.pins.restoreOnLaunch {
+    if let batch = model.shotBatch {
       menu.addItem(.separator())
+      let item = menu.addItem(withTitle: "连续截图（已收 \(batch.count) 张）",
+        action: #selector(showShotBatch), keyEquivalent: "")
+      item.target = self
+    }
+    if model.pins.count > 0 || model.pins.restoreOnLaunch || model.pins.canReopen
+      || model.pins.cleanupPending || model.pins.restorePending {
+      menu.addItem(.separator())
+      if model.pins.restorePending {
+        let retry = menu.addItem(withTitle: "重试贴图恢复与保存",
+          action: #selector(retryPinRestoration), keyEquivalent: "")
+        retry.target = self
+      }
+      if model.pins.cleanupPending {
+        let retry = menu.addItem(withTitle: "重试清理贴图恢复数据",
+          action: #selector(retryPinCleanup), keyEquivalent: "")
+        retry.target = self
+      }
+      if model.pins.canReopen {
+        let recover = menu.addItem(withTitle: "恢复刚关闭的贴图",
+          action: #selector(reopenLastPin), keyEquivalent: "")
+        recover.target = self
+      }
       if model.pins.clickThroughCount > 0 {
         let recover = menu.addItem(
           withTitle: "找回穿透贴图（\(model.pins.clickThroughCount) 张）",
@@ -2186,7 +2352,9 @@ enum WorkspaceSheetPolicy {
           withTitle: model.pins.hiddenAll ? "恢复全部贴图（\(model.pins.count) 张）" : "隐藏全部贴图（\(model.pins.count) 张）",
           action: #selector(toggleAllPins), keyEquivalent: "")
         toggle.target = self
-        let closeAll = menu.addItem(withTitle: "关闭全部贴图", action: #selector(closeAllPins), keyEquivalent: "")
+      }
+      if model.pins.count > 0 || model.pins.canReopen || model.pins.restorePending {
+        let closeAll = menu.addItem(withTitle: "删除全部贴图…", action: #selector(closeAllPins), keyEquivalent: "")
         closeAll.target = self
       }
       let persist = menu.addItem(
@@ -2240,10 +2408,31 @@ enum WorkspaceSheetPolicy {
     model.pins.toggleHideAll()
   }
   @objc private func closeAllPins() {
-    model.pins.closeAll()
+    let alert = NSAlert()
+    alert.messageText = "彻底删除全部贴图？"
+    alert.informativeText = "包括隐藏、最近关闭和未能恢复的贴图缓存。删除后无法恢复，已另存的图片文件不受影响。"
+    alert.addButton(withTitle: "取消")
+    alert.addButton(withTitle: "彻底删除").hasDestructiveAction = true
+    if alert.runModal() == .alertSecondButtonReturn { model.pins.closeAll() }
+  }
+  @objc private func showShotBatch() { model.openShotBatch() }
+  @objc private func retryPinRestoration() {
+    Task { await model.pins.restoreSavedPins() }
+  }
+  private func warnPinCleanup() {
+    toolNotice.notice("已停止恢复待删除的贴图。本机文件未清理，请检查目录权限后重试。")
+  }
+  @objc private func retryPinCleanup() {
+    if model.pins.retryCleanup() { toolNotice.notice("已清理贴图恢复数据") }
+    else { warnPinCleanup() }
+  }
+  @objc private func reopenLastPin() {
+    if !model.pins.reopenLast() { toolNotice.notice("未能恢复贴图，请稍后重试") }
+    else if model.pins.hiddenAll { toolNotice.notice(model.pins.pinMessage) }
   }
   @objc private func togglePinPersistence() {
     model.pins.restoreOnLaunch.toggle()
+    if model.pins.cleanupPending { warnPinCleanup(); return }
     model.say(model.pins.restoreOnLaunch ? "已开启重启恢复贴图" : "已关闭重启恢复，并清理恢复数据")
   }
   @objc func toggle() {
@@ -2286,7 +2475,7 @@ enum WorkspaceSheetPolicy {
     }
   }
   private func startMenuTimer(_ minutes: Int, session: UUID) {
-    guard model.power.sessionID == session, WakeMenuTimes.options.contains(minutes) else {
+    guard model.power.sessionID == session, Power.presetMinutes.contains(minutes) else {
       toolNotice.notice("计时已更改，请重新选择", shareable: true)
       return
     }
@@ -2350,6 +2539,14 @@ enum WorkspaceSheetPolicy {
   }
 }
 @main enum QiqiaoApp {
+  // Never relaunch the SwiftPM test runner or a host embedding the library.
+  static var workerExecutable: URL? {
+    guard Bundle.main.bundleURL.pathExtension == "app",
+      let executable = Bundle.main.executableURL, executable.lastPathComponent == "Qiqiao"
+    else { return nil }
+    return executable
+  }
+
   @MainActor static func main() {
     #if VAULT_PROBE
       Task { await VaultProbe.run() }
@@ -2358,6 +2555,7 @@ enum WorkspaceSheetPolicy {
       let args = Array(CommandLine.arguments.dropFirst())
       if args.first == "--sheet-reader" { Clip.sheetWorker(args) }
       if args.first == "--history-image-reader" { ClipImageReader.serve(args) }
+      if args.first == "--capture-heic" { CaptureHEIC.serve(args) }
       if args.contains("--mcp-stdio") {
         guard args == ["--mcp-stdio"] else { exit(64) }
         do {
@@ -2430,7 +2628,7 @@ enum WorkspaceSheetPolicy {
       sender.draggingPasteboard.changeCount == version {
       return host.openImage(file)
     }
-    let accepted = host.model.acceptShelfDrop(sender.draggingPasteboard, to: target, activate: true)
+    let accepted = host.model.acceptShelfDrop(sender, to: target, activate: true)
     host.show()
     return accepted
   }

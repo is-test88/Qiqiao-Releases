@@ -131,14 +131,14 @@ struct WindowDetail: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else if let failure = preview.failure {
-        Label(failure.rawValue, systemImage: "macwindow")
+        Text(failure.rawValue)
           .foregroundStyle(Color.clayCaption).fixedSize(horizontal: false, vertical: true)
         if failure == .permission {
           Button("检查录屏设置") { PermissionPane.screen.open() }
         }
       }
       VStack(spacing: 10) {
-        if row.appOnly {
+        if row.appOnly && row.surfaces.count > 1 {
           HStack {
             Button {
               model.catalog.previewWindow(row, page: preview.page - 1)
@@ -146,7 +146,7 @@ struct WindowDetail: View {
               Image(systemName: "chevron.left")
             }
             .disabled(preview.page == 0).accessibilityLabel("上一个窗口").panelHint("上一个窗口")
-            Text("窗口 \(preview.page+1) / \(row.surfaces.count)").monospacedDigit()
+            Text("窗口 \(preview.page+1) / \(row.surfaces.count)")
             Button {
               model.catalog.previewWindow(row, page: preview.page + 1)
             } label: {
@@ -154,7 +154,7 @@ struct WindowDetail: View {
             }
             .disabled(preview.page + 1 >= row.surfaces.count).accessibilityLabel("下一个窗口").panelHint("下一个窗口")
           }
-        } else {
+        } else if !row.appOnly && !row.detail.isEmpty && row.detail != row.name {
           Text(row.detail).lineLimit(2).truncationMode(.middle).help(row.detail)
         }
 
@@ -174,9 +174,9 @@ struct WindowDetail: View {
       }
     }
     .padding(16)
-    .frame(maxWidth: 760)
-    .background(Color.studioPanel, in: RoundedRectangle(cornerRadius: 16))
-    .padding(.horizontal, 10)
+    .frame(maxWidth: .infinity)
+    .workspaceSurface()
+    .padding(.horizontal, 4)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
       .onMoveCommand { direction in
         guard row.appOnly else { return }

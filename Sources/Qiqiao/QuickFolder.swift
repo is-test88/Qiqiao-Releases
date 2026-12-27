@@ -37,6 +37,6 @@ enum QuickFolder {
     guard accessed || !AppEnvironment.sandboxed else { throw CocoaError(.fileWriteNoPermission) }
     try checkDirectory(directory)
     try Task.checkCancellation()
-    return try await QuickImageWriter.write(data, in: directory, stem: stem, suffix: suffix)
+    return try QuickImageWriter.publish(data, in: directory, stem: stem, suffix: suffix)
   }
 }

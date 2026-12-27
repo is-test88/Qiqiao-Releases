@@ -20,7 +20,7 @@ struct ClipPreviewView: View {
   let paste: ((PasteFormat) -> Void)?
 
   private var kind: String {
-    if item.parts.count > 1 { return "\(item.parts.count) 项" }
+    if item.partCount > 1 { return "\(item.partCount) 项" }
     if ClipColor.detect(item) != nil { return "颜色" }
     for type in [ClipKind.file, .image, .url, .rich, .text] where type.includes(item) {
       return type.rawValue
@@ -43,14 +43,19 @@ struct ClipPreviewView: View {
       HStack(spacing: 8) {
         Button(action: close) { Image(systemName: "xmark.circle.fill").font(.title3) }
           .accessibilityLabel("收起预览").panelHint("收起预览 Esc")
-        Text(item.nickname ?? kind).font(.headline).lineLimit(1).help(item.nickname ?? kind)
-        Text(verbatim: [groupName, item.source].compactMap { $0 }.joined(separator: " · "))
-          .foregroundStyle(.secondary).lineLimit(1).layoutPriority(-1)
+        let title = item.nickname ?? kind
+        Text(verbatim: title).font(.headline).lineLimit(1).help(title + "\n" + item.created.formatted())
+          .accessibilityValue(item.created.formatted())
+        if let groupName, groupName != title {
+          Text(verbatim: groupName).foregroundStyle(.secondary).lineLimit(1).layoutPriority(-1)
+            .help(groupName).accessibilityLabel("收藏板，" + groupName)
+        }
+        if !item.source.isEmpty && item.source != title && item.source != groupName {
+          Text(verbatim: item.source).foregroundStyle(.secondary).lineLimit(1).layoutPriority(-1)
+            .help(item.source).accessibilityLabel("来源，" + item.source)
+        }
         Spacer(minLength: 0)
-        Text(item.created.formatted(date: .abbreviated, time: .shortened))
-          .font(.caption).foregroundStyle(.secondary).lineLimit(1).layoutPriority(-2)
         if let navigation {
-          Divider().frame(height: 14)
           step(navigation, -1)
           Text("\(navigation.index + 1) / \(navigation.rows.count)").font(.caption.monospacedDigit()).fixedSize()
           step(navigation, 1)
@@ -79,11 +84,11 @@ private struct ClipPreviewContents: View {
   init(item: Clip) {
     self.item = item
     _slices = State(
-      initialValue: item.parts.map { part in
+      initialValue: item.compactText == nil ? item.parts.map { part in
         Clip(
           parts: [part], title: "", source: item.source,
           size: part.values.reduce(0) { $0 + $1.count })
-      })
+      } : [])
   }
 
   var body: some View {
@@ -99,8 +104,10 @@ private struct ClipPreviewContents: View {
           }
         }
       }
+    } else if let text = item.compactText {
+      ReadingText(source: .blocks(text))
     } else if let data = readingText, data.count > ClipPreviewText.stride {
-      ReadingText(data: data)
+      ReadingText(source: .bytes(data))
     } else {
       ClayScroll {
         LazyVStack(alignment: .leading, spacing: 6) {
@@ -132,7 +139,6 @@ private struct ClipPreviewContents: View {
           Text(ClipColorSwatch.nativeHint).font(.caption).fixedSize(
             horizontal: false, vertical: true
           )
-          .frame(maxWidth: 310, alignment: .leading)
         }
       }.textSelection(.enabled)
     }
@@ -187,17 +193,30 @@ enum ClipPreviewText {
 }
 
 private struct ReadingText: View {
-  let data: Data
+  enum Source { case bytes(Data), blocks(SheetBlocks) }
+  let source: Source
   @State private var position = ScrollPosition()
+  private func spans(_ data: Data) -> some View {
+    ForEach(0..<ClipPreviewText.count(data), id: \.self) { index in
+      Text(verbatim: ClipPreviewText.span(data, index))
+        .font(.system(size: 15)).lineSpacing(4).textSelection(.enabled)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+  }
   var body: some View {
     HStack(alignment: .top) {
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 0) {
-          ForEach(0..<ClipPreviewText.count(data), id: \.self) { index in
-            Text(verbatim: ClipPreviewText.span(data, index))
-              .font(.system(size: 15)).lineSpacing(4).textSelection(.enabled)
-              .fixedSize(horizontal: false, vertical: true)
-              .frame(maxWidth: .infinity, alignment: .leading)
+          switch source {
+          case .bytes(let data): spans(data)
+          case .blocks(let blocks):
+            ForEach(blocks.ranges.indices, id: \.self) { index in
+              LazyVStack(alignment: .leading, spacing: 0) {
+                if let bytes = blocks.block(index) { spans(bytes) }
+                else { Text("此段文字无法预览") }
+              }
+            }
           }
         }.frame(maxWidth: 820).frame(maxWidth: .infinity)
       }.scrollPosition($position)

@@ -83,10 +83,10 @@ enum PowerLimit: Equatable {
 
   var sessionSummary: String {
     guard active else { return "" }
-    if sourceAC { return "接电自动开启 · 拔电时结束" }
+    if sourceAC { return "接电自动开启，拔电时结束" }
     let origin = fromLaunch ? "启动时开启" : "手动开启"
-    if let end { return "至 " + Self.cutoff(end) + " · " + origin }
-    return origin + (unplug ? " · 拔电时结束" : " · 持续唤醒")
+    if let end { return "至 " + Self.cutoff(end) + "，" + origin }
+    return origin + (unplug ? "，拔电时结束" : "，持续唤醒")
   }
   private var saverTokens: [NSObjectProtocol] = []
   private var saverSession: UUID?
@@ -177,13 +177,14 @@ enum PowerLimit: Equatable {
     stop()
   }
   var active: Bool { lease != 0 }
+  static let presetMinutes = [15, 30, 45, 60, 120, 240, 480, 0]
   var selectedMinutes: Int? {
     // The automatic session ends on unplug. Don't mark the manual
     // continuous preset as selected, since choosing it changes that rule.
     guard active, !sourceAC else { return nil }
     if end == nil { return 0 }
     guard let sessionLength else { return nil }
-    return WakeMenuTimes.options.first { $0 > 0 && abs(Double($0 * 60) - sessionLength) < 1 }
+    return Self.presetMinutes.first { $0 > 0 && abs(Double($0 * 60) - sessionLength) < 1 }
   }
   private(set) var display = false
   private(set) var end: Date?
@@ -245,7 +246,7 @@ enum PowerLimit: Equatable {
     var id: IOPMAssertionID = 0
     guard
       IOPMAssertionCreateWithDescription(
-        kind as CFString, "七巧 · 保持唤醒" as CFString, nil, nil, nil, ceil(remaining ?? 0),
+        kind as CFString, "七巧保持唤醒" as CFString, nil, nil, nil, ceil(remaining ?? 0),
         kIOPMAssertionTimeoutActionRelease as CFString, &id) == kIOReturnSuccess, id != 0
     else { return false }
     // Preserve the current lease until its replacement has been granted.

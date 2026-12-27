@@ -27,8 +27,7 @@ struct ShelfPopup: View {
       let revision = model.deck.fileRevision
       VStack(spacing: 7) {
         HStack {
-          Label(page.name, systemImage: "folder").font(.headline).lineLimit(1)
-          Text("\(page.shelf.urls.count) 项").foregroundStyle(Color.studioDetail)
+          Text(page.name).font(.headline).lineLimit(1).truncationMode(.middle).help(page.name)
           Spacer()
           if !selection.isEmpty {
             Button("取消选择") { selection.removeAll() }
@@ -44,11 +43,12 @@ struct ShelfPopup: View {
           Text("拖到这里暂存").frame(maxHeight: .infinity)
         } else {
           let origins = page.shelf.fileOrigins()
+          let names = ShelfFileNames(page.shelf.urls, accesses: page.shelf.accesses)
           ScrollView {
             LazyVStack(spacing: 4) {
               ForEach(page.shelf.urls, id: \.self) { url in
                 let missing = page.shelf.missing.contains(url)
-                let title = page.shelf.accesses[url]?.content?.title ?? url.lastPathComponent
+                let title = names.rowTitle(url, content: page.shelf.accesses[url]?.content)
                 let name = origins[url].map { title + "，" + $0 } ?? title
                 let selected = selection.contains(url)
                 let targets = selected ? files : [url]
@@ -70,11 +70,18 @@ struct ShelfPopup: View {
                     }
                     ShelfFileLabel(title: title, folder: origins[url])
                   }
-                    .lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
+                    .lineLimit(1).truncationMode(.middle)
+                    .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
                     .overlay {
-                      if !missing && !targets.isEmpty { ShelfDrag(model: model, origin: id, urls: targets, accesses: page.shelf.accesses,
-                        onDoubleClick: { run(.preview, targets, revision: revision) }, onDrag: onDrag) }
-                    }.panelHint(missing ? "请在管理中重新定位" : targets.count > 1 ? "拖出所选项目" : "双击预览，拖动送出 " + name)
+                      if !missing && !targets.isEmpty {
+                        ShelfDrag(model: model, origin: id, urls: targets, accesses: page.shelf.accesses,
+                          // A double click starts with a single click. Keep an existing
+                          // group intact so preview and drag act on the same files.
+                          onClick: { if !selected { selection = [url] } },
+                          onDoubleClick: { run(.preview, targets, revision: revision) }, onDrag: onDrag)
+                      }
+                    }.panelHint(missing ? "请在管理中重新定位" : targets.count > 1
+                      ? "双击预览或拖出所选项目" : "点按选择，双击预览，拖动送出 " + name)
                   if missing {
                     Text("需定位").font(.caption)
                   } else {
@@ -118,13 +125,13 @@ struct ShelfPopup: View {
           Spacer()
           if ShelfBrowser.imageBatch(files) {
             if files.count > 1 {
-              imageButton("拼图", files, revision, .collage)
+              imageButton("拼图…", files, revision, .collage)
             } else {
-              imageButton("转换格式", files, revision, .convert)
+              imageButton("转换格式…", files, revision, .convert)
             }
-            imageButton("转 PDF", files, revision, .pdf)
+            imageButton("导出 PDF…", files, revision, .pdf)
           }
-          actions(files, label: "操作 · \(files.count) 项")
+          if !files.isEmpty { actions(files, label: "操作") }
         }
       }.frame(maxWidth: .infinity, maxHeight: .infinity).padding(12).foregroundStyle(Color.studioInk)
         .onChange(of: page.shelf.urls) { _, urls in selection.formIntersection(urls) }
@@ -200,7 +207,8 @@ struct ShelfPopup: View {
       if compact { Image(systemName: "ellipsis.circle").frame(width: 24, height: 28) }
       else { Label(label, systemImage: "chevron.down").labelStyle(.titleAndIcon) }
     }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-      .accessibilityLabel(label).panelHint(compact ? "更多操作" : "批量操作")
+      .accessibilityLabel(compact ? label : "操作 \(files.count) 项")
+      .panelHint(compact ? "更多操作" : "操作 \(files.count) 项")
       .disabled(files.isEmpty || model.shelfActionRunner.busy)
   }
 

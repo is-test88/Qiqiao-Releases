@@ -165,8 +165,8 @@ struct EditorRulerMeasurement: Equatable, Sendable {
 
   var label: String {
     if deltaX == 0 || deltaY == 0 {
-      return "\(max(deltaX, deltaY)) px"
+      return "\(max(deltaX, deltaY)) 像素"
     }
-    return "宽 \(deltaX) × 高 \(deltaY) px · 斜距 \(distance) px"
+    return "宽 \(deltaX) × 高 \(deltaY) 像素，斜距 \(distance) 像素"
   }
 }

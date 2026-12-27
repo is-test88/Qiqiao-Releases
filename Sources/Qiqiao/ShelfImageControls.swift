@@ -2,6 +2,18 @@ import SwiftUI
 
 @MainActor @Observable final class ShelfImageJob {
   private var selection: [ShelfImageInput] = []
+  private var names = ShelfFileNames()
+  func displayName(for file: URL) -> String { names.title(file) }
+  func locationHint(for file: URL) -> String { names.hint(file) }
+  func displayMessage(for failure: ShelfImages.Failure) -> String {
+    failure.displayMessage { filename in
+      // A decoder may only report a basename. Never attribute the failure to
+      // a different input if two folders contain that same name.
+      let matches = selection.filter { $0.url.lastPathComponent == filename }
+      return matches.count == 1 ? names.title(matches[0].url) : nil
+    }
+  }
+
   var inputs: [URL] { selection.map(\.url) }
   var count: Int { selection.count }
   var active: Bool { !selection.isEmpty }
@@ -18,7 +30,8 @@ import SwiftUI
   var valid: Bool { composing || limit.isEmpty || (1...50000).contains(Int(limit) ?? 0) }
   func begin(_ files: [URL], shelf: Shelf, output: ShelfComposition.Output? = nil) {
     guard !running, !files.isEmpty else { return }
-    selection = files.map(ShelfImageInput.init)
+    selection = files.map { shelf.accesses[$0]?.sealedShot ?? ShelfImageInput($0) }
+    names = ShelfFileNames(files, accesses: shelf.accesses)
     composing = output != nil
     if let output { composition.output = output }
     scopes = files.compactMap { shelf.accesses[$0] }
@@ -35,6 +48,7 @@ import SwiftUI
   func close() {
     guard !running else { return }
     selection = []
+    names = ShelfFileNames()
     result = nil
     scopes = []
     message = ""
@@ -58,25 +72,30 @@ import SwiftUI
     options.edge = Int(limit)
     message = ""
     completed = 0
-    let access = ShelfAccess(folder)
-    task = Task { [selection, composing, composition, options] in
+    let destination: ShelfImageDestination
+    do { destination = try ShelfImageDestination(folder) }
+    catch {
+      message = (error as? ShelfImages.Failure)?.message ?? "无法访问导出文件夹，请重新选择"
+      return
+    }
+    task = Task { [selection, names, composing, composition, options] in
       defer { task = nil }
       do {
         let report: @Sendable (Int) async -> Void = { count in
           await self.advance(count)
         }
         if composing {
-          result = try await composition.export(selection: selection, to: folder, progress: report)
+          result = try await composition.export(selection: selection, to: destination, progress: report)
         } else {
-          result = try await options.export(selection: selection, to: folder, progress: report)
+          result = try await options.export(selection: selection, to: destination, names: names, progress: report)
         }
-        if let access { scopes.append(access) }
+        if let access = destination.access { scopes.append(access) }
       } catch is CancellationError {
         message = "已取消导出"
       } catch ShelfComposition.Failure.tooLarge {
         message = "拼图过大，请先缩小图片或减少张数"
       } catch let failure as ShelfImages.Failure {
-        message = failure.message
+        message = displayMessage(for: failure)
       } catch {
         message = "导出失败，请检查目标文件夹权限和可用空间"
       }
@@ -94,28 +113,28 @@ struct ShelfImageControls: View {
   @FocusState private var editingSize: Bool
 
   private var title: String {
-    guard job.composing else { return "导出图片副本" }
-    return job.composition.output == .pdf ? "图片制成 PDF" : "拼为一张 PNG"
+    guard job.composing else { return "转换格式" }
+    return job.composition.output == .pdf ? "导出 PDF" : "拼图"
   }
 
   private var hint: String {
-    if !job.valid { return "最长边请输入 1 到 50000 的整数" }
+    if !job.valid { return "最长边请输入 1 到 50000 的整数，留空保留原尺寸" }
     if !job.message.isEmpty { return job.message }
-    guard job.composing else { return "仅支持单张静态图文件，可批量处理" }
-    return job.composition.output == .pdf ? "每张静态图片一页，自动适配横竖方向" : "按上方顺序拼接，透明区域填白"
+    guard job.composing else { return "" }
+    let format = job.composition.output == .pdf ? "每张图片一页" : "拼成一张 PNG"
+    return format + (job.composition.preservesTransparency ? "，保留透明背景" : "，透明区域填白")
   }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
       HStack {
-        Label(title, systemImage: "photo.on.rectangle.angled")
-          .font(.title3.bold()).accessibilityAddTraits(.isHeader)
-        Text("· \(job.count) 项").font(.callout)
+        Text(title).font(WorkspaceType.section).accessibilityAddTraits(.isHeader)
         Spacer()
         if job.composing && job.result == nil && !job.running {
           compositionControls
         } else {
-          Text("自动移除位置和拍摄信息 · 原文件不变").font(.callout)
+          Text("副本会移除位置和拍摄信息，原图不变")
+            .font(.callout).foregroundStyle(Color.studioDetail)
         }
       }
       if job.running || job.result != nil {
@@ -128,8 +147,10 @@ struct ShelfImageControls: View {
         }
         ShelfImageList(job: job)
         HStack(spacing: 12) {
-          Text(hint).font(.callout)
-            .lineLimit(2).truncationMode(.middle).help(hint)
+          if !hint.isEmpty {
+            Text(hint).font(.callout)
+              .lineLimit(2).truncationMode(.middle).help(hint)
+          }
           Spacer()
           Button { job.close() } label: {
             Text("返回").padding(.horizontal, 4).frame(minHeight: 34)
@@ -139,7 +160,8 @@ struct ShelfImageControls: View {
           } label: {
             Text("选择导出位置…").padding(.horizontal, 6)
               .frame(minHeight: 34)
-          }.buttonStyle(ClayButton(primary: true)).disabled(!job.valid)
+          }.buttonStyle(ClayButton(primary: true)).fixedSize().disabled(!job.valid)
+            .panelHint("导出静态图片副本，移除位置和拍摄信息，保留原图")
         }
       }
     }
@@ -157,37 +179,39 @@ struct ShelfImageControls: View {
       GridRow {
         Text("质量")
         if job.options.format == .png {
-          Text("无损编码").frame(height: 31)
+          Text("无损").frame(height: 31)
         } else {
           quality
         }
       }
       GridRow {
         Text("最长边")
-        HStack(spacing: 10) { sizeControls }
-        Text("等比缩小，不放大")
+        HStack(spacing: 10) { sizeControls }.help("按比例缩小，不放大。留空保留原尺寸。")
       }
     }
     .font(.callout)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(.horizontal, 14).padding(.vertical, 10)
-    .clayRow()
+    .padding(.horizontal, 23).padding(.vertical, 14)
+    .background(Color.studioPanel, in: RoundedRectangle(cornerRadius: 9))
   }
 
   @ViewBuilder private var compositionControls: some View {
     if job.composition.output == .pdf {
       Text("纸张")
       ClaySegments(values: ShelfComposition.Paper.allCases, selection: $job.composition.paper)
-      { $0.rawValue }.frame(width: 260)
+      { $0.rawValue }.frame(width: 260).help("每页自动匹配图片的横竖方向")
     } else {
       ClaySegments(
         values: ShelfComposition.Layout.allCases, selection: $job.composition.layout
       ) { $0.rawValue }.frame(width: 218)
-      Menu("间距 \(job.composition.gap)") {
+      Menu {
         ForEach([0, 4, 8, 16, 32], id: \.self) { gap in
           Button("\(gap) 像素") { job.composition.gap = gap }
         }
+      } label: {
+        Text("间距 \(job.composition.gap)").frame(minWidth: 44, alignment: .leading)
       }.clayMenu().fixedSize()
+        .accessibilityLabel("图片间距 \(job.composition.gap) 像素")
     }
   }
 
@@ -223,9 +247,10 @@ struct ShelfImageControls: View {
     if let result = job.result {
       HStack {
         Label("已导出到「\(result.lastPathComponent)」", systemImage: "checkmark.circle.fill")
+          .lineLimit(1).truncationMode(.middle).help(result.path)
         Spacer()
-        Button("在访达显示") { NSWorkspace.shared.activateFileViewerSelecting([result]) }
-        Button("完成") { job.close() }.buttonStyle(ClayButton(primary: true))
+        Button("在访达显示") { NSWorkspace.shared.activateFileViewerSelecting([result]) }.fixedSize()
+        Button("完成") { job.close() }.buttonStyle(ClayButton(primary: true)).fixedSize()
       }
     } else if job.running {
       ProgressView(value: Double(job.completed), total: Double(job.count))
@@ -240,32 +265,42 @@ struct ShelfImageControls: View {
 
 private struct ShelfImageList: View {
   let job: ShelfImageJob
+  @FocusState private var focused: URL?
+
   var body: some View {
     ScrollViewReader { proxy in
+      let inputs = job.inputs
       ClayScroll {
         LazyVStack(spacing: 6) {
-          ForEach(Array(job.inputs.enumerated()), id: \.element) { i, file in
-            HStack(spacing: 12) {
-              Text("\(i+1)").monospacedDigit().frame(minWidth: 20)
-              Text(file.lastPathComponent).lineLimit(1).truncationMode(.middle).help(file.path)
-              Spacer()
-              if job.composing {
-                ForEach([-1, 1], id: \.self) { step in
-                  let title = (step < 0 ? "上移" : "下移") + file.lastPathComponent
-                  let move = Button {
+          ForEach(Array(inputs.enumerated()), id: \.element) { i, file in
+            let title = job.displayName(for: file)
+            let name = Text(title).lineLimit(1).truncationMode(.middle)
+              .frame(maxWidth: .infinity, alignment: .leading)
+            Group {
+              if job.composing && inputs.count > 1 {
+                ShelfOrderRow(item: file, focus: $focused, title: title, index: i,
+                  count: inputs.count, move: { step in
+                    focused = file
                     job.move(file, by: step)
-                    proxy.scrollTo(file)
-                  } label: {
-                    Image(systemName: step < 0 ? "arrow.up" : "arrow.down")
-                  }
-                  .disabled(!(0..<job.count).contains(i + step))
-                  .accessibilityLabel(title).panelHint(title)
-                  move.buttonStyle(ClayIconButton(inline: true))
+                  }) {
+                  HStack(spacing: 12) {
+                    Text("\(i + 1)").monospacedDigit().frame(minWidth: 20)
+                    name
+                  }.help(job.locationHint(for: file) + "\n选中后按 ↑ ↓ 排序")
                 }
+              } else {
+                name.help(job.locationHint(for: file))
               }
-            }.padding(.vertical, 2).clayRow().id(file)
+            }.padding(.vertical, 6).padding(.horizontal, 9).id(file)
           }
         }
+      }
+      .background(Color.studioPanel, in: RoundedRectangle(cornerRadius: 9))
+      .onChange(of: inputs) { _, _ in
+        if let focused { proxy.scrollTo(focused) }
+      }
+      .onChange(of: focused) { _, file in
+        if let file { proxy.scrollTo(file) }
       }
     }
   }

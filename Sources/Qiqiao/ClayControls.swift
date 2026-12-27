@@ -1,5 +1,20 @@
 import SwiftUI
 
+/// Keep the hit area and its neighbors in place when the selection changes.
+struct SelectAllButton: View {
+  let clear: Bool
+  var clearTitle = "取消全选"
+  let action: () -> Void
+
+  var body: some View {
+    let title = clear ? clearTitle : "全选"
+    Button(action: action) {
+      Text(clearTitle).hidden().overlay { Text(title) }.contentShape(Rectangle())
+    }
+    .accessibilityLabel(title)
+  }
+}
+
 struct ClayButton: ButtonStyle {
   var primary = false
   var inline = false
@@ -10,65 +25,30 @@ struct ClayButton: ButtonStyle {
   }
 }
 struct ClayPlate: ViewModifier {
-  @Environment(\.studio) private var studio
   var down = false
   var active = false
   var inline = false
+  var radius: CGFloat = 7
   @Environment(\.isEnabled) var enabled
-  @Environment(\.clayQuiet) var quiet
   @Environment(\.isFocused) var focused
   @State private var hover = false
   @ViewBuilder func body(content: Content) -> some View {
-    if studio {
-      let plate = RoundedRectangle(cornerRadius: 7, style: .continuous)
-      let over = enabled && hover
-      content.foregroundStyle(active ? Color.white : Color.studioInk)
-        .background {
-          plate.fill(active ? Color.studioAction :
-            Color.primary.opacity(down ? 0.14 : over ? 0.09 : inline ? 0 : 0.055))
-          if active && enabled {
-            plate.fill(.black.opacity(down ? 0.22 : over ? 0.08 : 0))
-          }
-        }
-        .overlay {
-          if focused {
-            plate.strokeBorder(Color.studioAccent, lineWidth: 1.5).padding(-3).allowsHitTesting(false)
-          }
-        }
-        .opacity(enabled ? 1 : 0.5).contentShape(plate).onHover { hover = $0 }
-    } else { legacy(content) }
-  }
-  private func legacy(_ content: Content) -> some View {
-    let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
-    let lifted = enabled && hover && !down
-    return content.foregroundStyle(active ? Color.clayActionInk : Color.ink)
+    let plate = RoundedRectangle(cornerRadius: radius, style: .continuous)
+    let over = enabled && hover
+    content.foregroundStyle(active ? Color.white : Color.studioInk)
       .background {
-        shape.fill(
-          LinearGradient(
-            colors: active
-              ? [.honey, Color.clayOrangeEnd]
-              : [
-                Color.clayButtonTop, .cream,
-                Color.clayButtonBottom,
-              ], startPoint: .top, endPoint: .bottom)
-        )
-        .overlay(
-          shape.strokeBorder(
-            LinearGradient(
-              colors: [.clayRim.opacity(0.9), .clear, .shadowClay.opacity(0.25)], startPoint: .top,
-              endPoint: .bottom), lineWidth: 1.3)
-        )
-        .shadow(color: .shadowClay.opacity(down ? 0.1 : 0.25), radius: 1, y: 1)
-        .shadow(
-          color: .shadowClay.opacity(down ? 0 : 0.21), radius: lifted ? 4 : 2, y: lifted ? 4 : 2)
-        .opacity(!inline || lifted || down || focused ? 1 : 0)
-      }.overlay(
-        shape.strokeBorder(Color.honey.opacity(focused ? 1 : lifted ? 0.5 : 0), lineWidth: 1.5)
-      )
-      .contentShape(shape).opacity(enabled ? 1 : 0.48)
-      .offset(y: quiet ? 0 : down ? 1 : lifted ? -1 : 0)
-      .animation(quiet ? nil : .easeOut(duration: 0.12), value: down)
-      .animation(quiet ? nil : .easeOut(duration: 0.14), value: hover).onHover { hover = $0 }
+        plate.fill(active ? Color.studioAction :
+          Color.primary.opacity(down ? 0.14 : over ? 0.09 : inline ? 0 : 0.055))
+        if active && enabled {
+          plate.fill(.black.opacity(down ? 0.22 : over ? 0.08 : 0))
+        }
+      }
+      .overlay {
+        if focused {
+          plate.strokeBorder(Color.studioAccent, lineWidth: 1.5).padding(-3).allowsHitTesting(false)
+        }
+      }
+      .opacity(enabled ? 1 : 0.5).contentShape(plate).onHover { hover = $0 }
   }
 }
 // Keep the hit area and accessibility element present even when the plate recedes.
@@ -81,69 +61,43 @@ struct ClayIconButton: ButtonStyle {
   }
 }
 struct ClaySwitch: ToggleStyle {
-  @Environment(\.studio) private var studio
   var hideLabel = false
+  var fullWidth = false
   @Environment(\.clayQuiet) var quiet
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
   @Environment(\.colorSchemeContrast) private var contrast
   @Environment(\.isEnabled) var enabled
   @ViewBuilder func makeBody(configuration: Configuration) -> some View {
-    if studio {
-      // Native switches lose their tint as soon as the capture panel takes focus.
-      Button { configuration.isOn.toggle() } label: {
-        LabeledContent {
-          Capsule().fill(configuration.isOn ? Color.studioAction :
-            (differentiate || contrast == .increased ? Color.studioSwitchOff : Color.secondary.opacity(0.46)))
-            .frame(width: 38, height: 22)
-            .overlay(alignment: configuration.isOn ? .leading : .trailing) {
-              if differentiate || contrast == .increased {
-                Image(systemName: configuration.isOn ? "checkmark" : "minus")
-                  .font(.system(size: 9, weight: .bold)).foregroundStyle(.white).frame(width: 18)
-              }
+    // Native switches lose their tint as soon as the capture panel takes focus.
+    Button { configuration.isOn.toggle() } label: {
+      HStack(spacing: 8) {
+        if !hideLabel { configuration.label }
+        if fullWidth { Spacer(minLength: 4) }
+        Capsule().fill(configuration.isOn ? Color.studioAction :
+          (differentiate || contrast == .increased ? Color.studioSwitchOff : Color.secondary.opacity(0.46)))
+          .frame(width: 38, height: 22)
+          .overlay(alignment: configuration.isOn ? .leading : .trailing) {
+            if differentiate || contrast == .increased {
+              Image(systemName: configuration.isOn ? "checkmark" : "minus")
+                .font(.system(size: 9, weight: .bold)).foregroundStyle(.white).frame(width: 18)
             }
-            .overlay(alignment: configuration.isOn ? .trailing : .leading) {
-              Circle().fill(.white).shadow(color: .black.opacity(0.16), radius: 1, y: 1)
-                .frame(width: 18, height: 18).padding(2)
+          }
+          .overlay(alignment: configuration.isOn ? .trailing : .leading) {
+            Circle().fill(.white).shadow(color: .black.opacity(0.16), radius: 1, y: 1)
+              .frame(width: 18, height: 18).padding(2)
+          }
+          .overlay {
+            if contrast == .increased {
+              Capsule().strokeBorder(Color.studioDetail, lineWidth: 1)
             }
-            .overlay {
-              if contrast == .increased {
-                Capsule().strokeBorder(Color.studioDetail, lineWidth: 1)
-              }
-            }
-            .animation(quiet || reduceMotion ? nil : .easeOut(duration: 0.14), value: configuration.isOn)
-        } label: { if !hideLabel { configuration.label } }
-        .fixedSize().frame(minHeight: 28).contentShape(Rectangle())
-      }.buttonStyle(.plain).opacity(enabled ? 1 : 0.48)
-        .accessibilityRepresentation {
-          Toggle(isOn: configuration.$isOn) { configuration.label }.toggleStyle(.switch)
-        }
-    } else { legacy(configuration) }
-  }
-  private func legacy(_ configuration: Configuration) -> some View {
-    Button {
-      configuration.isOn.toggle()
-    } label: {
-      HStack(spacing: 7) {
-        if !hideLabel { configuration.label.font(.system(size: 13, weight: .medium)) }
-        Capsule().fill(configuration.isOn ? Color.honey : Color.claySwitchOff)
-          .overlay(Capsule().fill(insetShade(0.35, depth: 0.22)))
-        .frame(width: 38, height: 22)
-        .overlay(alignment: configuration.isOn ? .trailing : .leading) {
-          Circle().fill(
-            LinearGradient(
-              colors: [.white, .clayKnob], startPoint: .topLeading, endPoint: .bottomTrailing)
-          )
-          .overlay(Circle().strokeBorder(.white.opacity(0.8))).shadow(
-            color: .shadowClay.opacity(0.48), radius: 1.4, y: 1.6
-          )
-          .padding(2).frame(width: 22, height: 22)
-        }.shadow(color: .clayRim.opacity(0.9), radius: 0.6, y: 1)
-        .animation(quiet ? nil : .spring(duration: 0.22, bounce: 0.18), value: configuration.isOn)
-      }.frame(minHeight: 26).contentShape(Rectangle())
-    }.buttonStyle(SoftPress(raised: false)).accessibilityRepresentation {
-      Toggle(isOn: configuration.$isOn) { configuration.label }.toggleStyle(.switch)
-    }
+          }
+          .animation(quiet || reduceMotion ? nil : .easeOut(duration: 0.14), value: configuration.isOn)
+      }.frame(minHeight: fullWidth ? 32 : 28).contentShape(Rectangle())
+    }.buttonStyle(.plain).opacity(enabled ? 1 : 0.48)
+      .accessibilityRepresentation {
+        Toggle(isOn: configuration.$isOn) { configuration.label }.toggleStyle(.switch)
+      }
   }
 }
 extension View {
@@ -201,7 +155,10 @@ struct ClaySegments<Value: Hashable>: View {
           Text(label(value)).font(.system(size: 12, weight: .semibold)).lineLimit(1).frame(
             maxWidth: .infinity
           ).frame(height: 25)
-        }.buttonStyle(SoftPress(selected: on, radius: 10, raised: on))
+          .foregroundStyle(on ? Color.studioAccent : Color.studioInk)
+          .background(on ? Color.studioPanel : .clear, in: RoundedRectangle(cornerRadius: 7))
+          .contentShape(Rectangle())
+        }.buttonStyle(SoftPress(raised: false))
           .accessibilityAddTraits(on ? .isSelected : [])
       }
     }.padding(3).bed(12)
@@ -209,14 +166,11 @@ struct ClaySegments<Value: Hashable>: View {
 }
 extension View {
   func clayMenu() -> some View {
-    menuStyle(.borderlessButton).tint(Color.ink).menuIndicator(.visible).font(
-      .system(size: 12, weight: .semibold)
-    )
+    menuStyle(.borderlessButton).tint(Color.ink).menuIndicator(.visible).font(.body)
     .padding(.horizontal, 10).frame(height: 28).modifier(ClayPlate())
   }
   func clayRow() -> some View {
     padding(.horizontal, 9).padding(.vertical, 4)
       .background(Color.studioPanel, in: RoundedRectangle(cornerRadius: 9))
-      .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.studioLine, lineWidth: 0.5))
   }
 }

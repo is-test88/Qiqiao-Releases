@@ -20,8 +20,7 @@ struct PasteQueueMenu: View {
         Label(newest ? "改为先加入的先粘贴" : "改为后加入的先粘贴", systemImage: "arrow.up.arrow.down")
       }
       Divider()
-      Text("选择要移出的项目 · 保留历史记录")
-      Divider()
+      Text("移出队列，保留历史记录")
       ForEach(ids.indices, id: \.self) { index in
         let title = titles[ids[index]] ?? ""
         Button {
@@ -39,7 +38,6 @@ struct PasteQueueMenu: View {
       }
     } label: {
       Label("粘贴顺序", systemImage: newest ? "arrow.up" : "list.number")
-        .monospacedDigit()
     }.clayMenu().fixedSize()
       .accessibilityLabel("粘贴队列，已完成 \(done) 项，剩余 \(ids.count) 项")
       .accessibilityValue(newest ? "后加入的先粘贴" : "先加入的先粘贴")

@@ -124,13 +124,13 @@ struct ClipExchangePass: Sendable {
             model.history = updated
           }
           pass = next
-          status = "本次写入 \(pass.sent) 条 · 接收 \(pass.received) 条 · 跳过 \(pass.skipped) 条"
+          status = "本次写入 \(pass.sent) 条，接收 \(pass.received) 条，跳过 \(pass.skipped) 条"
           if updated == nil { try await Task.sleep(for: .seconds(30)) }
         }
       } catch {
         guard !Task.isCancelled else { return }
         self?.running = nil
-        self?.status = "已停止 · " + error.localizedDescription
+        self?.status = "同步已停止。" + error.localizedDescription
       }
     }
   }
@@ -162,7 +162,7 @@ struct ClipExchangeView: View {
           Text("选择一个收藏板").tag(UUID?.none)
           ForEach(boards) { Text($0.name).tag(Optional($0.id)) }
         }
-        if boards.isEmpty { Text("请先在左侧新建一个收藏板") }
+        if boards.isEmpty { Text("请先返回历史，新建收藏板") }
         HStack {
           Button("选择专用同步文件夹…") {
             let picker = NSOpenPanel()
@@ -177,7 +177,7 @@ struct ClipExchangeView: View {
         SecureField("共享口令，至少 12 个字符", text: $secret)
         SecureField("再次输入共享口令", text: $repeatSecret)
         Text("将加密保存本组已有和新增的内容、名称、来源和时间，不含文件。其他 Mac 需选择同一文件夹并输入相同口令。")
-        Button("开始同步本组") {
+        Button("同步收藏板") {
           guard let folder, let board, session.canOrganize else { return }
           sync.start(model: model, folder: folder, secret: secret, board: board)
           secret = ""
@@ -189,6 +189,6 @@ struct ClipExchangeView: View {
       Text(sync.status).foregroundStyle(Color.clayDetail)
       Text("每 30 秒检查一次。关闭面板后继续，息屏、休眠、切换用户或退出停止。删除、改名和移组不传播，重新加入会再次合并目录内的内容。口令仅本次有效。")
         .font(.callout).foregroundStyle(Color.clayCaption)
-    }.padding().frame(maxWidth: 620).onAppear { selected = session.filter.boardID }
+    }.padding().frame(maxWidth: .infinity).onAppear { selected = session.filter.boardID }
   }
 }

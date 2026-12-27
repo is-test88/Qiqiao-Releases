@@ -30,17 +30,13 @@ struct StartupControls: View {
   var body: some View {
     Group {
       VStack(alignment: .leading, spacing: 6) {
-        StudioRow("登录时打开七巧") {
-          Toggle(
-            "登录时打开七巧",
-            isOn: Binding(
-              get: { login == .enabled || login == .requiresApproval },
-              set: { value in
-                guard !preview else { return }
-                Task { await settings.setLogin(value) }
-              })
-          ).labelsHidden().disabled(settings.changingLogin)
-        }
+        StudioToggleRow("登录时打开七巧", isOn: Binding(
+          get: { login == .enabled || login == .requiresApproval },
+          set: { value in
+            guard !preview else { return }
+            Task { await settings.setLogin(value) }
+          })
+        ).disabled(settings.changingLogin)
         if model.editingStartup || settings.changingLogin || !settings.loginError.isEmpty || login == .requiresApproval
           || login == .notFound
         {
@@ -51,7 +47,7 @@ struct StartupControls: View {
             }
           }
         }
-      }.toggleStyle(ClaySwitch(hideLabel: true))
+      }
     }
     .onAppear { refresh() }
     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification))

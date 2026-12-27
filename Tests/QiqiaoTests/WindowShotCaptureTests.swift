@@ -40,8 +40,13 @@ import Testing
     let wrongOwner = WindowSurface(number: front.number, pid: 102, bounds: front.bounds)
     let moved = WindowSurface(
       number: front.number, pid: front.pid, bounds: front.bounds.offsetBy(dx: 0.5, dy: 0))
+    // During the system opening animation Quartz can still report a rect
+    // one point larger than ScreenCaptureKit. Never guess that it has settled.
+    let animating = WindowSurface(number: front.number, pid: front.pid,
+                                  bounds: front.bounds.insetBy(dx: -1, dy: -1))
     for actual in [
       [wrongOwner, back], [other, back], [front, back, front], [moved, back], [front],
+      [animating, back],
     ] {
       for ordered in [true, false] {
         #expect(throws: ShotError.windowChanged) {

@@ -300,7 +300,7 @@ private final class CyclePanel: NSPanel {
     guard !appearance.appsOnly, !list.loading else { return nil }
     switch catalog.access {
     case .sandbox: return "仅搜索应用"
-    case .needsPermission: return "仅搜应用 · 需辅助功能权限"
+    case .needsPermission: return "允许辅助功能后可搜索窗口"
     case .controls:
       return catalog.rows.contains { $0.appOnly && !$0.surfaces.isEmpty } ? "部分窗口仅能搜应用名" : nil
     }

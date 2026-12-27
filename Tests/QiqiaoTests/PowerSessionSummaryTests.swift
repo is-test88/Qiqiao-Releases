@@ -9,12 +9,12 @@ import Testing
   defer { power.shutdown() }
   power.autoAC = true
   try #require(power.active && power.sourceAC)
-  #expect(power.sessionSummary == "接电自动开启 · 拔电时结束")
+  #expect(power.sessionSummary == "接电自动开启，拔电时结束")
   #expect(power.selectedMinutes == nil)
   #expect(power.idleReason == nil)
   try #require(power.start(minutes: 0, display: false))
   #expect(power.selectedMinutes == 0)
-  #expect(power.sessionSummary == "手动开启 · 持续唤醒")
+  #expect(power.sessionSummary == "手动开启，持续唤醒")
   sample = Supply(plugged: false, percent: 75)
   power.reconcile()
   #expect(power.active && !power.sourceAC)
@@ -60,7 +60,7 @@ import Testing
   defer { power.shutdown() }
   power.unplug = true
   try #require(power.start(minutes: 0, display: false))
-  #expect(power.sessionSummary == "手动开启 · 拔电时结束")
+  #expect(power.sessionSummary == "手动开启，拔电时结束")
   supply = nil
   try #require(power.setDisplay(true))
   supply = Supply(plugged: false, percent: 78)

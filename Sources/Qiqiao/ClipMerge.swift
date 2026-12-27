@@ -43,14 +43,14 @@ struct ClipMerge: Sendable {
     }
 
     var ids = [UUID: Int]()
-    var content = [[Clip.Part]: Int]()
+    var content = [ClipPayload: Int]()
     var remaining = History.byteLimit
     for (index, item) in current.entries.enumerated() {
       guard ids.updateValue(index, forKey: item.id) == nil,
         (0...remaining).contains(item.size)
       else { throw Failure.invalidHistory }
       remaining -= item.size
-      content[item.parts] = index
+      content[item.contentKey] = index
     }
     var duplicates = 0
     var conflicts = 0
@@ -62,9 +62,9 @@ struct ClipMerge: Sendable {
         continue
       }
       // ID takes precedence even if the changed payload matches a different local record.
-      if let index = ids[item.id] ?? content[item.parts] {
+      if let index = ids[item.id] ?? content[item.contentKey] {
         let local = next.entries[index]
-        if local.parts == item.parts && local.pinned == item.pinned && local.starred == item.starred
+        if local.contentKey == item.contentKey && local.pinned == item.pinned && local.starred == item.starred
           && local.boardID == item.boardID && local.nickname == item.nickname
         {
           duplicates += 1
@@ -79,9 +79,9 @@ struct ClipMerge: Sendable {
       }
       remaining -= item.size
       ids[item.id] = next.entries.count
-      content[item.parts] = next.entries.count
+      content[item.contentKey] = next.entries.count
       next.entries.append(item)
-      if item.parts.contains(where: { $0[NSPasteboard.PasteboardType.fileURL.rawValue] != nil }) {
+      if item.compactText == nil, item.parts.contains(where: { $0[NSPasteboard.PasteboardType.fileURL.rawValue] != nil }) {
         files += 1
       }
     }

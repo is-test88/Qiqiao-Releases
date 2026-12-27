@@ -8,9 +8,19 @@ struct AccessibilitySettingsButton: View {
   }
 }
 
+enum WindowResults {
+  static let summaryLimit = 12
+
+  // Apply the summary only after filtering. A search must always expose every match.
+  static func visible<Row>(_ rows: [Row], expanded: Bool, query: String = "") -> ArraySlice<Row> {
+    rows.prefix(expanded || !query.isEmpty ? rows.count : summaryLimit)
+  }
+}
+
 struct TargetBrowser: View {
   let model: Model
   @Binding var filter: String
+  @State private var expanded = false
   private var c: Catalog { model.catalog }
   private var bar: Bool { model.tab == .bar }
 
@@ -18,12 +28,14 @@ struct TargetBrowser: View {
     let rows = c.filtered(filter)
     VStack(spacing: 13) {
       toolbar
-      status(rows)
-      if rows.isEmpty {
+      if showsStatus { status }
+      if rows.isEmpty && c.loading {
+        TargetListPlaceholder(tabs: false)
+      } else if rows.isEmpty {
         Spacer()
-        let placeholder = filter.isEmpty || c.loading ? c.loadingPlaceholder : "没有匹配项"
+        let placeholder = filter.isEmpty ? c.loadingPlaceholder : "没有匹配项"
         if bar, let group = c.publicAlternative(for: filter) {
-          Label("当前分组没有匹配项", systemImage: "magnifyingglass").font(.headline)
+          Text("当前分组没有匹配项").font(.headline)
           HStack {
             Button("查看「" + group.rawValue + "」中的匹配项") {
               c.followBarMatch(group, query: filter)
@@ -34,20 +46,15 @@ struct TargetBrowser: View {
             Button("清除搜索") { filter = "" }.buttonStyle(ClayButton(inline: true))
           }
         } else {
-          Label(
-            placeholder,
-            systemImage: filter.isEmpty
-              ? (bar ? "menubar.rectangle" : "macwindow") : "magnifyingglass"
-          )
-          .font(.headline)
+          Text(placeholder).foregroundStyle(Color.studioDetail)
           HStack {
             if !filter.isEmpty {
               Button("清除搜索") { filter = "" }
             }
-            if !bar && !c.loading && c.filters.restrictionCount > 0 {
+            if !bar && c.filters.restrictionCount > 0 {
               Button("清除筛选") { c.clearWindowFilters() }
                 .panelHint("保留搜索词和排列方式，查找全部窗口与应用")
-            } else if bar && filter.isEmpty && !c.loading && c.access != .needsPermission
+            } else if bar && filter.isEmpty && c.access != .needsPermission
               && !c.barStorage.blocksList {
               Button("管理图标分组") { model.configure(.bar) }
                 .panelHint("查看和调整分组，或从布局菜单导入方案")
@@ -58,7 +65,13 @@ struct TargetBrowser: View {
       } else {
         ClayScroll {
           LazyVStack(spacing: 7) {
-            ForEach(rows) { row in line(row) }
+            // Menu bar drag sorting needs every possible destination.
+            let visible = WindowResults.visible(rows, expanded: bar || expanded, query: filter)
+            ForEach(visible) { row in line(row) }
+            if visible.count < rows.count {
+              Button("显示更多") { expanded = true }
+                .accessibilityLabel(c.trusted ? "显示全部窗口" : "显示全部应用")
+            }
           }
         }
       }
@@ -86,8 +99,13 @@ struct TargetBrowser: View {
   @ViewBuilder private var toolbar: some View {
     HStack(spacing: 12) {
       search
-      progress
-      if !bar { WindowFilterMenu(catalog: c) }
+      if !bar {
+        WindowFilterMenu(catalog: c, bindings: model.shortcut.cycleBindings)
+        if c.filters.windowScope != .all {
+          Button("全部状态") { c.filters.windowScope = .all }
+            .fixedSize().panelHint("仅清除窗口状态筛选，保留其他条件。")
+        }
+      }
       refresh
     }
     if bar {
@@ -117,10 +135,6 @@ struct TargetBrowser: View {
     #endif
   }
 
-  @ViewBuilder private var progress: some View {
-    if c.loading { ProgressView().controlSize(.small).accessibilityLabel("正在查找") }
-  }
-
   @ViewBuilder private var sections: some View {
     if bar {
       ClaySegments(
@@ -134,11 +148,18 @@ struct TargetBrowser: View {
       ) { section in
         section.rawValue + " "
           + String(c.listedBarRows.filter { c.rules.section($0.bundle) == section }.count)
-      }.frame(width: 273).help("按住 ⇧ 点击七巧或分隔符，切换非空公开分组")
+      }.frame(width: 273).help(barHelp)
         #if PREVIEW_FIXTURES
           .background(ManagementTarget(kind: .barSections).allowsHitTesting(false))
         #endif
     }
+  }
+
+  private var barHelp: String {
+    let groups = "按住 ⇧ 点击七巧或分隔符，切换非空公开分组。"
+    guard model.divider.mode != .off else { return groups + "新图标默认始终显示。" }
+    guard !model.divider.compact else { return groups + "按住 ⌥ 点击七巧恢复全部图标。" }
+    return groups + "按住 ⌘ 拖动调整系统顺序。" + model.divider.optionHint + "，右键点击分隔符可恢复。"
   }
 
   @ViewBuilder private var windowSettings: some View {
@@ -156,7 +177,7 @@ struct TargetBrowser: View {
         c.refresh(bar: true)
       }.panelHint("重新查找图标，保留最左区的收起状态和临时计时")
     } else {
-      Button("刷新") { c.refresh(bar: bar) }
+      Button("刷新") { c.refresh(bar: bar) }.disabled(c.loading)
     }
   }
 
@@ -217,30 +238,27 @@ struct TargetBrowser: View {
         } else {
           Button("保持展开") { d.hold() }
         }
-        Text(d.optionHint + " · 右键可恢复")
+        Text(d.optionHint + "，右键可恢复")
         Divider()
-        Menu("空白单击 · \(d.blank.title)") {
-          Text("仅在收起后单击分隔符自身左侧空白时生效")
-          Text("箭头、⌥ 点击、⇧ 点击和右键操作不变")
+        Menu("单击空白处") {
+          Text("收起后，单击分隔符左侧的空白处")
           Picker("空白单击", selection: Binding(get: { d.blank }, set: { d.blank = $0 })) {
             ForEach(DividerBlankAction.allCases, id: \.self) { action in
               Text(action.title).tag(action)
             }
           }.pickerStyle(.inline)
-          Text("选择「展开」时沿用自动收起设置")
-          Text("选择「保持展开」时需手动收起")
+          Text("选择「保持展开」后需手动收起")
         }
         .accessibilityHint("仅在收起后单击分隔符自身左侧空白时生效，箭头、Option 点击、Shift 点击和右键操作不变")
-        Menu("停留展开 · \(d.hover.title)") {
-          Text("收起后，停在分隔符自身左侧的空白处")
-          Text("菜单栏其他位置不会触发展开")
+        Menu("停留展开") {
+          Text("收起后，将指针停在分隔符左侧的空白处")
           Picker("停留时长", selection: Binding(get: { d.hover }, set: { d.hover = $0 })) {
             ForEach(DividerHover.allCases, id: \.self) { delay in
               Text(delay.title).tag(delay)
             }
           }.pickerStyle(.inline)
         }
-        Menu(d.seconds == 0 ? "自动收起 · 关闭" : "自动收起 · \(d.seconds) 秒") {
+        Menu("自动收起") {
           ForEach(DividerPreferences.delays, id: \.self) { n in
             Button((d.seconds == n ? "✓ " : "") + (n == 0 ? "不自动收起" : "展开 \(n) 秒后收起")) {
               d.seconds = n
@@ -249,17 +267,16 @@ struct TargetBrowser: View {
         }
         Button("还原触发设置") { d.resetTriggers() }
           .accessibilityHint("还原空白单击、停留展开和自动收起三项设置")
-        Text("本机自动记住这三项设置")
         Toggle("启动七巧时收起左侧图标",
           isOn: Binding(get: { d.collapseAtLaunch }, set: { d.collapseAtLaunch = $0 }))
         Text("移除分隔符会关闭启动收起")
         Divider()
-        Button(d.tiled ? "退出原生平铺" : "原生平铺 · 保持展开") { d.toggleTiles() }
+        Button(d.tiled ? "退出原生平铺" : "原生平铺并保持展开") { d.toggleTiles() }
           .disabled(d.showingAllTemporarily)
-        Menu("分隔符动效 · " + d.speed.rawValue) {
-          ForEach(BarDivider.Speed.allCases, id: \.self) { speed in
-            Button(speed.rawValue) { d.speed = speed }
-          }
+        Menu("分隔符动效") {
+          Picker("分隔符动效", selection: Binding(get: { d.speed }, set: { d.speed = $0 })) {
+            ForEach(BarDivider.Speed.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+          }.pickerStyle(.inline)
           Text("仅本次运行，不修改系统动效")
         }
         Button("恢复并移除分隔符") { d.stop() }
@@ -276,27 +293,20 @@ struct TargetBrowser: View {
     Button(model.divider.compact ? "停用收展" : "移除分隔符") { model.divider.stop() }.panelHint("停止管理并恢复图标")
   }
 
-  private func statusText(_ rows: [Target]) -> String {
-    if !bar {
-      if c.trusted {
-        return c.filters.windowScope == .all
-          ? "选择要切换的窗口" : "筛选只影响此列表，不影响 ⌥ Tab"
-      }
-      return c.access == .sandbox
-        ? "按应用切换 · 按屏幕筛选仅含可见窗口" : "授权前可以直接切换应用"
-    }
-    if c.access == .needsPermission { return "当前仅显示已配置的运行中应用 · 允许辅助功能后识别图标" }
-    if c.access == .sandbox { return "只能打开已分组的运行中应用，无法直接点按图标" }
+  private var barStatus: String? {
+    if c.access == .needsPermission { return "允许辅助功能后可识别菜单栏图标" }
+    if c.access == .sandbox { return "当前只能打开已分组的运行中应用" }
     if c.retrying { return "正在重新查找菜单栏图标…" }
     if c.groupUnavailable { return "暂时找不到图标，可在图标分组中查看应用" }
-    if model.divider.mode != .off {
-      if model.divider.compact { return "按当前分组收展 · ⌥ 点击七巧恢复全部图标" }
-      return "⌘ 拖动调整系统顺序 · " + model.divider.optionHint + " · 右键分隔符恢复"
-    }
-    return "只显示已识别的菜单栏图标 · 新图标默认始终显示"
+    return nil
   }
 
-  private func status(_ rows: [Target]) -> some View {
+  private var showsStatus: Bool {
+    if bar { return model.divider.recovery != nil || barStatus != nil }
+    return c.access == .needsPermission || c.filters.desktopScope != .all
+  }
+
+  private var status: some View {
     HStack {
       if !bar && c.filters.desktopScope != .all {
         Text(c.filters.desktopScope.hint).font(.callout).lineLimit(2)
@@ -307,9 +317,7 @@ struct TargetBrowser: View {
         }.panelHint("不按窗口位置筛选，保留其他条件")
       } else if bar, let recovery = model.divider.recovery {
         Image(systemName: "info.circle").accessibilityHidden(true)
-        Text(recovery).font(.callout).lineLimit(
-          nil
-        ).help(recovery)
+        Text(recovery).font(.callout).fixedSize(horizontal: false, vertical: true).help(recovery)
         if model.barStrip.allowed && !model.barStrip.visible {
           Button("显示聚合工具条") { model.toggleBarStrip() }
             .panelHint("另开工具条访问公开分组，不移动系统图标")
@@ -321,14 +329,12 @@ struct TargetBrowser: View {
         } else {
           removeDivider
         }
-      } else {
-        Text(statusText(rows)).font(.callout)
+      } else if bar, let barStatus {
+        Text(barStatus).font(.callout)
+      } else if !bar && c.access == .needsPermission {
+        Text("允许辅助功能后可切换到具体窗口").font(.callout)
       }
       Spacer()
-      if !bar && c.filters.windowScope != .all {
-        Button("全部状态") { c.filters.windowScope = .all }.panelHint("保留其他筛选条件")
-      }
-
       if c.access == .needsPermission { AccessibilitySettingsButton() }
     }
   }
@@ -345,21 +351,25 @@ struct TargetBrowser: View {
           .panelHint("拖到同组应用所在位置，仅调整七巧列表。同一应用的图标会一起移动")
           .accessibilityHidden(true)
       }
+      // Keep the drag handle, preview, tabs and menu outside the activation button.
       if row.pid > 0 {
-        let size: CGFloat = 30
-        Group {
-          if let symbol = row.systemSymbol {
-            Image(systemName: symbol).resizable().scaledToFit().padding(3)
-          } else if let icon = NSRunningApplication(processIdentifier: row.pid)?.icon {
-            Image(nsImage: icon).resizable().scaledToFit()
-          } else {
-            Image(systemName: bar ? "menubar.rectangle" : "macwindow").resizable().scaledToFit()
-              .foregroundStyle(Color.clayCaption)
-          }
-        }.frame(width: size, height: size).accessibilityHidden(true)
+        let action = row.appOnly ? "打开应用" : bar ? "点按图标" : row.minimized ? "恢复窗口" : "切换窗口"
+        Button {
+          c.open(row, bar: bar, model: model, application: row.appOnly, query: bar ? filter : "")
+        } label: {
+          HStack(spacing: 8) {
+            targetIcon(row)
+            workspaceTitle(row)
+            Spacer(minLength: 4)
+            Text(action).font(.callout).foregroundStyle(Color.studioAccent).fixedSize()
+          }.frame(maxWidth: .infinity, minHeight: 36).contentShape(Rectangle())
+        }.buttonStyle(SoftPress(raised: false))
+          .accessibilityLabel(action + "，" + row.name)
+          .accessibilityValue(rowSummary(row))
+      } else {
+        workspaceTitle(row)
+        Spacer(minLength: 0)
       }
-      workspaceTitle(row)
-      Spacer(minLength: 0)
       rowActions(row).fixedSize()
     }
     return
@@ -368,69 +378,97 @@ struct TargetBrowser: View {
       .clayRow().modifier(BarRowDrop(model: model, row: row, enabled: canMove))
   }
 
+  private func targetIcon(_ row: Target) -> some View {
+    #if PREVIEW_FIXTURES
+      // Mock apps share this process, whose icon can vary between snapshots.
+      // Never set Target.systemSymbol for artwork: that marks a non-movable system item.
+      let sample = bar && row.pid == getpid() && CommandLine.arguments.contains("--bar-profile")
+      let symbol = row.systemSymbol ?? (sample ? ["calendar": "calendar", "demo": "paintpalette"][row.bundle] : nil)
+    #else
+      let symbol = row.systemSymbol
+    #endif
+    return Group {
+      if let symbol {
+        Image(systemName: symbol).resizable().scaledToFit().padding(3)
+      } else if let icon = NSRunningApplication(processIdentifier: row.pid)?.icon {
+        Image(nsImage: icon).resizable().scaledToFit()
+      } else {
+        Image(systemName: bar ? "menubar.rectangle" : "macwindow").resizable().scaledToFit()
+          .foregroundStyle(Color.clayCaption)
+      }
+    }.frame(width: 30, height: 30).accessibilityHidden(true)
+  }
+
+  private func rowSummary(_ row: Target) -> String {
+    var parts = row.detail == row.name || row.detail.isEmpty ? [] : [row.detail]
+    if !bar { parts.append(contentsOf: row.windowMarkers.map(\.rawValue)) }
+    return parts.joined(separator: "，")
+  }
+
   private func workspaceTitle(_ row: Target) -> some View {
     let window = !bar && !row.appOnly && !row.detail.isEmpty
     let title = window ? row.detail : row.name
-    var parts = [window ? row.name : row.detail]
-    if !bar {
-      if row.hidden { parts.append("已隐藏") }
-      if row.fullScreen == true { parts.append("全屏") }
-      if row.minimized { parts.append("已最小化") }
-    }
-    let detail = parts.filter { !$0.isEmpty }.joined(separator: " · ")
+    let detail = window ? row.name : row.detail
     return VStack(alignment: .leading, spacing: 3) {
       Text(title).font(.headline).lineLimit(1).truncationMode(.middle)
-      if !detail.isEmpty {
-        Text(detail).font(.callout).foregroundStyle(Color.clayCaption)
-          .lineLimit(1).truncationMode(.middle)
-      }
+      HStack(spacing: 8) {
+        if !detail.isEmpty && detail != title { Text(detail).truncationMode(.middle) }
+        if !bar { ForEach(row.windowMarkers, id: \.self) { Text($0.rawValue).fixedSize() } }
+      }.lineLimit(1).font(.callout).foregroundStyle(Color.clayCaption)
     }.accessibilityElement(children: .combine)
-      .help([title, detail].filter { !$0.isEmpty }.joined(separator: " · "))
+      .help([row.name, rowSummary(row)].filter { !$0.isEmpty }.joined(separator: "\n"))
   }
 
   @ViewBuilder private func rowActions(_ row: Target) -> some View {
-
-    if row.pid > 0 {
-      if !bar && !row.appOnly && c.trusted {
+    if !bar && row.pid > 0 {
+      if row.canPreview {
+        Button("预览") { c.previewWindow(row) }
+          .accessibilityLabel("预览" + row.name + "，" + row.detail)
+          .panelHint("预览窗口需要屏幕录制权限")
+      }
+      if !row.appOnly && c.trusted {
         Button("查标签页") {
           guard !c.isBar, c.trusted, c.rows.contains(where: { $0.id == row.id }) else { return }
           c.tabs.show(row, desktop: c.desktop)
-        }.disabled(c.actionTarget != nil).panelHint("查找此窗口公开的标签页")
+        }.disabled(c.actionTarget != nil).panelHint("查找此窗口的标签页")
       }
-      if !bar && row.canPreview {
-        Button {
-          c.previewWindow(row)
-        } label: {
-          Label("预览", systemImage: "eye").font(.callout)
-            .padding(.horizontal, 6).frame(height: 30).contentShape(Rectangle())
-        }.buttonStyle(SoftPress(raised: false))
-          .accessibilityLabel("预览" + row.name + "，" + row.detail)
-          .panelHint("预览窗口，需要录屏权限")
-      }
-      if !bar && row.appOnly { openApp(row) }
-      if !row.appOnly {
-
-        let title = bar ? "点按图标" : (row.minimized ? "恢复窗口" : "切换窗口")
-        Button(title) { c.open(row, bar: bar, model: model, query: bar ? filter : "") }
-          .accessibilityLabel(title + "，" + row.name + "，" + row.detail).panelHint(title + " · " + row.name)
-      }
-      if !bar {
-        if c.actionTarget == row.id {
+      let busy = c.actionTarget == row.id
+      ZStack {
+        WindowMenu(model: model, row: row).disabled(c.actionTarget != nil)
+          .opacity(busy ? 0 : 1).accessibilityHidden(busy)
+        if busy {
           ProgressView().controlSize(.small).accessibilityLabel("正在处理…")
-        } else {
-          WindowMenu(model: model, row: row).disabled(c.actionTarget != nil)
         }
       }
-
     }
     if bar && row.systemSymbol == nil && !row.bundle.isEmpty {
       BarEntryMenu(model: model, row: row, filter: $filter)
     }
   }
+}
 
-  @ViewBuilder private func openApp(_ row: Target) -> some View {
-    let open = { c.open(row, bar: bar, model: model, application: true, query: bar ? filter : "") }
-    Button("打开应用", action: open).accessibilityLabel("打开应用，\(row.name)")
+struct TargetListPlaceholder: View {
+  let tabs: Bool
+
+  var body: some View {
+    ClayScroll {
+      VStack(alignment: .leading, spacing: tabs ? 6 : 7) {
+        if tabs { Text("第 1 组").font(.headline).padding(.leading, 8).padding(.top, 6) }
+        ForEach(0..<4, id: \.self) { _ in
+          HStack(spacing: 8) {
+            RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.08))
+              .frame(width: tabs ? 24 : 30, height: tabs ? 12 : 30)
+            VStack(alignment: .leading, spacing: 3) {
+              Text(tabs ? "标签页标题" : "窗口名称").font(.headline)
+              if !tabs { Text("应用名称").font(.callout) }
+            }
+            Spacer()
+            Text(tabs ? "上次选中" : "切换窗口    预览    查标签页")
+          }.frame(minHeight: tabs ? 30 : 36).padding(.vertical, tabs ? 0 : 5).clayRow()
+        }
+      }.redacted(reason: .placeholder)
+    }.allowsHitTesting(false).accessibilityElement(children: .ignore)
+      .accessibilityLabel(tabs ? "正在查找标签页" : "正在查找")
   }
 }
 

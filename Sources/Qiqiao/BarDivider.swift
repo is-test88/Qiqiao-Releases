@@ -247,7 +247,7 @@ struct DividerSchedule {
 
   private func updateCollapsedHint() {
     guard mode == .collapsed else { return }
-    let hint = compact ? "展开收起组 · ⌥ 点击显示全部 · 右键恢复" : "点箭头展开 · 空白单击" + blank.title + " · " + optionHint + " · ⇧ 翻组 · 右键恢复"
+    let hint = compact ? "展开收起组\n⌥ 点击显示全部\n右键恢复" : "点箭头展开\n空白单击" + blank.title + "\n" + optionHint + "\n⇧ 翻组\n右键恢复"
     item?.button?.toolTip = hint
     item?.button?.setAccessibilityHelp(hint)
   }
@@ -402,7 +402,7 @@ struct DividerSchedule {
     if mode == .collapsed { updateCollapsedHint(); return }
     guard mode == .expanded else { return }
     let action = compact ? "按应用收起" : showingAllTemporarily ? "恢复原布局" : "收起左侧图标"
-    let hint = action + (compact ? " · " : " · ⌘ 拖动调整顺序 · ") + optionHint + " · ⇧ 翻组 · 右键恢复"
+    let hint = action + (compact ? "\n" : "\n⌘ 拖动调整顺序\n") + optionHint + "\n⇧ 翻组\n右键恢复"
     item?.button?.toolTip = hint
     item?.button?.setAccessibilityLabel(action)
     item?.button?.setAccessibilityHelp(hint)

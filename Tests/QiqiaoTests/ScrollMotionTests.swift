@@ -104,6 +104,51 @@ func longScreenshotToShelfDoesNotReadOrRewriteClipboard() async throws {
   #expect(model.contentTask == nil && model.shelf.urls.isEmpty)
 }
 
+// A complete display sample may still contain tiles painted at different
+// scroll positions. The following intact frame must advance exactly once.
+@MainActor @Test func scrollRejectsAStalledTileWithoutLosingTheNextFrame() throws {
+  let source = try page(height: 15600)
+  func stalled(_ next: CGImage, _ old: CGImage, x: Int, width: Int) throws -> CGImage {
+    let c = try #require(CGContext(data: nil, width: 720, height: 600, bitsPerComponent: 8,
+      bytesPerRow: 2880, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    let rect = CGRect(x: 0, y: 0, width: 720, height: 600)
+    c.draw(next, in: rect)
+    c.clip(to: CGRect(x: x, y: 0, width: width, height: 600))
+    c.draw(old, in: rect)
+    return try #require(c.makeImage())
+  }
+  for (start, step) in [(13000, 100), (1500, -100)] {
+    let first = try viewport(source, start), current = try viewport(source, start + step)
+    let next = try viewport(source, start + 2 * step)
+    var canvas = ScrollCanvas()
+    try canvas.append(first)
+    try canvas.append(current)
+    for (x, width) in [(216, 250), (128, 220), (0, 110), (368, 352)] {
+      let partial = try stalled(next, current, x: x, width: width)
+      #expect(throws: StitchError.ambiguous) { try canvas.append(partial) }
+      try #require(canvas.height == 700 && canvas.count == 2)
+    }
+    try canvas.append(next)
+    try #require(canvas.height == 800 && canvas.count == 3)
+    let image = try canvas.rendered()
+    let output = try #require(image.dataProvider?.data), input = try #require(source.dataProvider?.data)
+    let a = try #require(CFDataGetBytePtr(output)), b = try #require(CFDataGetBytePtr(input))
+    let y = min(start, start + 2 * step)
+    #expect((0..<800).allSatisfy {
+      memcmp(a + $0 * image.bytesPerRow, b + (y + $0) * source.bytesPerRow, 708 * 4) == 0
+    })
+    #expect(canvas.undo() && canvas.height == 700)
+  }
+  // A sidebar fixed from the first frame is not a stalled part of the document.
+  var fixed = ScrollCanvas()
+  let sidebar = try viewport(source, 0)
+  for y in [400, 500, 600, 700] {
+    try fixed.append(stalled(viewport(source, y), sidebar, x: 0, width: 110))
+  }
+  #expect(fixed.height == 900)
+}
+
 // Only the synthetic window is included in this optional live ScreenCaptureKit test.
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["QQ_LIVE_SCROLL"] == "1"))
 func scrollBurstLiveWindow() async throws {
@@ -111,9 +156,12 @@ func scrollBurstLiveWindow() async throws {
   _ = NSApplication.shared
   let height = 15600
   let source = try page(height: height)
-  let panel = NSPanel(contentRect: CGRect(x: 50, y: 60, width: 720, height: 600),
+  let primary = try #require(NSScreen.screens.first { ShotDisplay.read($0)?.id == CGMainDisplayID() })
+  let frame = CGRect(x: primary.frame.midX - 360, y: primary.frame.midY - 300, width: 720, height: 600)
+  let panel = NSPanel(contentRect: frame,
     styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
   panel.isReleasedWhenClosed = false
+  panel.hidesOnDeactivate = false
   panel.hasShadow = false
   panel.ignoresMouseEvents = true
   let view = try #require(panel.contentView)
@@ -126,24 +174,35 @@ func scrollBurstLiveWindow() async throws {
     CATransaction.flush()
   }
   try display(1500)
-  panel.orderFrontRegardless()
+  // The stream includes only this window. It must work with another
+  // application in front, without covering the user's active document.
+  panel.orderBack(nil)
   defer { panel.close() }
   try await Task.sleep(for: .milliseconds(200))
   let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-  let target = try #require(content.windows.first { $0.windowID == CGWindowID(panel.windowNumber) })
+  let target = try #require(content.windows.first {
+    $0.windowID == CGWindowID(panel.windowNumber) && $0.owningApplication?.processID == getpid()
+  })
+  let screen = try #require(content.displays.first { $0.displayID == CGMainDisplayID() })
+  let identity = ScrollTarget(pid: getpid(), window: target.windowID, bounds: target.frame)
   let config = SCStreamConfiguration()
+  // WindowServer can extend target.frame by a pixel on each side. As in
+  // LongCapture, capture the selection itself without rescaling that border.
+  config.sourceRect = CGRect(x: panel.frame.minX - primary.frame.minX, y: primary.frame.maxY - panel.frame.maxY,
+    width: panel.frame.width, height: panel.frame.height)
   config.width = 720 * scale
   config.height = 600 * scale
   config.showsCursor = false
   config.pixelFormat = kCVPixelFormatType_32BGRA
-  let frames = ScrollFrames(width: config.width, height: config.height)
-  let stream = try await frames.start(filter: SCContentFilter(desktopIndependentWindow: target), configuration: config)
+  let (frames, stream) = try await ScrollFrames.capture(identity, display: screen,
+    windows: content.windows, configuration: config)
   var stopped = false
   defer { if !stopped { frames.stop(stream) } }
   let run = Task { @MainActor in
     var canvas = ScrollCanvas()
     var missed = 0
     for try await sample in frames.samples {
+      #expect(sample.source == identity && sample.checkedAtSource)
       do { canvas = try await canvas.adding(sample.image) }
       catch StitchError.ambiguous { missed += 1 }
     }

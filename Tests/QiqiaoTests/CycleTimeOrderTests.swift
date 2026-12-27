@@ -116,5 +116,9 @@ private func timedTarget(
     }
     #expect(order.label(applications: true).contains("启动时间"))
     #expect(order.label(applications: false).contains("首次发现"))
+    let direction = order == .newest ? "新到旧" : "旧到新"
+    for applications in [true, false] {
+      #expect(order.label(applications: applications).contains(direction))
+    }
   }
 }

@@ -86,7 +86,7 @@ enum PreviewError: String, Error {
   case changed = "暂时看不到这个窗口"
   case ambiguous = "有多个相同窗口，无法确定预览哪个"
   case captureFailed = "系统未能获取画面（-3811）。请确保屏幕已解锁、窗口可见后重试。"
-  case unsupported = "当前版本缺少预览所需的系统授权声明。仍可直接打开应用。"
+  case unsupported = "当前版本无法预览窗口，可直接打开应用。"
   case unavailable = "暂时无法获取预览。可重试，或刷新列表后重新选择。"
 
   static func classify(_ error: Error) -> Self {

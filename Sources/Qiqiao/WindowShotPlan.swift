@@ -1,5 +1,7 @@
+import Compression
 import CoreGraphics
 import Foundation
+import os
 
 struct WindowShotPlan: Sendable {
   let width: Int
@@ -12,6 +14,11 @@ struct WindowShotPlan: Sendable {
     let source: CGRect
     let width: Int
     let height: Int
+    let destination: CGRect
+  }
+
+  struct Segment: Sendable {
+    let image: CGImage
     let destination: CGRect
   }
 
@@ -120,22 +127,95 @@ struct WindowShotPlan: Sendable {
     }
     let first = images.first?.colorSpace
     let common = first?.model == .rgb && images.allSatisfy { $0.colorSpace == first }
-    guard let space = common ? first : CGColorSpace(name: CGColorSpace.displayP3),
-      let context = CGContext(
-        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-        space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    guard let space = common ? first : CGColorSpace(name: CGColorSpace.displayP3)
     else { throw ShotError.size }
-    context.clear(CGRect(x: 0, y: 0, width: width, height: height))
+    let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)
+    // Quartz may read on any thread. The context and its backing bytes
+    // belong exclusively to the locked renderer, never to a callback caller.
+    let raster = OSAllocatedUnfairLock(uncheckedState: try WindowRaster(self, space: space, info: info))
+    let result = ScrollDocument.raster(width: width, height: height, space: space, info: info) {
+      output, offset, count in
+      raster.withLockUnchecked { $0.read(into: output, offset: offset, count: count, plan: self, images: images) }
+    }
+    try Task.checkCancellation()
+    guard let result else { throw ShotError.size }
+    return result
+  }
+}
+
+// Keep the immutable captures. Flatten only the rows Quartz asks for. Reading
+// a one-pixel mosaic edge repeatedly visits the same rows. Cache losslessly
+// compressed strips up to 8 MiB, regenerating noisy strips from their source.
+private struct WindowRaster {
+  private let context: CGContext
+  private let data: UnsafeMutableRawPointer
+  private let size: Int
+  private let capacity: Int
+  private let padding: Int
+  private var buffer: [UInt8]
+  private var current = -1
+  private var attempted = Set<Int>()
+  private var packed = [Int: ScrollArchive.Block]()
+
+  init(_ plan: WindowShotPlan, space: CGColorSpace, info: CGBitmapInfo) throws {
+    let line = plan.width * 4
+    let rows = min(plan.height, max(1, (512 << 10) / line))
+    // Keep the original sampling grid, including neighbors for high-quality
+    // interpolation when a low-resolution display crosses a strip boundary.
+    let padding = rows == plan.height ? 0 : min(12, plan.height)
+    guard let context = CGContext(data: nil, width: plan.width, height: rows + padding * 2,
+      bitsPerComponent: 8, bytesPerRow: line, space: space, bitmapInfo: info.rawValue),
+      let bytes = context.data else { throw ShotError.size }
     context.setBlendMode(.copy)
-    for (image, tile) in zip(images, tiles) {
-      try Task.checkCancellation()
+    self.context = context
+    self.padding = padding
+    data = bytes.advanced(by: line * padding)
+    size = line * plan.height
+    capacity = line * rows
+    let blockCount = (plan.height + rows - 1) / rows
+    buffer = [UInt8](repeating: 0, count: min(capacity, (8 << 20) / blockCount))
+  }
+
+  mutating func read(into output: UnsafeMutableRawPointer, offset: Int, count: Int,
+    plan: WindowShotPlan, images: [CGImage]) -> Int {
+    guard offset >= 0, offset < size, count > 0 else { return 0 }
+    let length = min(count, size - offset)
+    var copied = 0
+    while copied < length {
+      let (block, start) = (offset + copied).quotientAndRemainder(dividingBy: capacity)
+      if current != block {
+        if packed[block]?.load(into: data) != true {
+          render(block, plan: plan, images: images)
+        }
+        current = block
+      }
+      let n = min(length - copied, capacity - start)
+      (output + copied).copyMemory(from: data + start, byteCount: n)
+      copied += n
+    }
+    return length
+  }
+
+  private mutating func render(_ block: Int, plan: WindowShotPlan, images: [CGImage]) {
+    let y = block * capacity / context.bytesPerRow
+    context.saveGState()
+    context.translateBy(x: 0, y: CGFloat(y + context.height - padding - plan.height))
+    let clip = context.boundingBoxOfClipPath
+    context.clear(clip)
+    for (image, tile) in zip(images, plan.tiles) where clip.intersects(tile.destination) {
       context.interpolationQuality =
         tile.destination.width == CGFloat(tile.width)
           && tile.destination.height == CGFloat(tile.height) ? .none : .high
       context.draw(image, in: tile.destination)
     }
-    try Task.checkCancellation()
-    guard let result = context.makeImage() else { throw ShotError.size }
-    return result
+    context.restoreGState()
+    context.flush()
+    guard capacity < size, attempted.insert(block).inserted else { return }
+    let length = min(size - block * capacity, capacity)
+    let written = compression_encode_buffer(&buffer, buffer.count,
+      data.assumingMemoryBound(to: UInt8.self), length, nil, COMPRESSION_LZ4_RAW)
+    if written > 0 && written < length {
+      packed[block] = ScrollArchive.Block(count: length, data: Data(buffer.prefix(written)))
+    }
   }
 }

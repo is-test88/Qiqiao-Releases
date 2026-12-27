@@ -68,7 +68,7 @@ struct WheelRuleEditor: View {
             }
           } label: {
             Text(displayName(id)).lineLimit(1).truncationMode(.middle)
-          }.clayMenu().panelHint(displayName(id) + " · " + id).accessibilityLabel("当前应用，" + displayName(id))
+          }.clayMenu().panelHint(displayName(id) + "（" + id + "）").accessibilityLabel("当前应用，" + displayName(id))
           Text("共 \(ids.count) 项").font(.caption).fixedSize()
           Button("移除") {
             drafts[id] = nil
@@ -119,7 +119,7 @@ struct WheelRuleEditor: View {
 
   private func displayName(_ id: String) -> String {
     if let name = names[id], name != id {
-      return names.contains(where: { $0.key != id && $0.value == name }) ? "\(name) · \(id)" : name
+      return names.contains(where: { $0.key != id && $0.value == name }) ? "\(name)（\(id)）" : name
     }
     return id
   }

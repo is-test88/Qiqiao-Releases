@@ -13,13 +13,6 @@ final class ClipImageReader: @unchecked Sendable {
   private var session: Session?
   private var idle: DispatchWorkItem?
   private static let limit = 16 << 20
-  private static var binary: URL? {
-    // Never relaunch the SwiftPM test runner or a host embedding the library.
-    guard Bundle.main.bundleURL.pathExtension == "app",
-      let executable = Bundle.main.executableURL, executable.lastPathComponent == "Qiqiao"
-    else { return nil }
-    return executable
-  }
 
   // Explicit actions use the original image, without the history index's
   // normalization, tiling or text length cap. Only rasterized pixels cross
@@ -33,21 +26,32 @@ final class ClipImageReader: @unchecked Sendable {
 
     // Run on ReadingWorker, never the UI thread. Avoid a second large
     // raster for posters, stitched captures or uncompressible photos.
-    func perform(_ image: CGImage) throws -> Result {
-      guard let binary = ClipImageReader.binary, image.height > 0,
-        image.width <= 16_000_000 / image.height,
-        let data = try? Flatten.encodePNG(image), data.count <= limit
-      else { return try local(image) }
+    func perform(_ source: CGImage, marks: [Mark]? = nil) throws -> Result {
+      func visible() throws -> CGImage {
+        guard let marks else { return source }
+        guard let image = Flatten.image(source, marks: marks) else { throw CocoaError(.fileReadTooLarge) }
+        return image
+      }
+      guard let binary = QiqiaoApp.workerExecutable, source.height > 0,
+        source.width <= 16_000_000 / source.height else { return try local(visible()) }
+      let input: Input
+      if let frame = InspectionFrame(source, marks: marks ?? []) {
+        input = .pixels(frame, self)
+      } else {
+        let image = try visible()
+        guard let data = try? Flatten.encodePNG(image), data.count <= limit else { return try local(image) }
+        input = .image(data, self)
+      }
       let reader = ClipImageReader.shared
       guard let bytes = try reader.queue.sync(execute: {
-        try reader.exchange(data, binary: binary, inspection: self)
-      }) else { return try local(image) }
+        try reader.exchange(input, binary: binary)
+      }) else { return try local(visible()) }
       return try JSONDecoder().decode(Result.self, from: bytes)
     }
 
     fileprivate func local(_ image: CGImage) throws -> Result {
       switch self {
-      case .text: Result(reading: ImageReading(text: try ImageReading.words(image)))
+      case .text: Result(reading: ImageReading(text: try ImageReading.words(image, layout: .readable)))
       case .codes: Result(reading: ImageReading(codes: try ImageReading.payloads(image)))
       case .shelf: Result(reading: ImageReading.shelfReading(image))
       case .redactions: Result(suggestions: try EditorRedactionFinder.detect(in: image))
@@ -55,41 +59,94 @@ final class ClipImageReader: @unchecked Sendable {
     }
   }
 
-  func read(_ data: Data) async -> String? {
-    guard !data.isEmpty, data.count <= Self.limit, !Task.isCancelled else { return nil }
-    // Cancel queued work when a clip disappears while another image is in
-    // Vision. An active request must still drain its reply to keep framing.
-    let cancelled = OSAllocatedUnfairLock(initialState: false)
-    return await withTaskCancellationHandler {
-      await withCheckedContinuation { continuation in
-        queue.async {
-          guard !cancelled.withLock({ $0 }) else { continuation.resume(returning: nil); return }
-          let result = autoreleasepool { self.recognize(data) }
-          continuation.resume(returning: result)
+  // A cancelled batch must not keep every remaining image alive while a
+  // previous request runs Vision. Only the worker serving this particular
+  // background request may be stopped. Other requests share the serial queue.
+  struct ReadRequest: Sendable {
+    private struct State {
+      var bytes: Data?
+      var waiter: CheckedContinuation<String?, Never>?
+      var worker: Process?
+    }
+    private let state: OSAllocatedUnfairLock<State>
+    init(_ data: Data) { state = OSAllocatedUnfairLock(initialState: State(bytes: data)) }
+
+    func perform(on queue: DispatchQueue, read: @escaping @Sendable (Data) -> String?) async -> String? {
+      await withTaskCancellationHandler {
+        await withCheckedContinuation { continuation in
+          let pending = state.withLock { item in
+            guard item.bytes != nil, item.waiter == nil else { return false } // Already started or cancelled.
+            item.waiter = continuation
+            return true
+          }
+          guard pending else { continuation.resume(returning: nil); return }
+          queue.async {
+            guard let data = state.withLock({ item in item.bytes }) else { return }
+            let result = autoreleasepool { read(data) }
+            take().waiter?.resume(returning: result)
+          }
         }
+      } onCancel: {
+        let pending = take()
+        pending.worker?.terminate()
+        pending.waiter?.resume(returning: nil)
       }
-    } onCancel: { cancelled.withLock { $0 = true } }
+    }
+    private func take() -> State {
+      state.withLock { item in
+        defer { item = State() }
+        return item
+      }
+    }
+    // Registration happens after launch. Release the worker before it can be
+    // reused, or retire the entire session if cancellation won the race.
+    fileprivate func assign(_ worker: Process?) throws {
+      try state.withLock { item in
+        guard item.waiter != nil else { throw CancellationError() }
+        item.worker = worker
+      }
+    }
   }
 
-  private func recognize(_ data: Data) -> String? {
+  func read(_ data: Data) async -> String? {
+    guard !data.isEmpty, data.count <= Self.limit, !Task.isCancelled else { return nil }
+    let request = ReadRequest(data)
+    return await request.perform(on: queue) { [self] in recognize($0, request: request) }
+  }
+
+  private func recognize(_ data: Data, request: ReadRequest) -> String? {
     do {
-      guard let binary = Self.binary, let bytes = try exchange(data, binary: binary, inspection: nil)
+      guard let binary = QiqiaoApp.workerExecutable,
+        let bytes = try exchange(.history(data), binary: binary, request: request)
       else { return ClipImageTextIndex.recognize(data) }
       return bytes.isEmpty ? nil : String(data: bytes, encoding: .utf8)
     } catch { return nil }
   }
 
+  private enum Input {
+    case history(Data)
+    case image(Data, Inspection)
+    case pixels(InspectionFrame, Inspection)
+
+    var foreground: Bool {
+      if case .history = self { return false }
+      return true
+    }
+  }
+
   // A nil reply permits the local fallback only when the reader could not
   // start. Do not automatically repeat a failed or timed-out recognition.
-  private func exchange(_ data: Data, binary: URL, inspection: Inspection?) throws -> Data? {
+  private func exchange(_ input: Input, binary: URL, request: ReadRequest? = nil) throws -> Data? {
     dispatchPrecondition(condition: .onQueue(queue))
     idle?.cancel()
     if session == nil {
-      session = try? Session(binary: binary, foreground: inspection != nil)
+      session = try? Session(binary: binary, foreground: input.foreground)
     }
     guard let session else { return nil }
     do {
-      let reply = try session.read(data, inspection: inspection)
+      try request?.assign(session.child)
+      let reply = try session.read(input)
+      try request?.assign(nil)
       let release = DispatchWorkItem { [weak self] in self?.session = nil }
       idle = release
       queue.asyncAfter(deadline: .now() + 1.5, execute: release)
@@ -123,9 +180,19 @@ final class ClipImageReader: @unchecked Sendable {
       try? output.fileHandleForReading.close()
     }
 
-    func read(_ data: Data, inspection: Inspection?) throws -> Data {
-      try input.fileHandleForWriting.write(contentsOf: [inspection?.rawValue ?? 0])
-      try send(data, to: input.fileHandleForWriting)
+    func read(_ request: Input) throws -> Data {
+      let pipe = input.fileHandleForWriting
+      switch request {
+      case .history(let data):
+        try pipe.write(contentsOf: [UInt8(0)])
+        try send(data, to: pipe)
+      case .image(let data, let inspection):
+        try pipe.write(contentsOf: [inspection.rawValue])
+        try send(data, to: pipe)
+      case .pixels(let frame, let inspection):
+        try pipe.write(contentsOf: [inspection.rawValue | InspectionFrame.flag])
+        try frame.write(to: pipe)
+      }
       return try receive(from: output.fileHandleForReading)
     }
   }
@@ -152,6 +219,7 @@ final class ClipImageReader: @unchecked Sendable {
     }
     let count = try read(4).reduce(0) { ($0 << 8) | Int($1) }
     guard count <= limit else { throw POSIXError(.EMSGSIZE) }
+    if count >= LargeImageBuffer.threshold { return try LargeImageBuffer.read(input, length: count) }
     return try read(count)
   }
 
@@ -167,16 +235,23 @@ final class ClipImageReader: @unchecked Sendable {
         try autoreleasepool {
           guard let mode = try FileHandle.standardInput.read(upToCount: 1)?.first
           else { throw POSIXError(.EPIPE) }
-          let bytes = try receive(from: .standardInput)
           if mode == 0 {
+            let bytes = try receive(from: .standardInput)
             let result = ClipImageTextIndex.recognize(bytes) ?? ""
             try send(Data(result.utf8), to: .standardOutput)
           } else {
-            guard let inspection = Inspection(rawValue: mode),
-              let source = CGImageSourceCreateWithData(bytes as CFData, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
-              image.height > 0, image.width <= 16_000_000 / image.height
-            else { throw POSIXError(.EINVAL) }
+            guard let inspection = Inspection(rawValue: mode & ~InspectionFrame.flag) else { throw POSIXError(.EINVAL) }
+            let image: CGImage
+            if mode & InspectionFrame.flag != 0 {
+              image = try InspectionFrame.read(from: .standardInput)
+            } else {
+              let bytes = try receive(from: .standardInput)
+              guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+                let decoded = CGImageSourceCreateImageAtIndex(source, 0, nil),
+                decoded.height > 0, decoded.width <= 16_000_000 / decoded.height
+              else { throw POSIXError(.EINVAL) }
+              image = decoded
+            }
             let reply = try JSONEncoder().encode(inspection.local(image))
             try send(reply, to: .standardOutput)
           }

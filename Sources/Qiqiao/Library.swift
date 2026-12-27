@@ -15,7 +15,10 @@ struct Clip: Identifiable, Codable, Sendable {
   typealias Part = [String: Data]
   fileprivate(set) var id = UUID()
   private(set) var created = Date()
-  let parts: [Part]
+  @ClipPayload var parts: [Part]
+  var contentKey: ClipPayload { _parts }
+  var compactText: SheetBlocks? { _parts.text }
+  var partCount: Int { compactText == nil ? parts.count : 1 }
   let title: String
   let source: String
   let size: Int
@@ -80,6 +83,59 @@ struct Clip: Identifiable, Codable, Sendable {
       let text = part[NSPasteboard.PasteboardType.string.rawValue] else { return false }
     return text.elementsEqual(color.hex.utf8)
   }
+  // NSData.bytes stays valid for the lifetime of this immutable snapshot.
+  // Only its final release can occur on a different queue.
+  private struct PasteboardStorage: @unchecked Sendable {
+    let data: NSData
+  }
+
+  // The pasteboard service can take page-backed dispatch data without an
+  // extra serialized copy. Snapshot only whole, aligned pages of this
+  // process's immutable value. The last partial page is fresh zeroed memory
+  // so adjacent bytes from the original allocation never leave the app.
+  private static func pageSnapshot(_ value: NSData) -> NSData? {
+    let page = Int(getpagesize()), size = value.length
+    let full = size / page * page
+    guard full > 0, Int(bitPattern: value.bytes) % page == 0,
+      let memory = mmap(nil, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0),
+      memory != MAP_FAILED else { return nil }
+    guard mach_vm_copy(mach_task_self_, mach_vm_address_t(UInt(bitPattern: value.bytes)),
+      mach_vm_size_t(full), mach_vm_address_t(UInt(bitPattern: memory))) == KERN_SUCCESS else {
+      munmap(memory, size)
+      return nil
+    }
+    if full < size { (memory + full).copyMemory(from: value.bytes + full, byteCount: size - full) }
+    let bytes = UnsafeRawBufferPointer(start: memory, count: size)
+    let buffer = DispatchData(bytesNoCopy: bytes, deallocator: .unmap)
+    guard let snapshot = (buffer as AnyObject) as? NSData, snapshot.length == size else { return nil }
+    return snapshot
+  }
+
+  /// AppKit otherwise makes a second large allocation when converting Swift
+  /// Data to dispatch data for the pasteboard service. Keep the contents eager
+  /// so the receiver can still paste after the window or the app has closed.
+  static func pasteboardBytes(_ data: Data) -> NSData {
+    let owner = PasteboardStorage(data: data as NSData)
+    guard data.count >= 256 * 1024 else { return owner.data }
+    if let snapshot = pageSnapshot(owner.data) { return snapshot }
+    let bytes = UnsafeRawBufferPointer(start: owner.data.bytes, count: owner.data.length)
+    let buffer = DispatchData(bytesNoCopy: bytes, deallocator: .custom(nil) {
+      withExtendedLifetime(owner) {}
+    })
+    guard let bridged = (buffer as AnyObject) as? NSData, bridged.length == data.count else { return owner.data }
+    return bridged
+  }
+
+  // Keep the bridge at the Objective-C call. A Swift Data return value
+  // loses the dispatch backing, including in optimized builds.
+  static func put(_ data: Data, as type: NSPasteboard.PasteboardType, on item: NSPasteboardItem) -> Bool {
+    item.setData(pasteboardBytes(data) as Data, forType: type)
+  }
+
+  @MainActor static func put(_ data: Data, as type: NSPasteboard.PasteboardType, on board: NSPasteboard) -> Bool {
+    board.setData(pasteboardBytes(data) as Data, forType: type)
+  }
+
   @MainActor static func writer(
     for part: Part, order: [NSPasteboard.PasteboardType]? = nil
   ) -> NSPasteboardItem? {
@@ -87,7 +143,7 @@ struct Clip: Identifiable, Codable, Sendable {
     let item = NSPasteboardItem()
     if let packed = part[SheetBlocks.tag] {
       guard part.count == 1, let bytes = SheetBlocks(packed)?.unpack(),
-        item.setData(bytes, forType: .string) else { return nil }
+        put(bytes, as: .string, on: item) else { return nil }
       return item
     }
     if let rgba = part[nativeColorTag] {
@@ -105,7 +161,7 @@ struct Clip: Identifiable, Codable, Sendable {
     }
     for type in types where type.rawValue != nativeColorTag {
       guard let data = part[type.rawValue] else { continue }
-      guard item.setData(data, forType: type) else { return nil }
+      guard put(data, as: type, on: item) else { return nil }
     }
     return item
   }
@@ -296,19 +352,24 @@ struct Clip: Identifiable, Codable, Sendable {
     let text = preview.map { String(decoding: $0.prefix(4096), as: UTF8.self) }
       ?? (image ? "图片" : "富文本")
     return Clip(parts: parts,
-      title: (parts.count > 1 ? "\(parts.count) 项 · " : "") + String(text.prefix(180)),
+      title: Self.titlePrefix(count: parts.count) + String(text.prefix(180)),
       source: source, size: size)
   }
+  static func titlePrefix(count: Int) -> String { count > 1 ? "\(count) 项　" : "" }
+
   @MainActor func restore(to board: NSPasteboard) -> Bool {
     restoreVersion(to: board) != nil
   }
   var hasTextRepresentation: Bool {
-    parts.allSatisfy {
+    compactText != nil || parts.allSatisfy {
       $0[SheetBlocks.tag] != nil || $0[NSPasteboard.PasteboardType.string.rawValue] != nil
         || $0[NSPasteboard.PasteboardType.URL.rawValue] != nil
     }
   }
   var plainText: String? {
+    _parts.resolved.flatMap(Self.decodeText)
+  }
+  private static func decodeText(_ parts: [Part]) -> String? {
     let strings = parts.compactMap { part in
       (part[SheetBlocks.tag].flatMap { SheetBlocks($0)?.unpack() } ?? part[NSPasteboard.PasteboardType.string.rawValue]
         ?? part[NSPasteboard.PasteboardType.URL.rawValue]).flatMap {
@@ -324,9 +385,9 @@ struct Clip: Identifiable, Codable, Sendable {
   }
   // Capture ownership at clear time. Sampling after writing could adopt another app's copy.
   @MainActor func restoreVersion(to board: NSPasteboard, plainOnly: Bool = false) -> Int? {
-    guard !parts.isEmpty, parts.allSatisfy(Self.validColorPart) else { return nil }
+    guard let parts = _parts.resolved, !parts.isEmpty, parts.allSatisfy(Self.validColorPart) else { return nil }
     if plainOnly && sheetBlocks == nil {
-      guard let text = plainText else { return nil }
+      guard let text = Self.decodeText(parts) else { return nil }
       return Self.writePlain(text, to: board)
     }
     var items: [NSPasteboardItem] = []
@@ -355,7 +416,7 @@ struct History {
   mutating func add(_ clip: Clip) -> Bool {
     var next = entries
     var item = clip
-    if let i = next.firstIndex(where: { $0.size == clip.size && $0.parts == clip.parts }) {
+    if let i = next.firstIndex(where: { $0.size == clip.size && $0.contentKey == clip.contentKey }) {
       item.id = next[i].id
       let old = next.remove(at: i)
       item.pinned = old.pinned
@@ -418,7 +479,7 @@ struct Shelf {
         continue
       }
       guard access?.content != nil || !ShelfScratch.isTemporary(key),
-        access?.isPromised == true || !ShelfPromiseDirectory.contains(key),
+        access?.isPromised == true || !ShelfLink.referencesPromise(key),
         FileManager.default.isReadableFile(atPath: key.path) else {
         result.unavailable += 1
         continue
@@ -435,7 +496,8 @@ struct Shelf {
   }
   enum Replacement { case updated, conflict, unavailable }
   mutating func replace(_ old: URL, with url: URL) -> Replacement {
-    guard let index = urls.firstIndex(of: old), url.isFileURL, !ShelfScratch.isTemporary(url), !ShelfPromiseDirectory.contains(url) else { return .unavailable }
+    guard let index = urls.firstIndex(of: old), url.isFileURL, !ShelfScratch.isTemporary(url),
+      !ShelfLink.referencesPromise(url) else { return .unavailable }
     let key = url.standardizedFileURL
     guard key == old || !urls.contains(key) else { return .conflict }
     let access: ShelfAccess?
@@ -600,6 +662,7 @@ struct Shelf {
   var shelfIntakeIssue: String?
   @ObservationIgnored var promiseID: UUID?
   let folderWatch = FolderWatch()
+  @ObservationIgnored var terminationPending = false
   @ObservationIgnored private(set) var shelfSelectionRevision = UUID()
   var deck = ShelfDeck() {
     didSet {
@@ -906,6 +969,7 @@ struct Shelf {
     return ShotFeedback()
   }()
   var shotTask: Task<Void, Never>?
+  var shotBatch: ShotBatch?
   var scrolling: LongCapture?
   @ObservationIgnored var whenReady: (() -> Void)?
   var preserveWorkspaceAppearance = false
@@ -926,7 +990,10 @@ struct Shelf {
   var editing: NSWindow? {
     didSet {
       barStrip.captureChanged(busy || editing != nil)
-      if editing == nil { finishShotPresentation() }
+      if editing == nil {
+        shotBatch?.editorClosed()
+        finishShotPresentation()
+      }
     }
   }
   let editorDelegate = EditorDelegate()
@@ -1158,7 +1225,7 @@ struct Shelf {
             tolerance: .milliseconds(active ? 2 : 30))
         } catch { return }
         guard !Task.isCancelled, let self, recording else { return }
-        if historyStorage.merging { continue }
+        if terminationPending || historyStorage.merging { continue }
         let current = board.changeCount
         // clearContents advances the generation before the owner publishes its items.
         // Only retry an empty generation, on existing poll ticks. Never retry a blocked
@@ -1253,6 +1320,8 @@ struct Shelf {
     ocrSyncTask?.cancel()
     pasteTask?.cancel()
     shotTask?.cancel()
+    shotBatch?.shutdown()
+    shotBatch = nil
     pins.shutdown()
     divider.shutdown()
     shortcut.stop()

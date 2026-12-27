@@ -20,14 +20,18 @@ enum ClipDrag {
   private static let order: [Tag] = [.fileURL, .png, .tiff, .rtf, .html, .URL, .color, .string]
 
   static func validate(_ clip: Clip, now: Date = Date(), checkAccess: Bool = true) throws(Failure) {
+    _ = try validatedParts(clip, now: now, checkAccess: checkAccess)
+  }
+
+  private static func validatedParts(_ clip: Clip, now: Date, checkAccess: Bool) throws(Failure) -> [Clip.Part] {
     guard !clip.expired(at: now) else { throw .expired }
-    guard !clip.parts.isEmpty else { throw .unsupported }
-    guard clip.parts.count <= 64 else { throw .limit }
+    guard let parts = clip.contentKey.resolved, !parts.isEmpty else { throw .unsupported }
+    guard parts.count <= 64 else { throw .limit }
 
     // Reject the entire group before probing any referenced files or creating writers.
     var remaining = 16 * 1024 * 1024
     guard (0...remaining).contains(clip.size) else { throw .limit }
-    for part in clip.parts {
+    for part in parts {
       guard Clip.safe(Array(part.keys)) else { throw .protected }
       guard !part.isEmpty, Clip.validColorPart(part) else { throw .unsupported }
       for (key, bytes) in part {
@@ -45,7 +49,7 @@ enum ClipDrag {
     }
 
     let files = ClipFiles(clip).entries
-    for (index, part) in clip.parts.enumerated() {
+    for (index, part) in parts.enumerated() {
       if let bytes = part[Tag.string.rawValue], String(data: bytes, encoding: .utf8) == nil {
         throw .unsupported
       }
@@ -76,12 +80,13 @@ enum ClipDrag {
         info.isRegularFile == true || info.isDirectory == true
       else { throw .inaccessible }
     }
+    return parts
   }
 
   @MainActor static func writers(for clip: Clip) -> [NSPasteboardItem] {
-    guard (try? validate(clip)) != nil else { return [] }
+    guard let parts = try? validatedParts(clip, now: Date(), checkAccess: true) else { return [] }
     var items: [NSPasteboardItem] = []
-    for part in clip.parts {
+    for part in parts {
       guard let item = Clip.writer(for: part, order: order) else { return [] }
       items.append(item)
     }

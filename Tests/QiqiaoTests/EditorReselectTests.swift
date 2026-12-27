@@ -54,9 +54,11 @@ import Testing
   try #require(requested == 1)
   // The original default button can still be registered until SwiftUI redraws.
   _ = try send(36)
+  _ = try send(36, flags: .maskAlternate)
   try #require(attempts == 0 && results.isEmpty)
   try await Task.sleep(for: .milliseconds(200))
   _ = try send(36)
+  _ = try send(36, flags: .maskAlternate)
   try #require(attempts == 0 && results.isEmpty)
   try #require(try await dispatchWhenReady(53))
   try await Task.sleep(for: .milliseconds(150))
@@ -64,6 +66,7 @@ import Testing
   try #require(try await dispatchWhenReady(36))
   for _ in 0..<80 where results.isEmpty { try await Task.sleep(for: .milliseconds(25)) }
   try #require(results == [.copied])
+  #expect(attempts == 1)
   let bytes = try #require(board.data(forType: .png))
   let saved = try #require(NSBitmapImageRep(data: bytes))
   #expect(saved.pixelsWide == 120 && saved.pixelsHigh == 64)

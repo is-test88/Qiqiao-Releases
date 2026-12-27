@@ -23,6 +23,7 @@ struct CycleRuleEditor: View {
   @State private var message = ""
   @State private var confirming = false
   @State private var applicationsOnly = true
+  @State private var expanded = false
 
   private var hint: String {
     switch mode {
@@ -60,6 +61,7 @@ struct CycleRuleEditor: View {
       rules = next
       // A rejected save must not clear the draft or report success.
       if rules.items.contains(where: { $0.id == rule.id }) {
+        if rules.items.count > WindowResults.summaryLimit { expanded = true }
         if mode == .title { phrase = "" }
         message = ""
       }
@@ -68,45 +70,46 @@ struct CycleRuleEditor: View {
     }
   }
 
-  @Environment(\.studio) private var studio
-
   var body: some View {
-    VStack(spacing: 7) {
+    VStack(spacing: 12) {
       HStack {
-        Label("所有切换组合的例外", systemImage: "slider.horizontal.3").font(.headline)
-        Spacer()
+        Button(action: close) { Label("返回", systemImage: "chevron.left") }
+          .buttonStyle(ClayButton())
+        Spacer(minLength: 12)
         if !damaged {
           ClaySegments(values: Mode.allCases, selection: $mode) { $0.rawValue }
-            .frame(width: 280)
-          Spacer()
+            .accessibilityElement(children: .contain).accessibilityLabel("例外类型")
+            .panelHint(hint)
         }
-        Button("完成", action: close).buttonStyle(ClayButton(primary: true))
       }
       if damaged {
         recovery
       } else {
-        HStack {
-          applicationMenu
-          if mode == .title && !AppEnvironment.sandboxed {
-            TextField("标题包含的文字", text: $phrase).textFieldStyle(.plain)
-              .accessibilityLabel("窗口标题包含的文字")
-              .onSubmit(add).padding(.horizontal, 10).frame(height: 28).bed(11)
-          } else {
-            Text(mode == .title ? "此版本只能按应用排除" : app?.bundle ?? "请选择运行中的应用")
-              .font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
-            Spacer(minLength: 0)
+        if mode == .title && AppEnvironment.sandboxed {
+          Text("当前仅支持按应用排除，已有的标题例外会保留。")
+            .foregroundStyle(Color.studioDetail).frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+        } else {
+          HStack(spacing: 12) {
+            applicationMenu
+            if mode == .title {
+              TextField("标题包含的文字", text: $phrase).textFieldStyle(.plain)
+                .accessibilityLabel("窗口标题包含的文字")
+                .onSubmit(add).padding(.horizontal, 10).frame(height: 28).bed(11)
+            }
+            Button("添加例外", action: add).buttonStyle(ClayButton(primary: true))
+              .fixedSize().disabled(!canAdd).panelHint(hint)
           }
-          Button("添加", action: add).buttonStyle(ClayButton()).disabled(!canAdd)
         }
-        entries.frame(height: studio ? nil : 78).frame(maxHeight: studio ? .infinity : nil, alignment: .top)
-        Text(message.isEmpty ? hint : message).font(.system(size: 12))
-          .lineLimit(1).truncationMode(.tail).help(message.isEmpty ? hint : message)
-          .frame(maxWidth: .infinity, alignment: .leading)
+        if !message.isEmpty {
+          Text(message).foregroundStyle(Color.clayWarning).frame(maxWidth: .infinity, alignment: .leading)
+        } else if mode == .title && applicationsOnly && !AppEnvironment.sandboxed {
+          Text("按应用切换时，标题例外暂不生效。").foregroundStyle(Color.studioDetail)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        entries.frame(maxHeight: .infinity, alignment: .top)
       }
     }
-    .padding(.horizontal, 12).padding(.vertical, studio ? 14 : 0)
-      .background(studio ? Color.studioPanel : .clear, in: RoundedRectangle(cornerRadius: 12))
-      .foregroundStyle(Color.ink)
+    .padding(16).workspaceSurface().padding(4).foregroundStyle(Color.ink)
     .onAppear {
       #if PREVIEW_FIXTURES
         if CommandLine.arguments.contains("--fixtures") {
@@ -154,31 +157,30 @@ struct CycleRuleEditor: View {
       let byName = Dictionary(grouping: running, by: \.name)
       ForEach(running, id: \.bundle) { choice in
         let text =
-          byName[choice.name]?.count == 1 ? choice.name : choice.name + " · " + choice.bundle
+          byName[choice.name]?.count == 1 ? choice.name : "\(choice.name)（\(choice.bundle)）"
         Button(text) {
           app = choice
           message = ""
         }
       }
     } label: {
-      Text(app?.name ?? (mode == .title ? "所有应用" : "选择应用"))
-        .lineLimit(1).truncationMode(.middle).frame(width: 130, alignment: .leading)
-    }.clayMenu().disabled(mode == .title && AppEnvironment.sandboxed)
+      Text(app?.name ?? (mode == .title ? "所有应用" : "选择运行中的应用"))
+        .lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
+    }.clayMenu().help(app?.bundle ?? hint)
   }
 
   @ViewBuilder private var entries: some View {
-    if rules.items.isEmpty {
-      Text("尚未添加规则").frame(maxWidth: .infinity).clayRow()
-    } else {
+    if !rules.items.isEmpty {
       ClayScroll {
         LazyVStack(spacing: 4) {
-          ForEach(rules.items, id: \.id) { rule in
+          let visible = WindowResults.visible(rules.items, expanded: expanded)
+          ForEach(visible, id: \.id) { rule in
             let name = rule.bundle.isEmpty ? "所有应用" : rule.name.isEmpty ? rule.bundle : rule.name
             let label =
-              rule.pause ? "前台暂停所有组合" : rule.title.isEmpty ? "排除应用" : "标题包含「" + rule.title + "」"
+              rule.pause ? "在前台时让出快捷键" : rule.title.isEmpty ? "排除应用" : "标题包含「" + rule.title + "」"
             HStack {
               Text(name).font(.headline).lineLimit(1).truncationMode(.middle)
-                .frame(maxWidth: 158, alignment: .leading).help(rule.bundle)
+                .help([name, rule.bundle].filter { !$0.isEmpty }.joined(separator: "\n"))
               Text(label).lineLimit(1).truncationMode(.middle).help(label)
               if !rule.title.isEmpty && applicationsOnly {
                 Text("按应用切换时无效").font(.caption).fixedSize()
@@ -190,7 +192,10 @@ struct CycleRuleEditor: View {
                 rules = next
                 message = ""
               }.buttonStyle(ClayButton()).accessibilityLabel("移除 " + name + " " + label).panelHint("移除 " + name + " " + label)
-            }.clayRow()
+            }.padding(.vertical, 4)
+          }
+          if visible.count < rules.items.count {
+            Button("显示更多") { expanded = true }.accessibilityLabel("显示全部切换例外")
           }
         }
       }
@@ -199,19 +204,19 @@ struct CycleRuleEditor: View {
 
   private var recovery: some View {
     VStack(spacing: 12) {
-      Text("无法读取切换规则，可能由更高版本创建。清空后，原有排除和让出快捷键的规则无法恢复。")
+      Text("无法读取切换例外。清空后，原有的排除和让出快捷键设置无法恢复。")
         .multilineTextAlignment(.center)
       if confirming {
         HStack {
-          Button("取消") { confirming = false }.buttonStyle(ClayButton())
-          Button("确认清空全部切换规则") {
+          Button("取消") { confirming = false }.buttonStyle(ClayButton(primary: true))
+          Button("清空全部切换例外", role: .destructive) {
             confirming = false
             reset()
-          }.buttonStyle(ClayButton(primary: true))
+          }.buttonStyle(ClayButton())
         }
       } else {
-        Button("清空切换规则…") { confirming = true }.buttonStyle(ClayButton())
+        Button("清空切换例外…") { confirming = true }.buttonStyle(ClayButton())
       }
-    }.frame(maxWidth: .infinity).clayRow().frame(height: 130)
+    }.frame(maxWidth: .infinity, minHeight: 130)
   }
 }

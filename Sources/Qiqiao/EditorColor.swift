@@ -34,19 +34,16 @@ struct EditorColor: Equatable {
         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
           | CGBitmapInfo.byteOrder32Big.rawValue)
     else { return nil }
-    let masks = marks.filter { $0.ink == .redact }
-
     // Clip the export drawing to one native pixel. Keep the original size for line
     // widths, text and mosaic tiles, regardless of the window's display scale.
     let size = CGSize(width: image.width, height: image.height)
     let x = min(size.width - 1, floor(point.x / viewport.width * size.width))
     let y = min(size.height - 1, floor(point.y / viewport.height * size.height))
     c.translateBy(x: -x, y: 1 + y - size.height)
-    c.draw(image, in: CGRect(origin: .zero, size: size))
+    Flatten.drawSource(image, in: c)
     c.translateBy(x: 0, y: size.height)
     c.scaleBy(x: 1, y: -1)
-    Mark.drawAnnotations(marks, in: c, size: size)
-    for mask in masks { mask.draw(c, size: size) }
+    Mark.drawAnnotations(marks, in: c, size: size, source: image)
 
     guard let bytes = c.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
     let alpha = Int(bytes[3])
@@ -74,18 +71,30 @@ struct EditorColor: Equatable {
 // can materialize a second full-size bitmap even for a narrow long-shot preview.
 struct EditorBackdrop: NSViewRepresentable {
   let image: CGImage
+  var scrollPreview: CGImage?
+  var original: EditorCrop?
   func makeNSView(context: Context) -> Surface { Surface() }
   func updateNSView(_ view: Surface, context: Context) {
-    guard view.image !== image else { return }
+    guard view.image !== image || view.scrollPreview !== scrollPreview ||
+      (scrollPreview != nil && view.original?.rect != original?.rect) else {
+      return
+    }
     view.image = image
+    view.scrollPreview = scrollPreview
+    view.original = scrollPreview == nil ? nil : original
     view.needsDisplay = true
   }
 
   final class Surface: NSView {
     var image: CGImage?
+    var scrollPreview: CGImage?
+    var original: EditorCrop?
     override func draw(_ dirtyRect: NSRect) {
       guard let image, let c = NSGraphicsContext.current?.cgContext else { return }
       c.interpolationQuality = .medium
+      if let scrollPreview, let original,
+        ScrollDocument.drawPreview(scrollPreview, size: original.bounds.size, crop: original.rect,
+                                   in: bounds, context: c) { return }
       c.draw(image, in: bounds)
     }
   }
@@ -97,6 +106,9 @@ struct EditorPointerSurface: NSViewRepresentable {
   let marks: [Mark]
   let live: Mark?
   let selected: Int?
+  var source: CGImage? = nil
+  var duplicating = false
+  var showHandles = true
 
   func makeNSView(context: Context) -> Surface { Surface() }
   func updateNSView(_ view: Surface, context: Context) {
@@ -105,8 +117,8 @@ struct EditorPointerSurface: NSViewRepresentable {
     view.needsDisplay = true
   }
 
-  // Reuse the pointer view for ink. Keep the full-resolution source out of
-  // this layer, and use the same top-left coordinates as the exported marks.
+  // The source is borrowed for perimeter samples only. Never rasterize a
+  // second full-size bitmap just to display the ink.
   final class Surface: NSView {
     var overlay: EditorPointerSurface?
     override func draw(_ dirtyRect: NSRect) {
@@ -121,16 +133,22 @@ struct EditorPointerSurface: NSViewRepresentable {
   }
 
   private func draw(_ c: CGContext, size: CGSize) {
+    guard original.width > 0, original.height > 0 else { return }
     c.scaleBy(x: size.width / original.width, y: size.height / original.height)
     var shown = marks
+    let selection = selected.flatMap { marks.indices.contains($0) ? $0 : nil }
     if let live {
-      if let selected { shown[selected] = live } else { shown.append(live) }
+      if let selection, !duplicating { shown[selection] = live } else { shown.append(live) }
     }
-    Mark.drawAnnotations(shown, in: c, size: original)
-    for mark in shown where mark.ink == .redact { mark.draw(c, size: original) }
-    if let selected {
+    Mark.drawAnnotations(shown, in: c, size: original, source: source)
+    if showHandles, let selection {
       let unit = original.width / size.width
-      let r = (live ?? marks[selected]).bounds(original).insetBy(
+      let active = live ?? marks[selection]
+      if let clip = active.contentClip {
+        guard !clip.isEmpty else { return }
+        c.clip(to: clip)
+      }
+      let r = active.bounds(original).insetBy(
         dx: -3 * unit, dy: -3 * unit)
       c.setLineWidth(unit * 1.5)
       c.setStrokeColor(CGColor(gray: 1, alpha: 1))
@@ -138,7 +156,7 @@ struct EditorPointerSurface: NSViewRepresentable {
       c.setStrokeColor(Pigment.blue.color)
       c.setLineDash(phase: 0, lengths: [5 * unit, 3 * unit])
       c.stroke(r)
-      shown[selected].drawHandles(c, size: original, unit: unit)
+      active.drawHandles(c, size: original, unit: unit)
     }
   }
 }

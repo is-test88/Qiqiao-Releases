@@ -57,6 +57,21 @@
     var id: Int { index }
   }
 
+  // Channel numbers are local to one mouse. Keep the reviewed pairing
+  // together so a refresh cannot retarget a pending switch.
+  struct LogiHostSwitch: Equatable {
+    let deviceID: LogiDevice.ID
+    let channel: LogiHostChannel
+
+    init?(_ channel: LogiHostChannel, on device: LogiDevice) {
+      guard device.supportedHIDPP, device.capabilities.contains(.changeHost),
+        device.awake, channel.paired, !channel.current, device.hostChannels.contains(channel)
+      else { return nil }
+      deviceID = device.id
+      self.channel = channel
+    }
+  }
+
   struct LogiHardwareSnapshot: Equatable, Sendable {
     var dpi: Int?
     var dpiMin: Int = 200
@@ -91,10 +106,6 @@
     var hardware: LogiHardwareSnapshot
     var hostChannels: [LogiHostChannel]
     var rateConnection: UInt8 { slotIndex == 0xFF ? 0 : 1 }
-    var firmwareNote: String {
-      supportedHIDPP ? "硬件选项以当前连接实际报告的能力为准。七巧滚轮手感仅作用于本机。"
-        : "此设备不支持 HID++ 硬件直控，仍可使用七巧通用滚轮增强与中键/侧键映射。"
-    }
   }
 
   enum LogiHIDError: Error, Equatable, LocalizedError {
@@ -110,21 +121,21 @@
     var errorDescription: String? {
       switch self {
       case .permissionDenied:
-        "需要「输入监控」权限才能读取和调节罗技鼠标硬件参数。"
+        "请允许「输入监控」以读取和调整鼠标设置。"
       case .conflictSoftware(let app):
-        "检测到「\(app)」正在接管鼠标设置，七巧已停止写入以避免争抢。如需由七巧直控，请先自行退出该软件。"
+        "「\(app)」正在控制鼠标，七巧已停止写入。请先退出该应用。"
       case .deviceAsleep:
-        "鼠标当前已休眠，请移动鼠标唤醒后点刷新重试。"
+        "鼠标已休眠。移动鼠标后点「刷新设备」。"
       case .deviceDisconnected:
         "鼠标已断开连接，请检查接收器、蓝牙或切回当前主机通道。"
       case .deviceIdentityChanged:
-        "检测到设备身份已变化，已取消本次写入以防误写到其他鼠标。"
+        "连接的鼠标已变化。操作已取消，请重新选择。"
       case .unsupportedFeature:
-        "该型号鼠标不支持此硬件调节项。"
+        "此鼠标不支持这项设置。"
       case .readbackMismatch(let expected, let actual):
-        "硬件回读值与目标不一致（期望 \(expected)，实值 \(actual)），可重试。"
+        "未能设为 \(expected)，当前为 \(actual)。请重试。"
       case .transportFailure(let detail):
-        "与鼠标通信失败：\(detail)"
+        detail
       }
     }
   }
@@ -742,7 +753,7 @@
                 friendly = (String(bytes: nb, encoding: .utf8) ?? "")
                   .trimmingCharacters(in: .controlCharacters.union(.whitespaces))
               }
-              let label = friendly.isEmpty ? "通道 \(h + 1)" : "通道 \(h + 1) · \(friendly)"
+              let label = friendly.isEmpty ? "通道 \(h + 1)" : "通道 \(h + 1)（\(friendly)）"
               channels.append(LogiHostChannel(index: h + 1, name: label, paired: paired, current: h == currentHost))
             }
           } else if let chIdx = features[.changeHost],
@@ -877,14 +888,14 @@
           if extended {
             guard let current = session.request(deviceIndex:slot,featureIndex:dpiIdx,functionID:5),
                   let encoded = MouseProtocol.extendedWrite(dpi,current:current)
-            else { throw LogiHIDError.transportFailure("读取传感器参数失败") }
+            else { throw LogiHIDError.transportFailure("无法读取指针灵敏度，请刷新设备。") }
             params = encoded
           }
           guard let ack = session.request(deviceIndex:slot,featureIndex:dpiIdx,functionID:extended ? 6 : 3,params:params),
                 ack[4] == 0,
                 let read = session.request(deviceIndex:slot,featureIndex:dpiIdx,functionID:extended ? 5 : 2,params:[0]),
                 let actual = Self.parseCurrentDPI(from:read) else {
-            throw LogiHIDError.transportFailure("写入或回读 DPI 失败")
+            throw LogiHIDError.transportFailure("无法确认指针灵敏度，请刷新设备。")
           }
           return actual
         }
@@ -916,12 +927,12 @@
           guard let writeResp = session.request(deviceIndex: slot, featureIndex: ssIdx, functionID: setFn, params: payload),
             writeResp[2] != 0xFF
           else {
-            throw LogiHIDError.transportFailure("写入 SmartShift 未收到有效应答")
+            throw LogiHIDError.transportFailure("鼠标没有响应，请重试。")
           }
           guard let readResp = session.request(deviceIndex: slot, featureIndex: ssIdx, functionID: getFn),
             let actual = Self.parseSmartShift(from: readResp)
           else {
-            throw LogiHIDError.transportFailure("写入 SmartShift 后回读失败")
+            throw LogiHIDError.transportFailure("无法确认滚轮模式，请刷新设备。")
           }
           return actual
         }
@@ -948,7 +959,7 @@
             params: Self.encodeChangeHost(channelOneBased: channel)
           )
           if !sent {
-            throw LogiHIDError.transportFailure("发送 Easy-Switch 通道切换指令失败")
+            throw LogiHIDError.transportFailure("无法切换主机，请重试。")
           }
         }
       }
@@ -1080,14 +1091,8 @@
         if let switchedID = lastDisconnectedForHostSwitch, found.contains(where: { $0.id == switchedID }) {
           lastDisconnectedForHostSwitch = nil
           statusMessage = "鼠标已回到本机并重新识别"
-        } else if found.isEmpty {
-          statusMessage = needsPermission
-            ? "需要输入监控权限才能自动发现罗技鼠标"
-            : "未发现支持直控的罗技鼠标，通用滚轮与按键映射仍可使用"
-        } else if let conflict = conflictApp {
-          statusMessage = "已识别 \(found.count) 台设备；检测到「\(conflict)」运行中，写入已暂停以避免争抢"
         } else {
-          statusMessage = "已识别 \(found.count) 台设备"
+          statusMessage = ""
         }
       } catch let err as LogiHIDError {
         devices = []
@@ -1146,14 +1151,14 @@
           statusMessage = LogiHIDError.readbackMismatch(expected: "\(dpi) DPI", actual: "\(readback) DPI").localizedDescription
           return false
         }
-        statusMessage = "已写入并回读确认：\(readback) DPI（保存在鼠标硬件中）"
+        statusMessage = "指针灵敏度已设为 \(readback) DPI"
         return true
       } catch let err as LogiHIDError {
         if err == .permissionDenied { needsPermission = true }
         statusMessage = err.localizedDescription
         return false
       } catch {
-        statusMessage = "DPI 调节失败，已保留当前硬件实值"
+        statusMessage = "未能调整指针灵敏度，请刷新设备。"
         return false
       }
     }
@@ -1178,14 +1183,14 @@
           ).localizedDescription
           return false
         }
-        statusMessage = "已写入并回读确认：\(actualMode.rawValue)（灵敏度 \(actualSens)）"
+        statusMessage = "滚轮模式已设为\(actualMode.rawValue)"
         return true
       } catch let err as LogiHIDError {
         if err == .permissionDenied { needsPermission = true }
         statusMessage = err.localizedDescription
         return false
       } catch {
-        statusMessage = "SmartShift 调节失败，已保留当前硬件实值"
+        statusMessage = "未能切换滚轮模式，请刷新设备。"
         return false
       }
     }
@@ -1204,26 +1209,25 @@
         allOK = await applySmartShift(mode: baseMode, sensitivity: sens, to: deviceID) && allOK
       }
       if allOK {
-        statusMessage = "已恢复至调节前的硬件设置"
+        statusMessage = "已恢复之前的设置"
       }
       return allOK
     }
 
-    func switchHost(toChannel channel: Int, on deviceID: String) async -> Bool {
+    func switchHost(_ request: LogiHostSwitch) async -> Bool {
       guard !busy else { return false }
       busy = true
       defer { busy = false }
       do {
-        let (_, dev) = try ensureSafeWrite(for: deviceID)
-        guard let target = dev.hostChannels.first(where: { $0.index == channel && $0.paired }),
-          !target.current
+        let (_, dev) = try ensureSafeWrite(for: request.deviceID)
+        guard selectedDevice?.id == request.deviceID, LogiHostSwitch(request.channel, on: dev) == request
         else {
-          statusMessage = "请选择其他已配对的主机通道"
+          statusMessage = "鼠标或配对已变化，请重新选择主机。"
           return false
         }
-        try await transport.switchHost(channel: channel, on: dev)
-        lastDisconnectedForHostSwitch = deviceID
-        statusMessage = "已发送切换到通道 \(channel) 指令。如需返回本机，请按鼠标底部 Easy-Switch 按钮切回原通道。"
+        try await transport.switchHost(channel: request.channel.index, on: dev)
+        lastDisconnectedForHostSwitch = request.deviceID
+        statusMessage = "已请求切换到「\(request.channel.name)」。按鼠标底部的 Easy-Switch 键可切回。"
         return true
       } catch let err as LogiHIDError {
         if err == .permissionDenied { needsPermission = true }

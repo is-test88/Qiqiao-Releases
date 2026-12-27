@@ -31,7 +31,7 @@ struct WheelSaveEditor: View {
         Label("鼠标设置与应用规则", systemImage: "computermouse").font(.headline)
           .accessibilityAddTraits(.isHeader)
         Spacer()
-        Text("应用 \(count) · 设备 \(devices)").font(.system(size: 12)).monospacedDigit()
+        Text("\(count) 个应用，\(devices) 台设备").font(.system(size: 12)).monospacedDigit()
         Button("关闭", action: onClose).buttonStyle(ClayButton())
       }
       HStack(spacing: 12) {

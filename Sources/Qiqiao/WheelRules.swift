@@ -95,7 +95,7 @@ enum WheelFeedback: Equatable {
   var message: String {
     switch self {
     case .bypass(let reason):
-      return reason.rawValue + " · 使用系统滚动"
+      return reason.rawValue + "，使用系统滚动"
     case .routed(let origin, let reversed, let smoothed):
       let effect = switch (reversed, smoothed) {
       case (true, true): "反向并平滑"
@@ -103,7 +103,7 @@ enum WheelFeedback: Equatable {
       case (false, true): "仅平滑"
       case (false, false): "使用系统滚动"
       }
-      return origin.rawValue + " · " + effect
+      return origin.rawValue + "，" + effect
     }
   }
 }

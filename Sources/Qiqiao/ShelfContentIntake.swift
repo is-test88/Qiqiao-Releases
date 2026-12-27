@@ -5,6 +5,33 @@ private struct PromiseDelivery: Sendable {
   let task: Task<[[URL]], Error>
 }
 
+/// A local drag owns the exact ordered selection through the asynchronous
+/// intake. AppKit's .copy only means the destination accepted the request.
+@MainActor final class ShelfCaptureDrop {
+  let source: Shelf
+  var task: Task<Void, Never>?
+  var published = false
+  private(set) var withdrawn = false
+
+  init(_ source: Shelf) { self.source = source }
+
+  func finish(_ operation: NSDragOperation, report: @escaping ShelfDrag.Callback) {
+    guard let task else { report(false, []); return }
+    if operation != .copy {
+      withdrawn = true
+      task.cancel()
+    }
+    ShotFileHandoff.track { [self] in
+      await task.value
+      // Only a committed capture delivery gets an acknowledgement. Mixed
+      // internal transfers never consume original ordinary file references.
+      let result: NSDragOperation = source.urls.allSatisfy { source.accesses[$0]?.sealedShot != nil }
+        ? .copy : .generic
+      report(false, published ? result : [])
+    }
+  }
+}
+
 extension Model {
   var promiseDestination: String {
     guard let contentPage else { return "接收至新暂存架" }
@@ -54,6 +81,37 @@ extension Model {
     floatOnSuccess: Bool = false, feedback: (@MainActor (String) -> Void)? = nil
   ) -> Bool {
     captureShelf(board, to: target, activate: activate, dragging: true, floatOnSuccess: floatOnSuccess, feedback: feedback)
+  }
+
+  @discardableResult
+  func acceptShelfDrop(
+    _ sender: NSDraggingInfo, to target: ShelfTarget, activate: Bool,
+    feedback: (@MainActor (String) -> Void)? = nil
+  ) -> Bool {
+    do {
+      guard let drop = try ShelfDrag.Handle.claimCaptures(sender) else {
+        return acceptShelfDrop(sender.draggingPasteboard, to: target, activate: activate, feedback: feedback)
+      }
+      let page = try checkDestination(target)
+      let source = drop.source
+      let existing = Set(deck.pages.first(where: { $0.id == page })?.shelf.urls ?? [])
+      let inputs = try source.urls.map { url -> ShelfInput in
+        guard let access = source.accesses[url], let image = access.sealedShot else { return .file(url) }
+        guard !existing.contains(url) else { throw ShelfDeck.Failure.same }
+        guard image.url == url, access.owns(url), access.captureUnchanged else {
+          throw ShelfImages.Failure.sourceChanged
+        }
+        return .capture(image)
+      }
+      beginIntake(page: page, activate: activate, delivery: nil, grants: source.accesses,
+                  feedback: feedback, local: drop) { inputs }
+      drop.task = contentTask
+      return true
+    } catch {
+      contentFailure(error)
+      feedback?(note)
+      return false
+    }
   }
 
   private func captureShelf(
@@ -186,6 +244,7 @@ extension Model {
   private func beginIntake(
     page: UUID?, activate: Bool, delivery: PromiseDelivery?, grants: [URL: ShelfAccess]? = nil,
     floatOnSuccess: Bool = false, feedback: (@MainActor (String) -> Void)?,
+    local: ShelfCaptureDrop? = nil,
     decode: @escaping @Sendable () async throws -> [ShelfInput]
   ) {
     let retained = grants ?? deck.snapshot.accesses
@@ -227,6 +286,11 @@ extension Model {
           feedback?(note)
           return
         }
+        if let local {
+          guard local.source.accesses.values.allSatisfy(\.captureUnchanged),
+            incoming.accesses.values.allSatisfy(\.captureUnchanged)
+          else { throw ShelfImages.Failure.sourceChanged }
+        }
         let combined = deck.snapshot.accesses.merging(incoming.accesses) { current, _ in current }
         guard combined.values.reduce(0, { $0 + $1.contentBytes }) <= 64 * 1024 * 1024
         else {
@@ -244,6 +308,7 @@ extension Model {
         let destination = next.selected
         if !present { try next.select(deck.selected) }
         deck = next
+        local?.published = true
         if floatOnSuccess { floatShelf(destination) }
         if present {
           select(.shelf)
@@ -251,11 +316,17 @@ extension Model {
         }
         let saved = shelfStorage.enabled && shelfStorage.includesContent
         let temporary = incoming.accesses.values.contains { $0.isPromised }
-        let suffix = temporary ? " · 临时文件请在退出前导出" : (saved ? " · 内容随架保存" : " · 内容副本仅本次")
+        let suffix = temporary ? "，请在退出前导出临时文件" : (saved ? "，内容随架保存" : "，内容副本仅本次可用")
         say("已加入 \(added) 项" + suffix)
         feedback?(note)
       } catch {
-        guard !Task.isCancelled else { return }
+        if Task.isCancelled {
+          if local?.withdrawn == true, let self {
+            say("已取消接收，本批未加入暂存架")
+            feedback?(note)
+          }
+          return
+        }
         if delivery != nil {
           let reason = (error as? ShelfPromiseReader.Failure)?.errorDescription
             ?? (error as? ShelfDeck.Failure)?.rawValue
@@ -270,7 +341,9 @@ extension Model {
   }
 
   private func contentFailure(_ error: Error) {
-    if let reason = error as? ShelfIntakeError, reason != .unavailable {
+    if let reason = error as? ShelfImages.Failure, reason == .sourceChanged {
+      say("截图已变化，本批未加入，请重新拖入")
+    } else if let reason = error as? ShelfIntakeError, reason != .unavailable {
       if reason == .archive { reportShelfIssue(reason.rawValue) } else { say(reason.rawValue) }
     } else {
       say((error as? LocalizedError)?.errorDescription ?? "无法接收，请使用文件、文字、网页链接或静态图片")
@@ -293,6 +366,18 @@ extension Model {
         guard incoming.receive([url], retained: retained).unavailable == 0 else {
           throw ShelfIntakeError.unavailable
         }
+      case .capture(let input):
+        // Never share the mutable backing file or the cleanup lease between
+        // shelves. A failed later item drops every staged copy in this batch.
+        guard retained[input.url]?.sealedShot == input, let size = input.byteCount else {
+          throw ShelfImages.Failure.sourceChanged
+        }
+        guard size <= remaining else { throw ShelfPromiseReader.Failure.size }
+        let png = try input.verifiedData(maximumBytes: Int(remaining))
+        remaining -= Int64(png.count)
+        // Only a sealed screenshot from our own shelf can enter this case.
+        // It may be a long capture. Recheck all pixels before re-staging.
+        incoming.mergeSession(try await temporaryShot(png, isScroll: true))
       case .promise(let i):
         guard let directory, files.indices.contains(i), !files[i].isEmpty, used.insert(i).inserted
         else { throw ShelfIntakeError.unavailable }

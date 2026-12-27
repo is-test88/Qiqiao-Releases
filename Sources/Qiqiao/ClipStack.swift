@@ -36,11 +36,11 @@ extension PickerSession {
 }
 
 struct QueueNumber: View {
+  static let columnWidth: CGFloat = 28
   let position: Int
   var body: some View {
-    Text(String(position + 1)).font(.system(size: 12, weight: .bold)).monospacedDigit()
-      .foregroundStyle(.white).padding(.horizontal, 5).frame(minWidth: 22, minHeight: 22)
-      .background(Color.studioAccent, in: Capsule())
+    Text(String(position + 1)).font(.system(size: 12, weight: .semibold)).monospacedDigit()
+      .foregroundStyle(Color.studioAccent).lineLimit(1).minimumScaleFactor(0.75).frame(width: Self.columnWidth)
       .accessibilityLabel("队列第 \(position + 1) 条")
   }
 }
@@ -53,7 +53,8 @@ struct QueueStartButton: View {
       if queue.revision == session.model.queue.revision { session.startQueue() }
     } label: {
       HStack(spacing: 5) {
-        Text(queue.ids.isEmpty ? "开始连续粘贴" : "开始连续粘贴 · \(queue.ids.count) 条")
+        Text("开始连续粘贴")
+        if !queue.ids.isEmpty { Text("\(queue.ids.count) 条").monospacedDigit() }
         Image(systemName: "return").font(.caption)
       }.frame(minWidth: 144)
     }.buttonStyle(PanelAction(primary: true)).disabled(queue.ids.isEmpty).fixedSize()
@@ -80,6 +81,7 @@ struct PickerQueue: View {
           Label("返回历史", systemImage: "chevron.left")
         }.buttonStyle(.plain)
         Spacer(minLength: 0)
+        if !queue.ids.isEmpty { PasteQueueMenu(session: session) }
         Button {
           if !model.recording { model.setRecording(true) }
           model.collectingCopies = model.recording && !model.collectingCopies
@@ -88,11 +90,10 @@ struct PickerQueue: View {
             systemImage: model.collectingCopies ? "pause.circle.fill" : "plus.circle")
         }.buttonStyle(.plain).labelStyle(.iconOnly).frame(width: 24, height: 24)
           .panelHint(model.collectingCopies ? "暂停收集新复制的内容" : "新复制的内容会自动加入队列")
-        if !queue.ids.isEmpty { PasteQueueMenu(session: session) }
         Menu {
           Button("按原格式开始粘贴") { session.startQueue(format: .original) }
             .disabled(queue.ids.isEmpty)
-          Button("撤销出队") { model.queue.undo() }.disabled(queue.completed.isEmpty)
+          Button("将上一条放回队列") { model.queue.undo() }.disabled(queue.completed.isEmpty)
           Button("清空队列，保留历史", role: .destructive) {
             model.queue = PasteQueue()
           }.disabled(queue.ids.isEmpty && queue.completed.isEmpty)
@@ -102,7 +103,7 @@ struct PickerQueue: View {
         .overlay { QueueStartButton(session: session) }
       HStack(spacing: 8) {
         if queue.ids.isEmpty {
-          Text("点选下方记录，拖动已选条目调整顺序").foregroundStyle(.secondary)
+          Text("点选下方记录，拖动已选记录调整顺序").foregroundStyle(.secondary)
           Spacer()
         } else {
           pending(queue)
@@ -185,7 +186,7 @@ struct RunningQueue: View {
           Text(done ? "连续粘贴" : progress.pauseReason ?? (progress.active ? "连续粘贴" : "手动确认"))
             .bold().lineLimit(1).minimumScaleFactor(0.85)
           Spacer()
-          Text(done ? "已完成" : "剩余 \(queue.ids.count) 条").foregroundStyle(.secondary).monospacedDigit()
+          if !done { Text("剩余 \(queue.ids.count) 条").foregroundStyle(.secondary).monospacedDigit() }
         }.overlay(QueueDragArea()).help("拖动移动队列")
         Button(action: session.close) { Image(systemName: "xmark").frame(width: 24, height: 24) }
           .accessibilityLabel("关闭连续粘贴")
@@ -243,9 +244,8 @@ struct RunningQueue: View {
       }
       Text(verbatim: text).lineLimit(1).truncationMode(.middle)
       Spacer(minLength: 0)
-      if current { Text("⌘V").font(.callout.bold()) }
+      Text("⌘V").font(.callout.bold()).opacity(current ? 1 : 0).accessibilityHidden(!current)
     }.padding(.horizontal, 7).frame(height: 34)
-      .fontWeight(current ? .semibold : .regular)
       .foregroundStyle(current ? Color.studioAccent : pasted ? Color(nsColor: .secondaryLabelColor) : Color.primary)
       .background(current ? Color.studioAccent.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 8))
       .frame(height: 38)

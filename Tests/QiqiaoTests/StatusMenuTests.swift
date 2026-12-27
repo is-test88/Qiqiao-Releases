@@ -53,13 +53,13 @@ import Testing
   let end = try #require(model.power.end)
   #expect(abs(end.timeIntervalSinceNow - 900) < 3)
   #expect(live.items.allSatisfy { $0.submenu == nil })
-  #expect(live.items.first?.title.hasPrefix("停止保持唤醒 · 至 ") == true)
+  #expect(live.items.first?.title.hasPrefix("停止保持唤醒（至 ") == true)
   let stop = try #require(host.statusMenu().items.first(where: { $0.identifier?.rawValue == "停止保持唤醒" }))
   try #require(model.power.start(minutes: 2, display: false))
   let replacement = model.power.sessionID
   let times = try #require(menu.items.compactMap { $0.view as? WakeMenuTimes }.first)
   let buttons = times.subviews.compactMap { $0 as? NSButton }
-  #expect(buttons.map(\.tag) == WakeMenuTimes.options)
+  #expect(buttons.map(\.tag) == Power.presetMinutes)
   try #require(buttons.first).performClick(nil)
   try #require(buttons.last).performClick(nil)
   start.performClick(nil)
@@ -140,7 +140,7 @@ import Testing
   }
 }
 
-@MainActor @Test func wakeLandscapeStopsOnlyTheDisplayedSession() throws {
+@MainActor @Test func wakeStopButtonOnlyStopsTheDisplayedSession() throws {
   _ = NSApplication.shared
   let model = Model()
   model.power.protect = false
@@ -154,7 +154,11 @@ import Testing
     grid.layoutSubtreeIfNeeded()
     let buttons = grid.subviews.compactMap { $0 as? NSButton }
     guard let stop = buttons.first(where: { $0.title == "停止唤醒" }) else { return nil }
-    #expect(stop.frame.height == 100 && stop.frame.width == 62)
+    // Only the stop target acts on a click. The deadline above it is read-only.
+    #expect(grid.bounds.contains(stop.frame))
+    #expect(stop.frame.width >= 44 && stop.frame.height >= 28)
+    #expect(grid.hitTest(NSPoint(x: stop.frame.midX, y: stop.frame.midY)) === stop)
+    #expect(grid.hitTest(NSPoint(x: stop.frame.midX, y: grid.bounds.height * 0.75)) !== stop)
     #expect(buttons.allSatisfy { $0 === stop || !stop.frame.intersects($0.frame) })
     return stop
   }

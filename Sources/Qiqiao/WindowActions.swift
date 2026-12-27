@@ -1,5 +1,30 @@
 import SwiftUI
 
+// Use the same state and order in the switcher, the window list, and VoiceOver.
+enum WindowMarker: String {
+  case hidden = "已隐藏"
+  case minimized = "已最小化"
+  case fullScreen = "全屏"
+
+  var symbol: String {
+    switch self {
+    case .hidden: "eye.slash.fill"
+    case .minimized: "minus.circle.fill"
+    case .fullScreen: "arrow.up.left.and.arrow.down.right"
+    }
+  }
+}
+
+extension Target {
+  var windowMarkers: [WindowMarker] {
+    var states: [WindowMarker] = []
+    if hidden { states.append(.hidden) }
+    if minimized { states.append(.minimized) }
+    if !appOnly && fullScreen == true { states.append(.fullScreen) }
+    return states
+  }
+}
+
 enum WindowAction: String, Sendable {
   case minimize = "最小化"
   case restore = "恢复窗口"
@@ -125,7 +150,7 @@ struct WindowMenu: View {
   }
 
   private var identifier: String {
-    row.bundle.isEmpty ? "PID \(row.pid)" : "\(row.bundle) · PID \(row.pid)"
+    row.bundle.isEmpty ? "进程 \(row.pid)" : "\(row.bundle)，进程 \(row.pid)"
   }
 
   private var canClose: Bool {
@@ -146,8 +171,8 @@ struct WindowMenu: View {
     switch action {
     case .close:
       guard canClose else { return }
-      alert.messageText = "仅关闭「\(row.detail)」窗口？"
-      alert.informativeText = "所属应用 · \(appName)（\(identifier)）\n请先保存更改。七巧只请求关闭此窗口。"
+      alert.messageText = "关闭「\(row.detail)」窗口？"
+      alert.informativeText = "\(appName)（\(identifier)）\n七巧只请求关闭此窗口，请先保存更改。"
     case .quit:
       guard ApplicationQuit.allowed(row) else {
         model.say("应用已变化或正在退出，请刷新")
@@ -155,7 +180,7 @@ struct WindowMenu: View {
       }
       alert.messageText = "退出应用「\(appName)」？"
       alert.informativeText =
-        "应用标识 · \(identifier)\n退出会影响此应用的全部窗口。请先保存所有更改，避免丢失内容。七巧仅请求正常退出，不会强制退出。"
+        "\(identifier)\n退出会关闭此应用的全部窗口，请先保存更改。七巧只请求正常退出。"
     default: return
     }
     alert.addButton(withTitle: "取消").keyEquivalent = "\r"
@@ -182,13 +207,6 @@ struct WindowMenu: View {
   var body: some View {
     Menu {
       if !row.appOnly {
-        if model.catalog.trusted {
-          Button("查看标签页…") {
-            let catalog = model.catalog
-            guard !catalog.isBar, catalog.rows.contains(where: { $0.id == row.id }) else { return }
-            catalog.tabs.show(row, desktop: catalog.desktop)
-          }.accessibilityHint("按组查找此窗口公开的标签页")
-        }
         Button(row.minimized ? "恢复窗口" : "最小化") { act(row.minimized ? .restore : .minimize) }
         Button(fullScreenTitle) { act(.fullScreen) }
         if canClose {
@@ -212,7 +230,7 @@ struct WindowMenu: View {
       if ApplicationQuit.allowed(row) {
         Divider()
         if ApplicationQuit.manualOnly(sandboxed: AppEnvironment.sandboxed) {
-          Button("切到应用，确认后自行按 ⌘Q") {
+          Button("切到应用，自行按 ⌘Q 退出") {
             guard ApplicationQuit.allowed(row) else {
               model.say("应用已变化，请刷新")
               return
@@ -227,7 +245,7 @@ struct WindowMenu: View {
     } label: {
       Image(systemName: "ellipsis")
     }.clayMenu().fixedSize()
-      .panelHint(row.appOnly ? "应用操作 · " + appName : "窗口与应用操作 · " + appName)
+      .panelHint(appName + (row.appOnly ? "的应用操作" : "的窗口与应用操作"))
       .accessibilityLabel(row.appOnly ? appName + "的应用操作" : appName + "，" + row.detail + "的窗口与应用操作")
       .accessibilityHint(!row.appOnly && !canClose ? "无窗口标题，无法核对目标，关闭窗口不可用" : identifier)
   }
@@ -243,11 +261,12 @@ extension Catalog {
 
 struct WindowFilterMenu: View {
   @Bindable var catalog: Catalog
+  let bindings: [CycleBinding]
 
   private var title: String {
     let filter = catalog.filters
     let active = filter.restrictionCount
-    if active > 1 { return "已筛选 · \(active)" }
+    if active > 1 { return "已选 \(active) 项筛选条件" }
     if filter.desktopScope != .all { return filter.desktopScope.label }
     if filter.pid != nil { return "同一应用" }
     if filter.screenOnly { return filter.display.rawValue }
@@ -258,7 +277,7 @@ struct WindowFilterMenu: View {
 
   var body: some View {
     Menu(title) {
-      Menu("屏幕位置 · " + catalog.filters.desktopScope.label) {
+      Menu("屏幕位置") {
         Picker("屏幕位置", selection: Binding(
           get: { catalog.filters.desktopScope },
           set: { scope in
@@ -269,8 +288,8 @@ struct WindowFilterMenu: View {
         ) {
           ForEach(DesktopScope.allCases, id: \.self) { Text($0.label).tag($0) }
         }.pickerStyle(.inline)
-        Text("屏外也包括最小化或隐藏的窗口")
-        if !catalog.trusted { Text("应用有一个窗口在屏就算在屏。「仅屏外」和「位置未知」会查找所有屏幕。") }
+        Text("屏外包括最小化或隐藏的窗口")
+        if !catalog.trusted { Text("按屏幕筛选时只计可见窗口。选择「仅屏外」或「位置未知」会查找所有屏幕。") }
       }
       Picker(
         "屏幕",
@@ -297,8 +316,8 @@ struct WindowFilterMenu: View {
         let apps = WindowFilter.applications(in: catalog.rows)
         let byName = Dictionary(grouping: apps, by: \.name)
         ForEach(apps) { app in
-          let identifier = app.bundle.isEmpty ? "PID \(app.pid)" : app.bundle
-          let name = byName[app.name]?.count == 1 ? app.name : "\(app.name) · \(identifier)"
+          let identifier = app.bundle.isEmpty ? "进程 \(app.pid)" : app.bundle
+          let name = byName[app.name]?.count == 1 ? app.name : "\(app.name)（\(identifier)）"
           Button {
             catalog.filters.restrict(to: app)
           } label: {
@@ -316,9 +335,11 @@ struct WindowFilterMenu: View {
         }
       }
       Toggle("按名称排列", isOn: $catalog.filters.alphabetical)
-      Button("显示全部") { catalog.clearWindowFilters() }
+      if catalog.filters.restrictionCount > 0 {
+        Button("清除筛选") { catalog.clearWindowFilters() }
+      }
       Divider()
-      CycleOrderMenu()
+      CycleOrderMenu(bindings: bindings)
     }.clayMenu().fixedSize().panelHint("仅筛选当前列表。要调整 ⌥ Tab，请打开切换设置。")
   }
 }

@@ -58,7 +58,30 @@ extension View {
   func workspaceSurface() -> some View {
     let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
     return background(Color.studioPanel, in: shape)
-      .overlay(shape.strokeBorder(Color.studioLine.opacity(0.72), lineWidth: 1)
-        .allowsHitTesting(false))
+  }
+}
+
+/// One toggle owns the entire row, including the gap between its label and switch.
+struct StudioToggleRow: View {
+  let title: String
+  let detail: String?
+  @Binding var isOn: Bool
+
+  init(_ title: String, _ detail: String? = nil, isOn: Binding<Bool>) {
+    self.title = title
+    self.detail = detail
+    self._isOn = isOn
+  }
+
+  var body: some View {
+    Toggle(isOn: $isOn) {
+      VStack(alignment: .leading, spacing: 3) {
+        Text(title).font(WorkspaceType.row)
+        if let detail {
+          Text(detail).font(WorkspaceType.detail).foregroundStyle(Color.studioDetail)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+      }
+    }.toggleStyle(ClaySwitch(fullWidth: true))
   }
 }

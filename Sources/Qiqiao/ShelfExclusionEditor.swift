@@ -34,33 +34,35 @@ struct ShelfExclusionEditor: View {
   var body: some View {
     VStack(spacing: 7) {
       HStack {
-        Label(clipboard ? "剪贴板不记录这些应用" : "忽略这些应用", systemImage: "minus.circle").font(.headline)
+        Text(feedback).font(WorkspaceType.detail).lineLimit(1)
         Spacer()
-        Text(feedback).font(.system(size: 12)).lineLimit(1)
-        Button("完成", action: finish).buttonStyle(ClayButton(primary: true))
+        if !confirming {
+          Button("完成", action: finish).buttonStyle(ClayButton(primary: true))
+        }
       }
       if exclusions.invalid {
         recovery
       } else {
         HStack {
           runningMenu
-          TextField("或输入应用标识，如 com.apple.finder", text: $draft)
-            .textFieldStyle(.plain).accessibilityLabel("应用标识 Bundle ID")
+          TextField("或输入应用标识", text: $draft)
+            .textFieldStyle(.plain).accessibilityLabel("应用标识").help("例如 com.apple.finder")
             .onSubmit { if !trimmed.isEmpty { add(trimmed, manual: true) } }
             .padding(.horizontal, 10).frame(height: 28).bed(11)
-          Button("添加") { add(trimmed, manual: true) }
+          Button("添加应用") { add(trimmed, manual: true) }
             .buttonStyle(ClayButton()).disabled(trimmed.isEmpty)
         }
-        entries.frame(height: studio ? nil : 80).frame(maxHeight: studio ? .infinity : nil, alignment: .top)
+        Text(
+          clipboard
+            ? "按前台应用判断来源。所列应用和来源未知的内容不会自动记录，已有历史保留。"
+            : "设置后，从所列应用拖动或无法判断来源时，暂存架不会自动出现。仍可手动拖入。"
+        ).font(WorkspaceType.detail).foregroundStyle(Color.studioDetail)
+          .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+        entries.frame(height: studio ? nil : 80)
       }
-      Text(
-        clipboard
-          ? "按前台应用推断来源，来源未知时不记录。仅影响新的自动记录，不删除已有历史。"
-          : "按下鼠标或开始拖动时，若已设列表，前台应用命中或未知就不唤出。仍可手动拖入。"
-      )
-      .font(.system(size: 12)).frame(maxWidth: .infinity, alignment: .leading)
     }.padding(.horizontal, 12).padding(.vertical, studio ? 14 : 0)
       .background(studio ? Color.studioPanel : .clear, in: RoundedRectangle(cornerRadius: 12))
+      .frame(maxHeight: studio ? .infinity : nil, alignment: .top)
       .foregroundStyle(Color.ink)
   }
 
@@ -85,9 +87,7 @@ struct ShelfExclusionEditor: View {
   }
 
   @ViewBuilder private var entries: some View {
-    if exclusions.identifiers.isEmpty {
-      Text("暂未忽略任何应用").frame(maxWidth: .infinity).clayRow()
-    } else {
+    if !exclusions.identifiers.isEmpty {
       ClayScroll {
         LazyVStack(spacing: 4) {
           ForEach(exclusions.identifiers, id: \.self) { id in
@@ -98,7 +98,7 @@ struct ShelfExclusionEditor: View {
                 exclusions.remove(id)
                 feedback = "已移除，更改立即生效"
               }.buttonStyle(ClayButton()).accessibilityLabel("移除 " + id).panelHint("移除 " + id)
-            }.clayRow()
+            }.padding(.vertical, 4)
           }
         }
       }
@@ -123,6 +123,6 @@ struct ShelfExclusionEditor: View {
       } else {
         Button("重置忽略列表…") { confirming = true }.buttonStyle(ClayButton())
       }
-    }.frame(maxWidth: .infinity).clayRow().frame(height: 115)
+    }.frame(maxWidth: .infinity).frame(height: 115)
   }
 }

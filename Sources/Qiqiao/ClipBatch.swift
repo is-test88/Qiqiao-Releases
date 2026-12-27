@@ -136,7 +136,7 @@ struct ClipBatch {
         parts = [[Tag.string.rawValue: text]]
         size = text.count
       }
-      return Clip(parts: parts, title: "合并复制 · \(count) 条", source: "七巧", size: size)
+      return Clip(parts: parts, title: "合并复制 \(count) 条", source: "七巧", size: size)
     }
 
     @discardableResult

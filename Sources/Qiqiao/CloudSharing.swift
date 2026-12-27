@@ -9,6 +9,14 @@
       let provider: CloudProvider
       var result: CloudReceipt
       var note = ""
+
+      // Newest first. Counting from the oldest keeps the label stable when
+      // another upload finishes, even for two requests within one second.
+      func title(in rows: [Row]) -> String {
+        let matches = rows.filter { $0.name == name && $0.provider == provider }
+        guard matches.count > 1, let index = matches.firstIndex(where: { $0.id == id }) else { return name }
+        return "\(name)（第 \(matches.count - index) 次）"
+      }
     }
     private var window: NSWindow?
     private var job: Task<Void, Never>?
@@ -50,7 +58,7 @@
       panel.isReleasedWhenClosed = false
       panel.hidesOnDeactivate = false
       panel.dismissAction = { [weak panel] in panel?.performClose(nil) }
-      panel.title = "暂存架 · 云分享"
+      panel.title = "暂存架云分享"
       panel.delegate = self
       panel.contentMinSize = NSSize(width: 500, height: 420)
       panel.contentView = NSHostingView(
@@ -77,7 +85,7 @@
         return
       }
       let row = Row(
-        name: batch.files[0].lastPathComponent, provider: request.service,
+        name: batch.names.title(batch.files[0]), provider: request.service,
         result: CloudReceipt(detail: "等待服务确认"))
       rows.insert(row, at: 0)
       progress = 0
@@ -135,13 +143,15 @@
     @State private var remove: CloudSharing.Row?
     @State private var forget = false
     @State private var copied = ""
+    @State private var showAll = false
     private var cloud: CloudSharing { model.cloudSharing }
 
     var body: some View {
       ScrollView {
         VStack(alignment: .leading, spacing: 12) {
           if let batch {
-            Text(batch.files[0].lastPathComponent).font(.headline).lineLimit(2)
+            Text(batch.names.title(batch.files[0])).font(.headline).lineLimit(2)
+              .help(batch.names.hint(batch.files[0]))
             VStack(alignment: .leading, spacing: 9) {
               Picker("服务", selection: Binding(get: { input.service }, set: { service in
                 if input.service != service { input = CloudRequest(service: service) }
@@ -159,7 +169,7 @@
                   Button("取消", role: .cancel) {}
                 } message: {
                   Text(
-                    batch.files[0].path + "\n" + input.access + "\n" + destination
+                    batch.names.hint(batch.files[0]) + "\n" + input.access + "\n" + destination
                       + "\n云端可能保留副本。撤销分享、清除记录或退出七巧后，将清除本机的撤销凭据。")
                 }
             }.disabled(cloud.busy)
@@ -170,24 +180,35 @@
               Button("停止等待") { cloud.cancel() }
             }
           }
-          Text(cloud.status).foregroundStyle(.secondary)
-          Divider()
-          HStack {
-            Text("本次运行的分享记录").font(.headline)
-            Spacer()
-            Button("清除本机记录…") { forget = true }.disabled(cloud.busy || cloud.rows.isEmpty)
-              .alert("清除后无法在这里撤销，云端内容仍会保留", isPresented: $forget) {
-                Button("清除", role: .destructive) {
-                  cloud.clear()
-                  copied = ""
-                }
-                Button("取消", role: .cancel) {}
-              }
+          if !cloud.status.isEmpty, cloud.rows.first?.note != cloud.status {
+            Text(cloud.status).foregroundStyle(.secondary)
           }
-          Text(copied.isEmpty ? "退出七巧后分享记录将清空。没有撤销按钮时，请到云端管理。" : copied).font(.caption)
-          ForEach(cloud.rows) { row in
+          if !cloud.rows.isEmpty {
+            Divider()
+            HStack {
+              Text("本次运行的分享记录").font(.headline)
+                .help("退出七巧后清空。没有撤销按钮时，请到云端管理。")
+              Spacer()
+              Button("清除本机记录…") { forget = true }.disabled(cloud.busy)
+                .alert("清除后无法在这里撤销，云端内容仍会保留", isPresented: $forget) {
+                  Button("清除记录", role: .destructive) {
+                    cloud.clear()
+                    copied = ""
+                    showAll = false
+                  }
+                  Button("取消", role: .cancel) {}
+                }
+            }
+            if !copied.isEmpty { Text(copied).font(.callout) }
+          }
+          ForEach(cloud.rows.prefix(showAll ? cloud.rows.count : 5)) { row in
+            let title = row.title(in: cloud.rows)
             VStack(alignment: .leading, spacing: 5) {
-              Text(row.time.formatted() + " · " + row.provider.rawValue + " · " + row.name).bold()
+              HStack {
+                Text(title).font(.headline).lineLimit(2).truncationMode(.middle)
+                Spacer()
+                Text(row.provider.rawValue).foregroundStyle(.secondary)
+              }.help(row.time.formatted(date: .abbreviated, time: .standard))
               Text(row.result.detail)
               if !row.note.isEmpty { Text(row.note) }
               HStack {
@@ -199,26 +220,28 @@
                       board.changeCount == version
                     {
                       model.markCopy(version: version)
-                      copied = "已复制 " + row.name + " 的链接"
+                      copied = "已复制 " + title + " 的链接"
                     } else {
                       copied = "剪贴板已变化，请检查链接或重新复制"
                     }
                   }
                 }
                 if row.result.undo != nil {
-                  Button("撤销…") { remove = row }.disabled(cloud.busy)
+                  Button("撤销分享…") { remove = row }.disabled(cloud.busy)
                 }
               }
             }
-            Divider()
+          }
+          if cloud.rows.count > 5 {
+            Button(showAll ? "收起" : "显示更多") { showAll.toggle() }
           }
         }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
       }.alert(item: $remove) { row in
         let delete = row.provider == .s3 || row.provider == .imgur
         return Alert(
           title: Text(delete ? "删除云端文件？" : "撤销分享并保留云端副本？"),
-          message: Text(row.provider.rawValue + " · " + row.name),
-          primaryButton: .destructive(Text("确认撤销")) { cloud.revoke(row.id) },
+          message: Text(row.title(in: cloud.rows) + "\n" + row.provider.rawValue),
+          primaryButton: .destructive(Text(delete ? "删除云端文件" : "撤销分享")) { cloud.revoke(row.id) },
           secondaryButton: .cancel())
       }
     }
@@ -226,7 +249,7 @@
     private var destination: String {
       if input.service == .next {
         return input.server
-          + (input.recipient.isEmpty && !input.password.isEmpty ? " · 使用链接密码" : "")
+          + (input.recipient.isEmpty && !input.password.isEmpty ? "（使用链接密码）" : "")
       }
       if input.service == .s3, let url = URL(string: input.server) {
         return (url.host ?? "") + url.path

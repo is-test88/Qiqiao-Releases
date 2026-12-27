@@ -13,7 +13,7 @@ enum ShotShadow {
     return (w, h)
   }
 
-  @concurrent static func render(_ image: CGImage) async throws -> CGImage {
+  @concurrent static func render(_ image: CGImage, rectangular: Bool = false) async throws -> CGImage {
     try Task.checkCancellation()
     let size = try canvas(width: image.width, height: image.height)
     let source = image.colorSpace
@@ -38,7 +38,14 @@ enum ShotShadow {
     context.setShadow(
       offset: CGSize(width: 0, height: -6), blur: 18,
       color: CGColor(gray: 0, alpha: 0.30))
-    context.draw(image, in: frame)
+    // An editable region may receive a mask later. Casting its shadow from the
+    // original alpha would reproduce hidden silhouettes outside the mask.
+    if rectangular {
+      context.setFillColor(gray: 0, alpha: 1)
+      context.fill(frame)
+    } else {
+      context.draw(image, in: frame)
+    }
     context.restoreGState()
     try Task.checkCancellation()
     // Keep the shadow outside the source rectangle. Source-over would

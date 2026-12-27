@@ -31,7 +31,7 @@ struct ClipReadScope: Sendable {
   }
 
   static func eligible(_ clip: Clip, now: Date = Date()) -> Bool {
-    guard clip.created.timeIntervalSinceReferenceDate.isFinite, !clip.expired(at: now),
+    guard clip.compactText == nil, clip.created.timeIntervalSinceReferenceDate.isFinite, !clip.expired(at: now),
       clip.parts.count == 1, clip.parts[0].count == 1,
       let bytes = clip.parts[0][NSPasteboard.PasteboardType.string.rawValue],
       (1...4096).contains(bytes.count), clip.size == bytes.count,

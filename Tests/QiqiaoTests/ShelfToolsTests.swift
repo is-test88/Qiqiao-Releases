@@ -73,11 +73,9 @@ func shelfCopyStopsAfterFirstCompletedItem(change: String) async throws {
   for file in files { try Data([1]).write(to: file) }
   let second = folder.appendingPathComponent("second")
   do {
-    _ = try await ShelfFiles.copy(files, to: folder) { source, output in
+    _ = try await ShelfFiles.copy(files, to: ShelfImageDestination(folder), progress: { completed in
+      guard completed == 1 else { return }
       let fm = FileManager.default
-      if change == "write", source == files[1] { throw CocoaError(.fileWriteOutOfSpace) }
-      try fm.copyItem(at: source, to: output)
-      guard source == files[0] else { return }
       switch change {
       case "source": try Data([9]).write(to: files[1], options: .atomic)
       case "directory":
@@ -86,7 +84,10 @@ func shelfCopyStopsAfterFirstCompletedItem(change: String) async throws {
       case "collision": try Data([8]).write(to: second)
       default: break
       }
-    }
+    }, write: { source, output in
+      if change == "write", source == files[1] { throw CocoaError(.fileWriteOutOfSpace) }
+      try FileManager.default.copyItem(at: source, to: output)
+    })
     Issue.record("中途变更后仍报告全部完成")
   } catch let error as ShelfFiles.Interrupted {
     #expect(error.completed == 1 && error.total == 3)
