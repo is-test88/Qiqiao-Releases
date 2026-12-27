@@ -7,6 +7,22 @@ import {join} from 'node:path'
 import {test} from 'node:test'
 import {fileURLToPath} from 'node:url'
 import {stageUpdates} from './stage-updates.mjs'
+import {verifyReadme, verifyWebsite} from './brand.mjs'
+
+test('a single feature cannot replace the approved homepage, share card or README', () => {
+  const page = readFileSync(new URL('index.html', import.meta.url), 'utf8')
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8')
+  const assets = readme.includes('(Assets/seven-tools.png)') ? 'Assets' : 'assets'
+  const cover = readFileSync(new URL('../' + assets + '/seven-tools.png', import.meta.url))
+  verifyWebsite(page, cover)
+  verifyReadme(readme)
+  assert.throws(() => verifyWebsite(page.replace(/<h1>.*?<\/h1>/, '<h1>连续截图</h1>'), cover), /首屏/)
+  assert.throws(() => verifyWebsite(page.replace('搜剪贴板、', ''), cover), /首屏/)
+  assert.throws(() => verifyWebsite(page.replace('og:title', 'other:title'), cover), /分享标题/)
+  assert.throws(() => verifyWebsite(page, Buffer.from('another cover')), /分享图/)
+  assert.throws(() => verifyReadme(readme.replace(/^# .+$/m, '# 连续截图')), /README 标题/)
+  assert.throws(() => verifyReadme(readme.replace('## 暂存架', '')), /七件工具/)
+})
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'qiqiao-site-'))
@@ -66,9 +82,13 @@ test('rendered download links and verification controls agree with the package i
     }
     // Keep each feature's own text as its accessible name. A repeated shortcut
     // hint on the anchors can mask every name in macOS accessibility clients.
-    const tabs = [...html.matchAll(/<a\b([^>]*\bdata-select="\d+"[^>]*)>([^<]+)<\/a>/g)]
-    assert.equal(new Set(tabs.map(([, , title]) => title.trim())).size, 7)
-    for (const [, attrs] of tabs) assert.doesNotMatch(attrs, /\b(?:title|aria-label)=/)
+    const tabs = [...html.matchAll(/<a\b([^>]*\bdata-select="\d+"[^>]*)>(.*?)<\/a>/gs)]
+    assert.deepEqual(tabs.map(([, , body]) => body.replace(/<[^>]*>/g, '').trim()),
+      ['截图取色', '暂存架', '窗口切换', '剪贴板', '菜单栏', '鼠标增强', '保持唤醒'])
+    for (const [, attrs, body] of tabs) {
+      assert.doesNotMatch(attrs, /\b(?:title|aria-label)=/)
+      if (body.includes('<svg')) assert.match(body, /<svg\b[^>]*aria-hidden="true"/)
+    }
   }
 })
 

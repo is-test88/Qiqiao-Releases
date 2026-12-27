@@ -4,15 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#0b0c11">
-<title>七巧的 Mac 菜单栏工具</title>
-<meta name="description" content="七巧是免费开源的 Mac 菜单栏工具。跨应用连续截图、滚动截长图、搜索剪贴板历史、按标题切换窗口、暂存文件，还能整理菜单栏、调整鼠标滚轮和保持 Mac 唤醒。">
+<title>七巧｜一个就够了。Mac 效率工具七合一</title>
+<meta name="description" content="七巧是免费开源的 Mac 菜单栏工具。滚动截长图、搜索剪贴板历史、按标题切换窗口、暂存文件，还能整理菜单栏、调整鼠标滚轮和保持 Mac 唤醒。">
 <meta property="og:type" content="website">
-<meta property="og:title" content="七巧的 Mac 菜单栏工具">
+<meta property="og:title" content="七巧｜一个就够了。Mac 效率工具七合一">
 <meta property="og:description" content="一个菜单栏图标，集截图取色、剪贴板历史、窗口切换、文件暂存、菜单栏整理、鼠标增强和保持唤醒于一身。免费开源。">
 <meta property="og:image" content="https://qiqiao-azx.pages.dev/assets/seven-tools.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="七巧的七款 Mac 工具">
+<meta property="og:image:alt" content="七巧 · Mac 效率工具七合一。一个就够了。">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="/assets/icon.png">
 <link rel="stylesheet" href="style.css">
@@ -21,62 +21,80 @@
 <body>
 <header class="site-header">
 <div class="header-inner">
-<a class="brand" href="#top"><img src="assets/icon.png" alt="">七巧</a>
-<nav aria-label="主导航"><a href="#features">功能</a><a href="#playground">试用</a><a href="#why">用法</a><a href="#install-help">安装</a><a href="#faq">常见问题</a></nav>
+<a class="brand" href="#top"><img src="assets/icon.png" alt="">七巧 <small>QIQIAO</small></a>
+<nav aria-label="主导航"><a href="#features">功能</a><a href="#playground">游乐场</a><a href="#why">对比</a><a href="#install-help">安装</a><a href="#faq">问答</a></nav>
 <div class="header-right">
-<button type="button" class="theme-toggle" data-theme-toggle aria-label="切换到浅色外观" title="切换到浅色外观"><span class="theme-icon" aria-hidden="true">☀</span><span class="theme-label">浅色</span></button>
-<a class="mini" href="#download">下载</a>
+<button type="button" class="theme-toggle" data-theme-toggle aria-label="切换晴白或夜幕外观" title="切换晴白 / 夜幕外观"><span class="theme-icon" aria-hidden="true">☀</span><span class="theme-label">晴白</span></button>
+<a class="mini" href="#download">下载 <span>↓</span></a>
 </div>
 </div>
 </header>
 <main id="top">
 <section class="hero">
 <div class="intro">
-<h1>Mac 菜单栏工具</h1>
-<p>跨应用连续截图，逐张标注或遮挡，再按顺序拼长图或导出 PDF。</p>
+<div class="version"><i></i> 七巧 <span>·</span> Mac 效率工具七合一</div>
+<h1><em>一个</em>就够了。</h1>
+<p>截长图、搜剪贴板、切窗口、暂存文件，<br>整理菜单栏、调鼠标滚轮、保持唤醒。</p>
+</div>
+<div class="sky">
+<div class="orbit"><i></i><i></i><i></i></div>
+<svg class="bird" data-formation="bird" viewBox="0 0 520 460" aria-label="七巧鸟，选择拼片查看对应工具">{{bird}}</svg>
+<div class="bird-preview" aria-hidden="true">
+<div class="bp-frame">{{birdpreviews}}</div>
+<div class="bp-body"><div class="bp-top"><strong class="bp-title">截图取色</strong><kbd class="bp-key">⌥ A</kbd></div><span class="bp-slogan">一框，一指。</span></div>
+</div>
+<div class="sky-bar">
+<div class="hint"><span aria-hidden="true">✦</span> <output>点亮一块拼图，探索一件工具</output></div>
+<button type="button" class="morph-btn" data-morph aria-label="切换七巧板阵型">↻ 换个阵型</button>
+</div>
 </div>
 <div class="cta">
 <div class="actions">
-<a href="{{domestic}}dmg" class="hot" data-dl="dmg">下载七巧</a>
-<a href="{{media}}Qiqiao-720p.mp4" class="play" data-play>观看短片</a>
+<a href="{{domestic}}dmg" class="hot" data-dl="dmg">下载七巧 <span>↓</span></a>
+<a href="{{media}}Qiqiao-720p.mp4" class="play" data-play><img class="play-thumb" src="assets/capture-poster.jpg" alt="" width="44" height="26"><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span><span>看短片</span> <small>00:48</small></a>
 </div>
-<div class="non-mac-tip" hidden><button type="button" data-copy-url>复制链接到 Mac 下载</button></div>
-<div class="cta-links"><span>免费开源</span><a href="#download">下载选项</a><a href="#install-help">安装指南</a></div>
+<div class="non-mac-tip" hidden><span>当前非 Mac？</span><button type="button" data-copy-url>复制官网链接发到 Mac</button></div>
+<div class="trust-strip" aria-label="产品承诺">
+<span>免费开源</span><i>·</i><span>本机识字</span><i>·</i><span>历史加密保存</span>
 </div>
-<div class="sky">
-<svg class="bird" viewBox="0 0 520 460" aria-label="七巧鸟，选择拼片查看对应工具">{{bird}}</svg>
-<div class="bird-preview" aria-hidden="true">
-<div class="bp-frame">{{birdpreviews}}</div>
-<div class="bp-top"><strong class="bp-title"></strong><span class="bp-key"></span></div>
-</div>
-<div class="hint">点选拼片查看功能</div>
+<div class="cta-links"><small>v{{version}}</small><a href="#download">其他线路 ↓</a><a href="#install-help">首次安装图解 ↗</a></div>
 </div>
 </section>
 
 <section id="features">
 <div class="sectionhead">
-<h2>功能演示</h2>
-<a href="{{media}}Qiqiao.mp4" download>下载高清短片</a>
+<div class="head-with-bird">
+<svg class="mini-bird" viewBox="0 0 520 460" aria-label="七巧板当前模块指示">{{minibird}}</svg>
+<div><b>01 / 探索七巧</b><h2>从截图到发文件，少来回几趟。</h2></div>
 </div>
-<div class="selector" role="group" aria-label="选择工具" aria-description="用左右方向键切换工具">{{controls}}</div>
+<a href="{{media}}Qiqiao.mp4" download>下载高清短片 ↗</a>
+</div>
+<div class="selector" aria-label="选择工具">{{controls}}</div>
 <div class="panels">{{panels}}</div>
+<div class="stepper">
+<button type="button" data-step="-1" aria-label="上一件工具">←</button>
+<div class="step-dots">{{dots}}</div>
+<output aria-live="polite">01 / 07</output>
+<button type="button" data-step="1" aria-label="下一件工具">→</button>
+</div>
+<p class="kbd-tip">提示：可点击上方七巧板拼片，或直接按键盘 <kbd>←</kbd> <kbd>→</kbd> 浏览全部七件工具</p>
 </section>
 
 <section id="playground">
 <div class="sectionhead">
-<h2>在线试用</h2>
-<div class="pg-tabs" role="tablist" aria-label="试用工具">
-<button type="button" role="tab" aria-selected="true" id="demo-bar" aria-controls="try-bar" data-pg="bar">菜单栏</button>
-<button type="button" role="tab" aria-selected="false" id="demo-shelf" aria-controls="try-shelf" data-pg="shelf" tabindex="-1">暂存架</button>
-<button type="button" role="tab" aria-selected="false" id="demo-mouse" aria-controls="try-mouse" data-pg="mouse" tabindex="-1">鼠标增强</button>
+<div><b>02 / 桌面游乐场</b><h2>拖一拖，晃一晃，试试手感。</h2><p class="subhead">在网页里试用菜单栏收纳、暂存架和滚轮调节，无需安装。</p></div>
+<div class="pg-tabs" role="tablist" aria-label="互动体验项目">
+<button type="button" role="tab" aria-selected="true" data-pg="bar">① 拯救刘海栏</button>
+<button type="button" role="tab" aria-selected="false" data-pg="shelf">② 摇出暂存架</button>
+<button type="button" role="tab" aria-selected="false" data-pg="mouse">③ 游标试滚纸带</button>
 </div>
 </div>
 
 <div class="pg-stage">
-<div class="pg-pane" data-pg-pane="bar" role="tabpanel" id="try-bar" aria-labelledby="demo-bar">
+<div class="pg-pane" data-pg-pane="bar">
 <div class="pg-desc">
-<h3>整理菜单栏图标</h3>
-<button type="button" class="soft pg-action" data-bar-toggle>收起图标</button>
+<div><h3>把拥挤的刘海屏，整理成一片晴空。</h3><p>点一下橙色按钮，把杂乱图标收进七巧小鸟；再点按或悬停小鸟，看看通透的玻璃浮条。</p></div>
+<button type="button" class="hot pg-action" data-bar-toggle>让七巧收起来</button>
 </div>
 <div class="mac-screen" data-bar-state="messy">
 <div class="mac-bar">
@@ -89,13 +107,14 @@
 <span class="clutter-icon" title="翻译">译</span>
 <span class="clutter-icon" title="代理">⚡</span>
 <span class="clutter-icon" title="日历">16</span>
-<button type="button" class="mac-qiqiao" data-bar-peek aria-label="查看收起的图标" aria-controls="hidden-icons" aria-expanded="false" title="查看收起的图标"><img src="assets/icon.png" alt=""></button>
+<button type="button" class="mac-qiqiao" data-bar-peek aria-label="展开七巧菜单栏浮条"><img src="assets/icon.png" alt=""><em>6</em></button>
 <span class="sys-icon">Wi‑Fi</span>
 <span class="sys-icon">100%</span>
 <span class="sys-icon">21:20</span>
 </div>
 </div>
-<div class="glass-strip" id="hidden-icons" data-bar-strip hidden>
+<div class="glass-strip" data-bar-strip>
+<span class="strip-label">收起组 · 6</span>
 <span class="strip-item">☁ 云盘</span>
 <span class="strip-item">♫ 音乐</span>
 <span class="strip-item">● 录屏</span>
@@ -103,77 +122,112 @@
 <span class="strip-item">⚡ 代理</span>
 <span class="strip-item">16 日历</span>
 </div>
-<div class="mac-wall-note" data-bar-note aria-live="polite"></div>
+<div class="mac-wall-note" data-bar-note>当前状态：6 个第三方图标正挤在刘海旁</div>
 </div>
 </div>
 
-<div class="pg-pane" data-pg-pane="shelf" role="tabpanel" id="try-shelf" aria-labelledby="demo-shelf" hidden>
+<div class="pg-pane" data-pg-pane="shelf" hidden>
 <div class="pg-desc">
-<h3>点选文件，或拖动时轻晃指针</h3>
+<div><h3>拖起文件左右晃两下，半空悬出暂存架。</h3><p>在下方桌面按住任意文件拖着晃两下，暂存架会立刻弹出接住它们，再一次投进右侧邮件箱。</p></div>
 <div class="pg-btn-row">
-<button type="button" class="soft pg-action" data-shelf-summon>打开暂存架</button>
-<button type="button" class="soft pg-action" data-shelf-reset>重置演示</button>
+<button type="button" class="soft pg-action" data-shelf-summon>点击唤出暂存架</button>
+<button type="button" class="soft pg-action" data-shelf-reset>重置桌面</button>
 </div>
 </div>
 <div class="shelf-desk" data-shelf-desk>
 <div class="desk-files">
-<button type="button" class="desk-file" data-file="海报.png">海报.png</button>
-<button type="button" class="desk-file" data-file="路线图.pdf">路线图.pdf</button>
-<button type="button" class="desk-file" data-file="配色.txt">配色.txt</button>
+<div class="desk-file" data-file="海报.png" tabindex="0"><span class="file-glyph">🖼</span><strong>海报.png</strong><small>2.4 MB</small></div>
+<div class="desk-file" data-file="路线图.pdf" tabindex="0"><span class="file-glyph">📄</span><strong>路线图.pdf</strong><small>860 KB</small></div>
+<div class="desk-file" data-file="配色.txt" tabindex="0"><span class="file-glyph">🎨</span><strong>配色.txt</strong><small>#FF7616</small></div>
 </div>
 <div class="floating-tray" data-tray hidden>
-<div class="tray-head"><img src="assets/icon.png" alt=""><strong>暂存架</strong></div>
-<div class="tray-items" data-tray-items aria-live="polite"><span class="tray-empty">把文件拖到这里</span></div>
-<button type="button" class="soft tray-send" data-tray-send hidden>添加到邮件草稿</button>
+<div class="tray-head"><img src="assets/icon.png" alt=""><strong>七巧暂存架</strong><span data-tray-count>0 项</span></div>
+<div class="tray-items" data-tray-items><span class="tray-empty">把文件松手放这里</span></div>
+<button type="button" class="hot tray-send" data-tray-send hidden>一次拖进邮件 →</button>
 </div>
 <div class="mail-drop" data-mail-drop>
-<strong>邮件草稿</strong>
-<small data-mail-status aria-live="polite"></small>
+<span class="mail-icon">✉</span>
+<strong>邮件草稿箱</strong>
+<small data-mail-status>等待接收附件…</small>
 </div>
+<div class="desk-hint" data-shelf-hint>按住左侧文件拖着左右轻晃，或点右上角按钮直接体验</div>
 </div>
 </div>
 
-<div class="pg-pane" data-pg-pane="mouse" role="tabpanel" id="try-mouse" aria-labelledby="demo-mouse" hidden>
+<div class="pg-pane" data-pg-pane="mouse" hidden>
 <div class="pg-desc">
-<h3>滚动或拖动下方列表</h3>
+<div><h3>给外接鼠标，装上触控板般的丝滑阻尼。</h3><p>在下方「湖面 · 拂晓」游标纸带里滚动滚轮（或手指上下滑动），实时对比系统跳格与七巧插值。</p></div>
 <div class="mouse-controls">
 <div class="seg" role="group" aria-label="滚动模式">
-<button type="button" data-scroll-mode="step" aria-pressed="false">逐行</button>
-<button type="button" data-scroll-mode="smooth" aria-pressed="true">平滑</button>
+<button type="button" data-scroll-mode="step">系统跳格</button>
+<button type="button" data-scroll-mode="smooth" aria-pressed="true">七巧平滑</button>
 </div>
-<div class="seg" role="group" aria-label="平滑程度" data-feels>
-<button type="button" data-feel="soft" aria-pressed="false">轻柔</button>
+<div class="seg" role="group" aria-label="平滑档位">
+<button type="button" data-feel="soft">轻柔</button>
 <button type="button" data-feel="standard" aria-pressed="true">标准</button>
-<button type="button" data-feel="snappy" aria-pressed="false">跟手</button>
+<button type="button" data-feel="snappy">跟手</button>
 </div>
 <label class="rev-toggle"><input type="checkbox" data-scroll-reverse checked><span>滚轮反向</span></label>
 </div>
 </div>
-<div class="ruler-viewport" data-ruler tabindex="0" role="region" aria-label="滚动预览，按上下方向键也可滚动">
-<div class="ruler-indicator" aria-hidden="true"></div>
-<div class="ruler-track" data-ruler-track aria-hidden="true"></div>
+<div class="ruler-wrap">
+<div class="ruler-viewport" data-ruler tabindex="0" aria-label="鼠标滚动手感预览纸带，上下滚动体验">
+<div class="ruler-indicator" aria-hidden="true"><span>▸</span><span>◂</span></div>
+<div class="ruler-track" data-ruler-track></div>
+</div>
+<div class="ruler-meta">
+<strong data-ruler-readout>当前：七巧平滑（标准）· 滚轮已反向，触控板保持原样</strong>
+<small>在纸带内滚动鼠标滚轮，或拖动体验惯性余量</small>
+</div>
 </div>
 </div>
 </div>
 </section>
 
 <section id="why">
-<h2>常用操作</h2>
-<dl class="compare-grid">
-<div><dt>查找快捷键</dt><dd>在七巧主窗口按 ⌘K，输入 ⇧⌘V 查看用途。</dd></div>
-<div><dt>查找设置</dt><dd>在同一搜索框里输入「下载时不睡眠」或「滚轮反了」。</dd></div>
-<div><dt>取色</dt><dd>从「截图」打开取色工具，点选屏幕上的颜色。</dd></div>
-<div><dt>截取长页面</dt><dd>选择长截图后向上或向下滚动，七巧会自动拼接。</dd></div>
-</dl>
+<div class="sectionhead">
+<div><b>03 / 一次安装</b><h2>只装一个七巧，省下哪些麻烦？</h2></div>
+</div>
+<div class="compare-grid">
+<div class="compare-card compare-old">
+<div class="compare-tag">分开用几款工具时</div>
+<div class="mini-notch-demo messy-demo" aria-hidden="true">
+<span>☁</span><span>📋</span><span>✂</span><span>☕</span><span>📦</span><span>🖱</span><span>⧉</span>
+</div>
+<ul>
+<li><strong>图标太多</strong>，常用的那一个挤到了屏幕边上</li>
+<li><strong>快捷键撞车</strong>，得逐个打开设置找原因</li>
+<li><strong>忘了功能名</strong>，只记得想干什么</li>
+<li><strong>附件分散</strong>，写一封邮件得切好几个窗口</li>
+</ul>
+</div>
+<div class="compare-card compare-new">
+<div class="compare-tag">装好七巧后</div>
+<div class="mini-notch-demo clean-demo" aria-hidden="true">
+<img src="assets/icon.png" alt=""><span>一个入口，还能收起不常用的图标</span>
+</div>
+<ul>
+<li><strong>整理菜单栏</strong>，按住 ⌥ 点小鸟就能找回收起的图标</li>
+<li><strong>查快捷键</strong>，在七巧主窗口按 ⌘K，输入 ⇧⌘V 看用途</li>
+<li><strong>用自己的话搜</strong>，试试「下载时不睡眠」或「滚轮反了」</li>
+<li><strong>把文件放上暂存架</strong>，写完邮件，一次拖进正文</li>
+</ul>
+</div>
+</div>
+<div class="metrics-strip">
+<div><strong>7 → 1</strong><span>七件工具共用一个入口</span></div>
+<div><strong>Swift</strong><span>原生 Mac 应用</span></div>
+<div><strong>离线可用</strong><span>识字、取色和剪贴板搜索</span></div>
+<div><strong>MIT</strong><span>源代码开放，免费使用</span></div>
+</div>
 </section>
 
 <section id="download">
 <div class="pack"><img src="assets/icon.png" width="105" height="105" loading="lazy" alt="">
-<div><h2>下载七巧 {{version}}</h2><p>通用安装包适用于 Apple 芯片和 Intel 芯片的 Mac。已在 macOS 27 的 Apple 芯片 Mac 上测试。</p>
-<p>七巧使用固定自签名证书，尚未通过 Apple 公证。<a href="#install-help">查看安装指南</a></p></div></div>
-<div class="actions"><a class="soft" href="{{domestic}}dmg" data-dl="dmg">下载 DMG</a><a class="soft" href="{{domestic}}zip" data-dl="zip">下载 ZIP</a>{{line}}</div>
+<div><b>04 / 下载七巧</b><h2>下载七巧 {{version}}</h2><p>通用安装包，包含 Apple 芯片和 Intel 两种架构。已在 macOS 27 的 Apple 芯片 Mac 上测试。</p></div></div>
+<div class="actions"><a class="hot" href="{{domestic}}dmg" data-dl="dmg">下载 DMG ↓</a><a class="soft" href="{{domestic}}zip" data-dl="zip">下载 ZIP ↓</a></div>
 {{mirror}}
-<p class="fine"><a href="{{dir}}release.txt">查看构建 {{build}} 的更新说明</a></p>
+<p class="fine">正式版 {{version}} / 构建 {{build}}{{line}} <br><a href="{{dir}}release.txt">更新说明</a>　<a href="{{gitee}}">Gitee 仓库</a>　<a href="{{github}}">GitHub 仓库</a></p>
 <details><summary>核对 SHA-256 校验值</summary>
 <p>选择下载的文件格式，复制命令到「终端」运行，核对「下载」文件夹里的安装包是否完整。</p>
 <div class="sha-rows">
@@ -184,40 +238,59 @@
 </section>
 
 <section id="install-help">
-<h2>安装指南</h2>
+<b>05 / 第一次打开</b><h2>装好，菜单栏见。</h2>
 <div class="guide"><div>
-<h3>安装七巧</h3><p>更新前先退出旧版。打开 DMG 或解压 ZIP，把七巧拖到「应用程序」，再从那里打开。</p>
-<h3>系统提示无法验证开发者</h3><p>先点<strong>「完成」</strong>，不要移到废纸篓。</p>
-<p>确认来源可信并核对校验值后，在「系统设置」中打开「隐私与安全性」，找到「安全性」，点七巧旁的<strong>「仍要打开」</strong>，按提示认证。没看到按钮时，重新双击七巧并在一小时内查看。</p>
-<p>如果提示已损坏、会损坏电脑或检测到恶意软件，请停止安装。<a href="https://support.apple.com/zh-cn/102445">Apple 官方说明</a></p>
-<h3>按需开启权限</h3><p>使用暂存架无需授权。需要截图、识别文字或预览窗口时，开启屏幕录制。操作窗口或自动粘贴需要辅助功能权限。</p>
-<a class="soft" href="安装说明.pdf">查看安装图解</a></div>
+<h3>把七巧拖入「应用程序」</h3><p>打开 DMG，将左侧的七巧拖到右侧文件夹，再从「应用程序」打开。旧版用户请先退出七巧。</p>
+<h3>只看到「完成」和「移到废纸篓」？</h3><p>七巧为独立开源作品，采用固定自签名证书以保留跨版本系统权限，暂未经 Apple 公证。如系统提示无法验证，请先点<strong>「完成」</strong>，不要移到废纸篓。</p>
+<p>确认来源可信并核对校验值后，打开「系统设置」→「隐私与安全性」，向下找到「安全性」，点七巧旁的<strong>「仍要打开」</strong>，按提示认证。没看到按钮时，重新双击七巧并在一小时内查看。</p>
+<p>如果提示已损坏、会损坏电脑或检测到恶意软件，请停止安装。<a href="https://support.apple.com/zh-cn/102445">Apple 官方说明 ↗</a></p>
+<h3>先试试暂存架</h3><p>在欢迎页点「先试试暂存架」，拖入一份文件就能开始。需要截图或切换窗口时，再点「去设置」。辅助功能用于操作窗口和自动粘贴，屏幕录制用于截图、识别文字和预览窗口。找不到七巧时，把悬浮窗里的图标拖进列表。按系统提示退出并重新打开。</p>
+<a class="soft" href="安装说明.pdf">查看两页安装图解 ↗</a></div>
 <div class="shots">
-<a class="shot-frame" href="assets/installer.png" data-lightbox="将七巧拖入应用程序"><img loading="lazy" src="assets/installer.png" alt="将七巧拖入应用程序"></a>
-<a class="shot-frame" href="assets/first-use.png" data-lightbox="在欢迎页开启所需权限"><img loading="lazy" src="assets/first-use.png" alt="欢迎页的权限设置入口"></a>
+<a class="shot-frame" href="assets/installer.png" data-lightbox="第一步：将七巧拖入应用程序"><span class="shot-dots" aria-hidden="true"><i></i><i></i><i></i></span><img loading="lazy" src="assets/installer.png" alt="将七巧拖入应用程序"></a>
+<a class="shot-frame" href="assets/first-use.png" data-lightbox="第二步：先试试暂存架，按需开启权限"><span class="shot-dots" aria-hidden="true"><i></i><i></i><i></i></span><img loading="lazy" src="assets/first-use.png" alt="欢迎页提供「先试试暂存架」和两项权限的设置入口"></a>
 </div></div>
 </section>
 
-<section id="faq"><h2>常见问题</h2><div>
-<details id="feedback"><summary>怎样向开发者反馈问题？</summary><p>右键点菜单栏中的七巧图标，打开「七巧设置」，在「关于七巧」中点「填写反馈」。最多可贴入三张截图。请先遮挡敏感内容，运行环境默认附带，可取消勾选。</p><p>点「发送给开发者」后请保留回执编号。反馈和截图不会公开。</p></details>
-<details><summary>双击后没出现窗口怎么办？</summary><p>七巧常驻菜单栏。右键点七巧图标打开设置。若图标也没出现，请先检查其他窗口后面是否有系统确认框，或查看<a href="#install-help">安装指南</a>。</p></details>
-<details><summary>怎样重新打开权限引导？</summary><p>打开「七巧设置」，在「隐私与数据」中点「系统权限与数据保护」，选择「首次使用引导」。部分鼠标功能还需输入监控。窗口预览首次使用时，系统可能另行确认屏幕访问，仅在确认请求来自七巧并愿意授权时允许。</p></details>
+<section id="faq"><div><b>06 / 常见问题</b><h2>还有疑问？</h2></div><div>
+<details id="feedback"><summary>怎样向开发者反馈问题？</summary><p>右键点菜单栏小鸟，进入「七巧设置」→「关于七巧」→「填写反馈」。最多可贴入三张截图。请先遮挡敏感内容，运行环境默认附带，可取消勾选。</p><p>点「发送给开发者」后，文字和截图仅向开发者发送。请保留回执编号。旧版「查看反馈进度」链接已停用。</p></details>
+<details><summary>双击后，没有出现窗口？</summary><p>七巧常驻菜单栏。右键点小鸟打开设置。若图标也没出现，请先检查其他窗口后面是否有系统确认框，或查看<a href="#install-help">首次安装图解</a>。</p></details>
+<details><summary>怎样重新打开权限引导？</summary><p>进入「七巧设置」→「隐私与数据」→「系统权限与数据保护」→「首次使用引导」。部分鼠标功能还需输入监控。窗口预览首次使用时，系统可能另行确认屏幕访问，仅在确认请求来自七巧并愿意授权时允许。</p></details>
 <details><summary>剪贴板内容会上传吗？</summary><p>剪贴板历史和暂存架存档在本机加密保存。密钥与存档在同一目录，请勿分享数据目录。拖出内容可能生成未加密的临时副本。复制敏感信息时请先暂停记录。</p></details>
 <details><summary>菜单栏分组在所有系统上都一样吗？</summary><p>部分系统的原位收展依赖非公开 macOS 接口，系统更新可能影响效果。你也可以使用分组与浮条查找图标。</p></details>
-<details><summary>无法访问 GitHub，怎样更新？</summary><p>在「软件更新」中点「检查更新」。下载失败时，七巧会尝试另一条线路。</p></details>
-<details><summary>七巧开源吗？</summary><p>从<a href="#star">代码仓库</a>获取源码，按仓库说明构建。代码采用 <a href="LICENSE">MIT 许可</a>，标题字体适用 <a href="Store/QiqiaoTitle-OFL.txt">SIL OFL</a>。音乐、短片与宣传图片不包含在代码许可内。</p></details>
+<details><summary>无法访问 GitHub，怎样更新？</summary><p>进入「软件更新」→「检查更新」，会自动根据国内外网络选择合适的更新源。</p></details>
+<details><summary>七巧开源吗？</summary><p>可以在 <a href="{{gitee}}">Gitee</a> 或 <a href="{{github}}">GitHub</a> 获取源码，按仓库 README 构建。代码采用 <a href="LICENSE">MIT 许可</a>，标题字体适用 <a href="Store/QiqiaoTitle-OFL.txt">SIL OFL</a>。音乐、短片与宣传图片不包含在代码许可内。</p></details>
 </div></section>
 
+<section id="star" class="star-section">
+<div class="star-card" data-star-card>
+<div class="star-sky" aria-hidden="true">
+<span class="twinkle t1">✦</span><span class="twinkle t2">★</span><span class="twinkle t3">✦</span>
+<span class="twinkle t4">★</span><span class="twinkle t5">✦</span><span class="twinkle t6">★</span><span class="twinkle t7">✦</span>
+<div class="star-bird"><img src="assets/icon.png" alt="" width="64" height="64"></div>
+<div class="star-burst" aria-hidden="true"><i>★</i><i>✦</i><i>★</i><i>✦</i><i>★</i><i>✦</i><i>★</i></div>
+</div>
+<div class="star-copy">
+<b>★ OPEN SOURCE · 用代码做减法，靠星光走更远</b>
+<h2>给这只小鸟，<em>加一颗星。</em></h2>
+<p>也许七巧帮你找回过一句话，或是把一大堆附件一次拖进了邮件。如果用着顺手，欢迎在 GitHub 或 Gitee 给七巧一颗星。</p>
+<div class="star-actions">
+<a class="star-btn star-gh" href="{{github}}" target="_blank" rel="noopener noreferrer" data-star-link="github">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.23c0 4.52 2.87 8.35 6.84 9.7.5.1.68-.22.68-.49 0-.24-.01-.88-.01-1.73-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.49-1.11-1.49-.91-.64.07-.63.07-.63 1 .07 1.53 1.05 1.53 1.05.89 1.56 2.34 1.11 2.91.85.09-.66.35-1.11.63-1.37-2.22-.26-4.56-1.14-4.56-5.07 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.27 2.75 1.05a9.35 9.35 0 0 1 5 0c1.91-1.32 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.94-2.34 4.81-4.57 5.06.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.6.69.49A10.22 10.22 0 0 0 22 12.23C22 6.58 17.52 2 12 2Z"/></svg>
+<span>去 GitHub 点亮 Star</span><em class="star-glyph" aria-hidden="true">★</em>
+</a>
+<a class="star-btn star-gitee" href="{{gitee}}" target="_blank" rel="noopener noreferrer" data-star-link="gitee">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2Zm4.78 14.44a.75.75 0 0 1-.75.75H7.97a.75.75 0 0 1-.75-.75V11.2a4.43 4.43 0 0 1 4.43-4.42h4.38a.75.75 0 0 1 .75.75v1.34a.75.75 0 0 1-.75.75h-4.38c-.87 0-1.58.71-1.58 1.58v3.15h3.88c.41 0 .75-.34.75-.75v-.48h-2.5a.75.75 0 0 1-.75-.75v-1.15a.75.75 0 0 1 .75-.75h3.83c.41 0 .75.34.75.75v4.22Z"/></svg>
+<span>去 Gitee 点亮 Star</span><em class="star-glyph" aria-hidden="true">★</em>
+</a>
+</div>
+<p class="star-thanks" data-star-thanks aria-live="polite">打开任一仓库，点击页面上的 Star 即可。</p>
+</div>
+</div>
+</section>
 </main>
 
-<footer>
-<a class="brand" href="#top" aria-label="七巧主页"><img src="assets/icon.png" alt=""></a>
-<div id="star">
-<a href="{{github}}" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.23c0 4.52 2.87 8.35 6.84 9.7.5.1.68-.22.68-.49 0-.24-.01-.88-.01-1.73-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.49-1.11-1.49-.91-.64.07-.63.07-.63 1 .07 1.53 1.05 1.53 1.05.89 1.56 2.34 1.11 2.91.85.09-.66.35-1.11.63-1.37-2.22-.26-4.56-1.14-4.56-5.07 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.27 2.75 1.05a9.35 9.35 0 0 1 5 0c1.91-1.32 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.94-2.34 4.81-4.57 5.06.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.6.69.49A10.22 10.22 0 0 0 22 12.23C22 6.58 17.52 2 12 2Z"/></svg>GitHub</a>
-<a href="{{gitee}}" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2Zm4.78 14.44a.75.75 0 0 1-.75.75H7.97a.75.75 0 0 1-.75-.75V11.2a4.43 4.43 0 0 1 4.43-4.42h4.38a.75.75 0 0 1 .75.75v1.34a.75.75 0 0 1-.75.75h-4.38c-.87 0-1.58.71-1.58 1.58v3.15h3.88c.41 0 .75-.34.75-.75v-.48h-2.5a.75.75 0 0 1-.75-.75v-1.15a.75.75 0 0 1 .75-.75h3.83c.41 0 .75.34.75.75v4.22Z"/></svg>Gitee</a>
-</div>
-<a href="Store/Privacy.txt">隐私说明</a><a href="LICENSE">MIT 许可</a><a href="#feedback">问题反馈</a><a href="#top">回到顶部</a>
-</footer>
+<footer><a class="brand" href="#top"><img src="assets/icon.png" alt="">七巧</a><a href="{{github}}" target="_blank" rel="noopener noreferrer">GitHub ★</a><a href="{{gitee}}" target="_blank" rel="noopener noreferrer">Gitee ★</a><a href="Store/Privacy.txt">隐私说明</a><a href="LICENSE">MIT 许可</a><a href="#feedback">问题反馈</a><a href="#top">回到顶部 ↑</a></footer>
 
 <dialog class="video-dialog" aria-label="七巧音乐短片《别停》"><form method="dialog"><button aria-label="关闭短片">×</button></form><video controls playsinline preload="none" src="{{media}}Qiqiao-720p.mp4" data-backup="Qiqiao-720p.mp4"></video></dialog>
 
@@ -225,17 +298,19 @@
 
 <aside class="dl-drawer" aria-live="polite" hidden>
 <div class="dl-head">
-<strong>下载后安装七巧</strong>
+<strong>七巧 {{version}} · 下载完成后这样安装</strong>
 <button type="button" data-dl-close aria-label="关闭安装提示">×</button>
 </div>
 <ol class="dl-steps">
 <li><span data-open-package>打开 DMG</span>，把 <strong>七巧.app</strong> 拖进「应用程序」</li>
-<li>若提示无法验证，请先核对来源和校验值，再按安装指南操作。</li>
+<li>首次打开若提示无法验证，点<strong>「完成」</strong>→ 系统设置「隐私与安全性」→ 点<strong>「仍要打开」</strong></li>
+<li>在欢迎页点「先试试暂存架」，或从菜单栏打开七巧</li>
 </ol>
 <div class="dl-foot">
 <button type="button" class="copy-sha" data-format="dmg" data-copy-verify="Qiqiao-{{version}}-universal.dmg" data-sha="{{dmg}}">复制 DMG 校验命令</button>
 <button type="button" class="copy-sha" data-format="zip" data-copy-verify="Qiqiao-{{version}}-universal.zip" data-sha="{{zip}}" hidden>复制 ZIP 校验命令</button>
-<a href="#install-help" data-dl-close>安装指南</a>
+<a href="#install-help" data-dl-close>查看详细图解 ↗</a>
 </div>
+<div class="dl-star">喜欢七巧？去 <a href="{{github}}" target="_blank" rel="noopener noreferrer" data-star-link="github">GitHub</a> 或 <a href="{{gitee}}" target="_blank" rel="noopener noreferrer" data-star-link="gitee">Gitee</a> 送小鸟一颗 ★ Star</div>
 </aside>
 </body></html>

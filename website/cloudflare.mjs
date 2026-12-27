@@ -3,6 +3,7 @@ import {cpSync,readFileSync,writeFileSync,mkdirSync,readdirSync,statSync} from '
 import {join} from 'node:path'
 import {createPublicKey,verify} from 'node:crypto'
 import {stageUpdates} from './stage-updates.mjs'
+import {verifyWebsite} from './brand.mjs'
 import assert from 'node:assert/strict'
 const [www,feed,out,origin]=process.argv.slice(2)
 assert(/^https:\/\/[a-z0-9-]+\.pages\.dev$/.test(origin))
@@ -16,7 +17,9 @@ const key=createPublicKey({format:'der',type:'spki',key:Buffer.concat([
 assert(verify(null,bytes,key,Buffer.from(signature,'base64')),'Invalid update signature')
 const [release]=JSON.parse(bytes)
 assert.equal(release.html_url,origin+'/#download')
-const html=readFileSync(join(www,'index.html'),'utf8').replaceAll('https://qiqiao-azx.pages.dev',origin)
+const page=readFileSync(join(www,'index.html'),'utf8')
+verifyWebsite(page,readFileSync(join(www,'assets/seven-tools.png')))
+const html=page.replaceAll('https://qiqiao-azx.pages.dev',origin)
 mkdirSync(out)
 stageUpdates(join(www,'updates'),join(out,'updates'),release,html)
 mkdirSync(join(out,'Store'))

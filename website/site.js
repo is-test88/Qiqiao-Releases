@@ -7,7 +7,7 @@ const syncHeader=()=>{if(header)header.dataset.scrolled=window.scrollY>12?'true'
 syncHeader()
 window.addEventListener('scroll',syncHeader,{passive:true})
 
-/* Theme */
+/* 2. Dual Theme (夜幕 / 晴白) */
 const themeBtn=qs('[data-theme-toggle]')
 const themeMeta=qs('meta[name="theme-color"]')
 function applyTheme(theme){
@@ -16,10 +16,7 @@ function applyTheme(theme){
  if(themeMeta)themeMeta.content=light?'#faf7f2':'#0b0c11'
  if(themeBtn){
   themeBtn.querySelector('.theme-icon').textContent=light?'☾':'☀'
-  const name=light?'深色':'浅色'
-  themeBtn.querySelector('.theme-label').textContent=name
-  themeBtn.title='切换到'+name+'外观'
-  themeBtn.setAttribute('aria-label',themeBtn.title)
+  themeBtn.querySelector('.theme-label').textContent=light?'夜幕':'晴白'
  }
  try{localStorage.setItem('qiqiao-theme',light?'light':'dark')}catch{}
 }
@@ -33,12 +30,36 @@ if(themeBtn){
  })
 }
 
-/* Feature links and trial controls share one URL. Old #tool-n bookmarks still work. */
+/* 3. Living Tangram Bird: Hover Preview + 4-Formation Morph */
+const bird=qs('.bird')
+const preview=qs('.bird-preview')
+const hint=qs('.hint output')
+const initialHint=hint?hint.textContent:''
+const formations=[
+ ['bird','飞鸟'],
+ ['burst','散作七器'],
+ ['boat','扬帆'],
+ ['peak','山峰']
+]
+let formIdx=0
+const morphBtn=qs('[data-morph]')
+if(morphBtn&&bird){
+ morphBtn.addEventListener('click',()=>{
+  formIdx=(formIdx+1)%formations.length
+  const [key,label]=formations[formIdx]
+  bird.dataset.formation=key
+  morphBtn.textContent=formIdx===0?'↻ 换个阵型':'↻ '+label
+  if(hint)hint.textContent=formIdx===0?initialHint:'当前阵型：'+label+' · 点拼片探索工具'
+ })
+}
+
+/* 4. 7-Tool Demo Stage + Mini Bird + MP4 Controls + Keyboard */
 const panels=all('.panel')
 const tabs=all('[data-select]')
-const pgTabs=all('[data-pg]')
-const pgPanes=all('[data-pg-pane]')
+const miniParts=all('[data-mini-part]')
+const dots=all('[data-dot]')
 const area=qs('#features')
+const counter=qs('.stepper output')
 const reducedMotion=window.matchMedia('(prefers-reduced-motion: reduce)')
 let current=0
 
@@ -56,7 +77,7 @@ function playDemo(video){
  video.muted=true
  video.play().catch(()=>{
   const btn=video.closest('.panel')?.querySelector('[data-media-toggle]')
-  if(btn)btn.textContent='播放演示'
+  if(btn)btn.textContent='播放'
  })
 }
 
@@ -71,8 +92,8 @@ function mountMedia(panel){
  const replay=panel.querySelector('[data-media-replay]')
  if(!video.dataset.bound){
   video.dataset.bound='1'
-  video.addEventListener('play',()=>{if(toggle)toggle.textContent='暂停演示'})
-  video.addEventListener('pause',()=>{if(toggle)toggle.textContent='播放演示'})
+  video.addEventListener('play',()=>{if(toggle)toggle.textContent='暂停'})
+  video.addEventListener('pause',()=>{if(toggle)toggle.textContent='播放'})
   video.addEventListener('error',()=>{
    const img=document.createElement('img')
    img.width=800
@@ -110,6 +131,10 @@ function show(i){
  current=(i+panels.length)%panels.length
  panels.forEach((panel,n)=>{
   const active=n===current
+  for (const control of [miniParts[n], dots[n]]){
+   if(active)control.setAttribute('aria-current','true')
+   else control.removeAttribute('aria-current')
+  }
   const video=panel.querySelector('video')
   panel.hidden=!active
   if(active){
@@ -129,6 +154,7 @@ function show(i){
    }
   }
  })
+ if(counter)counter.textContent='0'+(current+1)+' / 07'
 }
 
 function select(i,scroll){
@@ -137,18 +163,26 @@ function select(i,scroll){
  if(scroll)area.scrollIntoView({block:'start'})
 }
 
-const preview=qs('.bird-preview')
-const bpImgs=all('[data-bp-img]')
-const bpTitle=qs('.bp-title')
-const bpKey=qs('.bp-key')
+/* Bird pieces hover preview + click */
+const bpImgs=preview?Array.from(preview.querySelectorAll('[data-bp-img]')):[]
+const bpTitle=preview?.querySelector('.bp-title')
+const bpKey=preview?.querySelector('.bp-key')
+const bpSlogan=preview?.querySelector('.bp-slogan')
 all('[data-part]').forEach((piece,i)=>{
  const enter=()=>{
-  bpImgs.forEach((img,idx)=>{img.dataset.active=String(idx===i)})
-  bpTitle.textContent=tabs[i].textContent
-  bpKey.textContent=piece.dataset.key
-  preview.dataset.visible='true'
+  if(hint)hint.textContent=(piece.dataset.title||tabs[i].textContent)+' · 点击探索 ↗'
+  if(preview&&bpImgs.length&&bpTitle&&bpKey&&bpSlogan){
+   bpImgs.forEach((img,idx)=>{img.dataset.active=String(idx===i)})
+   bpTitle.textContent=piece.dataset.title||''
+   bpKey.textContent=piece.dataset.key||''
+   bpSlogan.textContent=piece.dataset.slogan||''
+   preview.dataset.visible='true'
+  }
  }
- const leave=()=>{preview.dataset.visible='false'}
+ const leave=()=>{
+  if(hint)hint.textContent=formIdx===0?initialHint:'当前阵型：'+formations[formIdx][1]+' · 点拼片探索工具'
+  if(preview)preview.dataset.visible='false'
+ }
  piece.addEventListener('mouseenter',enter)
  piece.addEventListener('focus',enter)
  piece.addEventListener('mouseleave',leave)
@@ -183,6 +217,10 @@ function bindChoices(items,choose){
 }
 bindChoices(tabs,i=>select(i,false))
 
+bindChoices(miniParts,i=>select(i,false))
+bindChoices(dots,i=>select(i,false))
+all('[data-step]').forEach(b=>b.addEventListener('click',()=>select(current+Number(b.dataset.step),false)))
+
 /* Touch swipe on panels */
 let touchStart
 const stage=qs('.panels')
@@ -197,6 +235,9 @@ if(stage){
  },{passive:true})
 }
 
+/* 5. Desktop Playground Tabs */
+const pgTabs=all('[data-pg]')
+const pgPanes=all('[data-pg-pane]')
 function showTrial(id){
  const selected=pgTabs.find(tab=>tab.dataset.pg===id)??pgTabs[0]
  pgTabs.forEach(tab=>{
@@ -211,166 +252,175 @@ bindChoices(pgTabs,i=>{
  remember('playground',{demo,tool:current+1})
 })
 
-/* Menu bar trial */
+/* Playground 1: Notch Menu Bar Cleanup */
 const macScreen=qs('.mac-screen')
 const barToggle=qs('[data-bar-toggle]')
 const barPeek=qs('[data-bar-peek]')
 const barStrip=qs('[data-bar-strip]')
 const barNote=qs('[data-bar-note]')
-if(macScreen&&barToggle&&barStrip&&barPeek){
- const setBar=(clean,expanded)=>{
+if(macScreen&&barToggle&&barStrip){
+ const setBarClean=clean=>{
   macScreen.dataset.barState=clean?'clean':'messy'
-  barToggle.textContent=clean?'恢复图标':'收起图标'
-  barStrip.hidden=!expanded
-  barPeek.setAttribute('aria-expanded',String(expanded))
-  barPeek.title=expanded?'关闭浮条':'查看收起的图标'
-  barPeek.setAttribute('aria-label',barPeek.title)
-  barNote.textContent=clean&&!expanded?'点按七巧图标查看收起的图标':''
+  barToggle.textContent=clean?'恢复杂乱原样':'让七巧收起来'
+  if(!clean)barStrip.dataset.open='false'
+  if(barNote){
+   barNote.textContent=clean
+    ?'清爽了！6 个图标已收进小鸟，点击或悬停顶部小鸟可展开玻璃浮条'
+    :'当前状态：6 个第三方图标正挤在刘海旁'
+  }
  }
- barToggle.addEventListener('click',()=>setBar(macScreen.dataset.barState!=='clean',false))
- barPeek.addEventListener('click',()=>setBar(true,barStrip.hidden))
+ barToggle.addEventListener('click',()=>setBarClean(macScreen.dataset.barState!=='clean'))
+ if(barPeek){
+  barPeek.addEventListener('click',()=>{
+   if(macScreen.dataset.barState!=='clean')setBarClean(true)
+   const open=barStrip.dataset.open==='true'
+   barStrip.dataset.open=open?'false':'true'
+  })
+  barPeek.addEventListener('mouseenter',()=>{
+   if(macScreen.dataset.barState==='clean')barStrip.dataset.open='true'
+  })
+ }
 }
 
-/* Shelf trial. The sample files stay on the page. */
+/* Playground 2: Shake-to-Summon Floating Shelf */
 const desk=qs('[data-shelf-desk]')
 const tray=qs('[data-tray]')
 const trayItems=qs('[data-tray-items]')
+const trayCount=qs('[data-tray-count]')
 const traySend=qs('[data-tray-send]')
-const summon=qs('[data-shelf-summon]')
+const mailDrop=qs('[data-mail-drop]')
 const mailStatus=qs('[data-mail-status]')
+const shelfHint=qs('[data-shelf-hint]')
 const collected=new Set()
-const attached=new Set()
 
 function renderTray(){
- trayItems.replaceChildren()
- traySend.hidden=!collected.size
- if(!collected.size){
+ if(!trayItems||!trayCount||!traySend)return
+ trayCount.textContent=collected.size+' 项'
+ trayItems.innerHTML=''
+ if(collected.size===0){
   const empty=document.createElement('span')
   empty.className='tray-empty'
-  empty.textContent='把文件拖到这里'
+  empty.textContent='把文件松手放这里'
   trayItems.appendChild(empty)
- }
- for(const name of collected){
-  const row=document.createElement('span')
-  row.textContent=name
-  trayItems.appendChild(row)
+  traySend.hidden=true
+ }else{
+  for(const name of collected){
+   const chip=document.createElement('span')
+   chip.className='tray-chip'
+   chip.textContent=name
+   trayItems.appendChild(chip)
+  }
+  traySend.hidden=false
  }
 }
 
-function showTray(visible){
- tray.hidden=!visible
- summon.disabled=visible
+function summonTray(reason){
+ if(!tray)return
+ tray.hidden=false
+ if(shelfHint&&reason)shelfHint.textContent=reason
 }
 
 function collectFile(el){
  const name=el.dataset.file
- if(!name||el.disabled)return
- const focused=document.activeElement===el
+ if(!name||collected.has(name))return
  collected.add(name)
- el.disabled=true
- showTray(true)
+ el.dataset.collected='true'
+ summonTray('已稳稳接住「'+name+'」，可继续放入其他文件或一次拖进邮件')
  renderTray()
- if(focused)(all('.desk-file').find(f=>!f.disabled)??traySend).focus({preventScroll:true})
 }
 
 if(desk&&tray){
- const reset=qs('[data-shelf-reset]')
- summon.addEventListener('click',()=>{
-  showTray(true)
-  all('.desk-file').find(f=>!f.disabled)?.focus({preventScroll:true})
- })
- reset.addEventListener('click',()=>{
+ qs('[data-shelf-summon]')?.addEventListener('click',()=>summonTray('暂存架已就位！点选或拖入左侧文件即可暂存'))
+ qs('[data-shelf-reset]')?.addEventListener('click',()=>{
   collected.clear()
-  attached.clear()
-  all('.desk-file').forEach(f=>f.disabled=false)
-  showTray(false)
-  mailStatus.textContent=''
+  all('.desk-file').forEach(f=>delete f.dataset.collected)
+  tray.hidden=true
+  delete mailDrop?.dataset.sent
+  if(mailStatus)mailStatus.textContent='等待接收附件…'
+  if(shelfHint)shelfHint.textContent='按住左侧文件拖着左右轻晃，或点右上角按钮直接体验'
   renderTray()
  })
- traySend.addEventListener('click',()=>{
+ traySend?.addEventListener('click',()=>{
   if(!collected.size)return
-  for(const name of collected)attached.add(name)
+  const n=collected.size
   collected.clear()
   renderTray()
-  showTray(false)
-  mailStatus.textContent=Array.from(attached).join('、')
-  const next=all('.desk-file').find(f=>!f.disabled)
-  summon.disabled=!next
-  ;(next??reset).focus({preventScroll:true})
+  tray.hidden=true
+  if(mailDrop)mailDrop.dataset.sent='true'
+  if(mailStatus)mailStatus.textContent='✓ 已一次发出 '+n+' 份附件'
+  if(shelfHint)shelfHint.textContent='丝滑送达！点「重置桌面」可以再玩一次'
  })
 
  all('.desk-file').forEach(file=>{
-  // A pointer drag is often followed by a click. Only a click or a drop inside
-  // the highlighted target can add a file, never a cancellation or a missed drop.
-  let dragged=false
-  file.addEventListener('click',e=>{
-   if(!dragged||e.detail===0)collectFile(file)
+  file.addEventListener('click',()=>{
+   if(!tray.hidden)collectFile(file)
   })
   file.addEventListener('pointerdown',e=>{
-   if(!e.isPrimary||e.button!==0||file.disabled)return
-   dragged=false
+   if(file.dataset.collected==='true')return
+   e.preventDefault()
    file.setPointerCapture(e.pointerId)
+   file.dataset.dragging='true'
    const rect=desk.getBoundingClientRect()
    const ghost=document.createElement('div')
    ghost.className='drag-ghost'
    ghost.textContent=file.dataset.file
-   const inside=ev=>{
-    if(tray.hidden)return false
-    const tr=tray.getBoundingClientRect()
-    return ev.clientX>=tr.left&&ev.clientX<=tr.right&&ev.clientY>=tr.top&&ev.clientY<=tr.bottom
-   }
+   ghost.style.left=(e.clientX-rect.left)+'px'
+   ghost.style.top=(e.clientY-rect.top)+'px'
+   desk.appendChild(ghost)
+
    let lastX=e.clientX,dir=0,flips=0,moved=0,flipTime=Date.now()
    const onMove=ev=>{
-    if(ev.pointerId!==e.pointerId)return
-    if(!dragged){
-     if(Math.hypot(ev.clientX-e.clientX,ev.clientY-e.clientY)<5)return
-     dragged=true
-     file.dataset.dragging='true'
-     desk.appendChild(ghost)
-    }
-    ghost.style.left=(ev.clientX-rect.left)+'px'
-    ghost.style.top=(ev.clientY-rect.top)+'px'
+    const x=ev.clientX-rect.left
+    const y=ev.clientY-rect.top
+    ghost.style.left=x+'px'
+    ghost.style.top=y+'px'
     const dx=ev.clientX-lastX
     if(Math.abs(dx)>8){
-     const nextDir=Math.sign(dx)
+     const nextDir=dx>0?1:-1
      moved+=Math.abs(dx)
      if(dir!==0&&nextDir!==dir){
       const now=Date.now()
       flips=now-flipTime<800?flips+1:1
       flipTime=now
-      if(flips>=2&&moved>32&&tray.hidden)showTray(true)
+      if(flips>=2&&moved>32&&tray.hidden){
+       summonTray('✨ 晃出成功！松手把文件放进暂存架')
+      }
      }
      dir=nextDir
      lastX=ev.clientX
     }
-    tray.dataset.hot=String(inside(ev))
+    if(!tray.hidden){
+     const tr=tray.getBoundingClientRect()
+     const over=ev.clientX>=tr.left-18&&ev.clientX<=tr.right+18&&ev.clientY>=tr.top-18&&ev.clientY<=tr.bottom+18
+     tray.dataset.hot=over?'true':'false'
+    }
    }
-   const end=ev=>{
-    if(ev.pointerId!==e.pointerId)return
+   const onUp=ev=>{
     file.removeEventListener('pointermove',onMove)
-    file.removeEventListener('pointerup',end)
-    file.removeEventListener('pointercancel',end)
-    file.removeEventListener('lostpointercapture',end)
+    file.removeEventListener('pointerup',onUp)
+    file.removeEventListener('pointercancel',onUp)
     delete file.dataset.dragging
-    delete tray.dataset.hot
     ghost.remove()
-    if(ev.type!=='pointerup')dragged=true
-    else if(dragged&&inside(ev))collectFile(file)
+    if(!tray.hidden){
+     const tr=tray.getBoundingClientRect()
+     const over=ev.clientX>=tr.left-24&&ev.clientX<=tr.right+24&&ev.clientY>=tr.top-24&&ev.clientY<=tr.bottom+24
+     tray.dataset.hot='false'
+     if(over||moved>24)collectFile(file)
+    }
    }
    file.addEventListener('pointermove',onMove)
-   file.addEventListener('pointerup',end)
-   file.addEventListener('pointercancel',end)
-   file.addEventListener('lostpointercapture',end)
+   file.addEventListener('pointerup',onUp)
+   file.addEventListener('pointercancel',onUp)
   })
  })
 }
 
-/* Scroll trial */
+/* Playground 3: Mouse Scroll Ruler Tape */
 const ruler=qs('[data-ruler]')
 const rulerTrack=qs('[data-ruler-track]')
+const rulerReadout=qs('[data-ruler-readout]')
 const modes=all('[data-scroll-mode]')
 const feels=all('[data-feel]')
-const feelGroup=qs('[data-feels]')
 const revBox=qs('[data-scroll-reverse]')
 const damping={soft:.08,standard:.15,snappy:.28}
 let mode='smooth',feel='standard'
@@ -381,7 +431,7 @@ function setWheel(nextMode,nextFeel,reverse){
  revBox.checked=reverse
  modes.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.scrollMode===mode)))
  feels.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.feel===feel)))
- feelGroup.hidden=mode!=='smooth'
+ syncReadout()
 }
 
 function saveWheel(nextMode,nextFeel){
@@ -403,17 +453,29 @@ function follow(){
  }
  if(url.hash==='#feedback')qs('#feedback').open=true
 }
+
+const feelName={soft:'轻柔',standard:'标准',snappy:'跟手'}
+function syncReadout(){
+ if(!rulerReadout)return
+ const revText=revBox.checked?'滚轮已反向，触控板保持原样':'保持系统滚轮方向'
+ rulerReadout.textContent=mode==='smooth'
+  ?'当前：七巧平滑（'+feelName[feel]+'）· '+revText
+  :'当前：系统普通滚轮（咯噔跳格）· '+revText
+}
 follow()
 window.addEventListener('hashchange',follow)
 window.addEventListener('popstate',follow)
-
 if(ruler&&rulerTrack){
- const scenes=['项目计划','会议记录','设计草图','标注截图','调研笔记','交付清单']
+ const scenes=['湖面 · 拂晓','湖面 · 晨光','湖面 · 正午','湖面 · 黄昏','湖面 · 入夜','湖面 · 星野']
  const rowH=46,totalRows=36,loopH=rowH*18
  for(let i=0;i<totalRows;i++){
   const row=document.createElement('div')
   row.className='ruler-row'
-  row.textContent=scenes[i%scenes.length]+' '+(1+i%18)
+  const label=document.createElement('strong')
+  label.textContent=scenes[i%scenes.length]
+  const num=document.createElement('span')
+  num.textContent=String(10+(i%18))
+  row.append(label,num)
   rulerTrack.appendChild(row)
  }
  let pos=loopH/2,target=pos,raf=0
@@ -466,7 +528,7 @@ if(ruler&&rulerTrack){
  ruler.addEventListener('pointercancel',()=>{dragY=null})
 
  modes.forEach(b=>b.addEventListener('click',()=>saveWheel(b.dataset.scrollMode,feel)))
- feels.forEach(b=>b.addEventListener('click',()=>saveWheel(mode,b.dataset.feel)))
+ feels.forEach(b=>b.addEventListener('click',()=>saveWheel('smooth',b.dataset.feel)))
  revBox.addEventListener('change',()=>saveWheel(mode,feel))
 }
 
@@ -520,7 +582,7 @@ if(lightbox&&lbImg){
  lightbox.addEventListener('click',e=>{if(e.target===lightbox)lightbox.close()})
 }
 
-/* A link click tells us the requested format, not whether the transfer succeeded. */
+/* 8. A link click tells us the requested format, not whether the transfer succeeded. */
 const dlDrawer=qs('.dl-drawer')
 let lastDownload
 all('[data-dl]').forEach(link=>{
@@ -580,7 +642,7 @@ all('[data-copy-verify]').forEach(btn=>{
   const file=btn.dataset.copyVerify
   const sha=btn.dataset.sha
   const cmd='(cd ~/Downloads && echo "'+sha+'  '+file+'" | shasum -a 256 -c -)'
-  copyText(cmd,btn,'已复制命令')
+  copyText(cmd,btn,'✓ 已复制命令')
  })
 })
 
@@ -588,5 +650,23 @@ const nonMacTip=qs('.non-mac-tip')
 const isMac=/Mac/i.test(navigator.platform||navigator.userAgent)&&!/iPhone|iPad|iPod/i.test(navigator.userAgent)
 if(nonMacTip&&!isMac)nonMacTip.hidden=false
 qs('[data-copy-url]')?.addEventListener('click',e=>{
- copyText(location.href,e.currentTarget,'链接已复制')
+ copyText(location.origin+location.pathname,e.currentTarget,'✓ 链接已复制')
 })
+
+/* 9. Keep the burst local. Only the repository can confirm a Star. */
+const starCard=qs('[data-star-card]')
+const starThanks=qs('[data-star-thanks]')
+if(starCard){
+ all('[data-star-link]').forEach(link=>{
+  link.addEventListener('mouseenter',()=>{starCard.dataset.hovering='true'})
+  link.addEventListener('mouseleave',()=>{starCard.dataset.hovering='false'})
+  link.addEventListener('click',()=>{
+   const site=link.dataset.starLink==='gitee'?'Gitee':'GitHub'
+   if(starThanks)starThanks.textContent='在 '+site+' 仓库里点一下 Star，就能给小鸟添一颗星。'
+   starCard.dataset.visited='true'
+   starCard.dataset.burst='false'
+   void starCard.offsetWidth
+   starCard.dataset.burst='true'
+  })
+ })
+}
