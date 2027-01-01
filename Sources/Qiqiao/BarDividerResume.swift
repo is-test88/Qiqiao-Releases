@@ -52,7 +52,9 @@ extension BarDivider {
   func activationHeld() {
     guard resume.pending else { return }
     resumeLog.notice("Groups hidden again without a click. attempts=\(self.resume.attempts)")
-    abandonResume()
+    resume.record(at: now, succeeded: true)
+    resumeTask?.cancel()
+    resumeTask = nil
   }
 
   /// The user chose an expanded bar. A pause the system caused is forgotten.

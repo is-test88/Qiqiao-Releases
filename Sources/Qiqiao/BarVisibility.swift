@@ -1,4 +1,7 @@
 import AppKit
+import os
+
+private let visibilityLog = Logger(subsystem: "io.github.is-test88.Qiqiao", category: "BarVisibility")
 
 // On macOS 27 a large spacer competes with the system overflow menu.
 // Match entire applications, never change menu bar defaults or icon positions.
@@ -46,6 +49,31 @@ struct BarVisibilityPlan: Equatable {
   }
 }
 
+struct BarVisibilityUpdates {
+  struct Refresh {
+    let plan: BarVisibilityPlan
+    let force: Bool
+    let applied: @MainActor () -> Void
+    let failed: @MainActor () -> Void
+  }
+
+  private var queued: Refresh?
+
+  mutating func enqueue(_ refresh: Refresh, active: BarVisibilityPlan?) {
+    // Preserve a display recovery request even if an application notification
+    // supplies a newer plan while the current request is still settling.
+    let force = refresh.force || queued?.force == true
+    queued = force || refresh.plan != active
+      ? Refresh(plan: refresh.plan, force: force, applied: refresh.applied, failed: refresh.failed)
+      : nil
+  }
+
+  mutating func take() -> Refresh? {
+    defer { queued = nil }
+    return queued
+  }
+}
+
 @MainActor final class BarVisibility: NSObject {
   private(set) var substitutes: [String: NSStatusItem] = [:]
   #if !QIQIAO_STORE
@@ -56,6 +84,7 @@ struct BarVisibilityPlan: Equatable {
     private var request = UUID()
     private var plan: BarVisibilityPlan?
     private var audit: Task<Void, Never>?
+    private var updates = BarVisibilityUpdates()
     private var substituteCheck: Task<Void, Never>?
     private var sources: [String: Target] = [:]
 
@@ -152,6 +181,7 @@ struct BarVisibilityPlan: Equatable {
     }
 
     func clear() {
+      updates = BarVisibilityUpdates()
       substituteCheck?.cancel()
       substituteCheck = nil
       removeSubstitutes()
@@ -188,6 +218,14 @@ struct BarVisibilityPlan: Equatable {
 
     var isTransitioning: Bool { deadline != nil }
 
+    private func finish(_ applied: @MainActor () -> Void) {
+      audit = nil
+      guard let next = updates.take() else { applied(); return }
+      if !apply(next.plan, force: next.force, applied: next.applied, failed: next.failed) {
+        next.failed()
+      }
+    }
+
     static func shouldReapply(next: BarVisibilityPlan, current: BarVisibilityPlan?, force: Bool) -> Bool {
       force || next != current
     }
@@ -206,12 +244,14 @@ struct BarVisibilityPlan: Equatable {
         applied()
         return true
       }
+      if isTransitioning || audit != nil {
+        updates.enqueue(.init(plan: next, force: force, applied: applied, failed: failed), active: plan)
+        return true
+      }
       if !Self.shouldReapply(next: next, current: plan, force: force) {
         // Even with an unchanged allowlist a pinned process can exit or relaunch.
-        if deadline == nil && audit == nil {
-          reconcile(next)
-          applied()
-        }
+        reconcile(next)
+        applied()
         return true
       }
       let create = NSSelectorFromString("initWithAllowedSystemItems:allowedBundleIdentifiers:")
@@ -253,34 +293,35 @@ struct BarVisibilityPlan: Equatable {
         plan = nil
       }
       let token = assertion.init()
-      audit?.cancel()
-      audit = nil
       let id = UUID()
       request = id
       plan = next
-      deadline?.cancel()
-      release(previous)
       previous = current
       current = token
       deadline = Task { [weak self] in
         do { try await Task.sleep(for: .seconds(2)) } catch { return }
         guard let self, request == id else { return }
+        visibilityLog.error("Timed out waiting for the menu bar visibility request.")
         clear()
         failed()
       }
       let reply: @convention(block) (NSError?) -> Void = { [weak self] error in
-        let ok = error == nil
+        let errorCode = error?.code
         Task { @MainActor in
           guard let self, self.request == id else { return }
           self.deadline?.cancel()
           self.deadline = nil
           self.request = UUID()
-          if ok {
+          if let errorCode {
+            visibilityLog.error("System rejected the menu bar visibility request. code=\(errorCode)")
+            self.clear()
+            failed()
+          } else {
             self.release(self.previous)
             self.previous = nil
             self.reconcile(next)
             guard !before.isEmpty else {
-              applied()
+              self.finish(applied)
               return
             }
             self.audit = Task { [weak self] in
@@ -290,11 +331,11 @@ struct BarVisibilityPlan: Equatable {
                 // Display hot-plug/unplug changes per-app status window counts across screens;
                 // do not falsely treat a removed screen's duplicate status window as a hidden app.
                 guard NSScreen.screens.count == screenCount else {
-                  self.audit = nil
-                  applied()
+                  self.finish(applied)
                   return
                 }
                 guard let after = self.protectedCounts(next) else {
+                  visibilityLog.error("Could not verify protected menu bar items.")
                   self.clear()
                   failed()
                   return
@@ -302,17 +343,14 @@ struct BarVisibilityPlan: Equatable {
                 guard before.contains(where: { pid, count in
                   after[pid, default: 0] < count && NSRunningApplication(processIdentifier: pid)?.isTerminated == false
                 }) else { continue }
+                visibilityLog.error("A protected menu bar item disappeared after applying visibility.")
                 self.clear()
                 failed()
                 return
               }
               guard let self, !Task.isCancelled, self.plan == next else { return }
-              self.audit = nil
-              applied()
+              self.finish(applied)
             }
-          } else {
-            self.clear()
-            failed()
           }
         }
       }

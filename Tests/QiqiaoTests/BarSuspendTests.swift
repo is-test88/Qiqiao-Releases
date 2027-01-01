@@ -235,6 +235,41 @@ import Testing
   #expect(divider.mode == .collapsed && divider.resume == BarResume())
 }
 
+@MainActor @Test func compactBriefRecoveriesDoNotRestartTheRetryBudget() throws {
+  let bar = try collapsedCompactBar()
+  defer { release(bar) }
+  let divider = bar.0
+  var clock: Duration = .seconds(50)
+  divider.uptime = { clock }
+  var requests = 0
+  divider.applyVisibility = { _, _, applied, _ in
+    requests += 1
+    applied()
+    return true
+  }
+
+  for (index, delay) in BarResume.spacing.enumerated() {
+    divider.activationFailed("无法保证其他图标可见，已展开。可改用下方浮条。")
+    divider.recheck()
+    #expect(divider.mode == .expanded && divider.resume.attempts == index + 1)
+    #expect(requests == index)
+    clock += delay
+    divider.recheck()
+    #expect(divider.mode == .collapsed && !divider.resume.pending)
+    #expect(requests == index + 1)
+    clock += .seconds(1)
+  }
+
+  divider.activationFailed("无法保证其他图标可见，已展开。可改用下方浮条。")
+  clock += .seconds(120)
+  divider.recheck()
+  #expect(divider.mode == .expanded && divider.resume.exhausted && divider.resumeTask == nil)
+  #expect(requests == BarResume.spacing.count)
+
+  divider.toggle()
+  #expect(divider.mode == .collapsed && divider.resume == BarResume())
+}
+
 @MainActor @Test func compactClearingGroupsWhileResumePendingDoesNotSpin() throws {
   let bar = try collapsedCompactBar()
   defer { release(bar) }

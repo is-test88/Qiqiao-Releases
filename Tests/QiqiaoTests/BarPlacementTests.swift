@@ -252,6 +252,28 @@ private func barFrames(_ ids: [String]) -> [BarPlacement] {
 }
 
 #if !QIQIAO_STORE
+  @Test func barVisibilityCoalescesAppChangesDuringAnActiveRequest() throws {
+    let active = try #require(BarVisibilityPlan(running: ["hidden"], hidden: ["hidden"], owner: "owner"))
+    let first = try #require(BarVisibilityPlan(running: ["hidden", "browser"], hidden: ["hidden"], owner: "owner"))
+    let latest = try #require(BarVisibilityPlan(
+      running: ["hidden", "browser", "browser.helper"], hidden: ["hidden"], owner: "owner"))
+    var updates = BarVisibilityUpdates()
+    updates.enqueue(.init(plan: first, force: false, applied: {}, failed: {}), active: active)
+    updates.enqueue(.init(plan: latest, force: false, applied: {}, failed: {}), active: active)
+    #expect(updates.take()?.plan == latest)
+    #expect(updates.take() == nil)
+
+    updates.enqueue(.init(plan: first, force: false, applied: {}, failed: {}), active: active)
+    updates.enqueue(.init(plan: active, force: false, applied: {}, failed: {}), active: active)
+    #expect(updates.take() == nil)
+
+    updates.enqueue(.init(plan: first, force: true, applied: {}, failed: {}), active: active)
+    updates.enqueue(.init(plan: active, force: false, applied: {}, failed: {}), active: active)
+    let pending = updates.take()
+    let recovery = try #require(pending)
+    #expect(recovery.force && recovery.plan == active)
+  }
+
   @MainActor @Test func barVisibilityForceReappliesSamePlanAfterDisplayHotPlug() throws {
     let plan = try #require(BarVisibilityPlan(
       running: ["com.tencent.xinWeChat", "com.apple.finder", "io.github.is-test88.Qiqiao", "com.example.hidden"],

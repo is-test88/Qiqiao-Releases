@@ -32,17 +32,16 @@ private func t(_ seconds: Double) -> Duration { .microseconds(Int(seconds * 1_00
   #expect(!resume.due(at: t(5_000)) && resume.delay(from: t(5_000)) == nil)
 }
 
-@Test func barResumeReturnsToNormalOnceACollapseHolds() {
+@Test func barResumeReturnsToNormalAfterTheRestoredCollapseStaysStable() {
   var resume = BarResume()
   resume.suspend(at: t(4))
   resume.record(at: t(4), succeeded: false)
   #expect(resume.attempts == 1)
   resume.record(at: t(6), succeeded: true)
-  #expect(resume == BarResume())
   #expect(!resume.due(at: t(6)) && resume.delay(from: t(6)) == nil)
-  // A later system pause starts over instead of inheriting the old failures.
-  resume.suspend(at: t(9))
-  #expect(resume.attempts == 0 && resume.due(at: t(9)))
+  // A pause after two stable minutes gets its own retry budget.
+  resume.suspend(at: t(126))
+  #expect(resume.attempts == 0 && resume.due(at: t(126)))
 }
 
 @Test func barResumeKeepsBackoffWhenTheSystemExpandsTheBarAgain() {

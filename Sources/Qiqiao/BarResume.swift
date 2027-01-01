@@ -15,12 +15,17 @@ struct BarResume: Equatable, Sendable {
   private(set) var attempts = 0
   private(set) var blockedUntil: Duration = .zero
   private(set) var giveUpAt: Duration = .zero
+  private var stableAt: Duration = .zero
 
   var exhausted: Bool { attempts >= Self.maxFailures }
 
   /// The system replaced a collapsed bar with an expanded one.
   mutating func suspend(at now: Duration) {
-    if !pending { attempts = 0; blockedUntil = .zero; giveUpAt = now + Self.patience }
+    if !pending {
+      if now >= stableAt { attempts = 0 }
+      blockedUntil = .zero
+      giveUpAt = now + Self.patience
+    }
     pending = true
     inFlight = false
   }
@@ -60,8 +65,17 @@ struct BarResume: Equatable, Sendable {
   mutating func record(at now: Duration, succeeded: Bool) {
     guard pending else { return }
     inFlight = false
-    if succeeded { clear(); return }
-    attempts += 1
+    if succeeded {
+      if attempts == 0 || exhausted {
+        clear()
+      } else {
+        // One accepted request does not prove that visibility will hold.
+        pending = false
+        stableAt = now + Self.patience
+      }
+      return
+    }
+    if !exhausted { attempts += 1 }
     if !exhausted {
       blockedUntil = now + Self.spacing[attempts - 1]
     }
