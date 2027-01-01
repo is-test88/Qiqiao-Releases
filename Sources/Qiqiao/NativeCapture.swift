@@ -7,6 +7,7 @@ enum ShotError: String, Error {
   case changed = "显示器已变化，请重新截图"
   case windowChanged = "窗口已变化或无法读取，请重新选择窗口"
   case picker = "无法选取窗口，请重新打开窗口选择器"
+  case overlayUnavailable = "截图浮层未能显示，请重新截图"
 }
 
 struct ShotGeometry: Equatable {
@@ -68,6 +69,30 @@ enum ShotTarget: Sendable {
   private var completion: CheckedContinuation<SCContentFilter, Error>?
   private var areaCompletion: CheckedContinuation<ShotTarget, Error>?
   private var observingPicker = false
+  private var presentationCheck: Task<Void, Never>?
+  private var readingDelayedFrame = false
+
+  @objc private func checkRegionPresentation() {
+    guard areaCompletion != nil, !readingDelayedFrame else { return }
+    // Start one check per burst. An opening frame or a Space transition can
+    // temporarily leave the panels offscreen, but must never strand selection.
+    guard presentationCheck == nil else { return }
+    presentationCheck = Task { @MainActor [weak self] in
+      do { try await Task.sleep(for: .milliseconds(1500)) } catch { return }
+      guard let self else { return }
+      self.presentationCheck = nil
+      guard self.areaCompletion != nil, !self.readingDelayedFrame else { return }
+      let onScreen = Set(WindowSurface.onScreenRows().compactMap {
+        $0[kCGWindowNumber as String] as? CGWindowID
+      })
+      guard !self.panels.contains(where: {
+        $0.isVisible && $0.isOnActiveSpace && !$0.ignoresMouseEvents
+          && CGWindowID(exactly: $0.windowNumber).map(onScreen.contains) == true
+      }) else { return }
+      self.fail(ShotError.overlayUnavailable)
+    }
+  }
+
   private func observe() {
     NotificationCenter.default.addObserver(
       self, selector: #selector(cancel), name: NSApplication.didChangeScreenParametersNotification,
@@ -81,6 +106,9 @@ enum ShotTarget: Sendable {
     }
   }
   fileprivate func clean() {
+    presentationCheck?.cancel()
+    presentationCheck = nil
+    readingDelayedFrame = false
     escape.stop()
     NotificationCenter.default.removeObserver(self)
     NSWorkspace.shared.notificationCenter.removeObserver(self)
@@ -190,6 +218,9 @@ enum ShotTarget: Sendable {
             contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered, defer: false, screen: screen)
           panels.append(panel)
+          NotificationCenter.default.addObserver(
+            self, selector: #selector(checkRegionPresentation),
+            name: NSWindow.didChangeOcclusionStateNotification, object: panel)
           panel.animationBehavior = .none
           panel.hasShadow = false
           panel.isOpaque = false
@@ -327,13 +358,20 @@ enum ShotTarget: Sendable {
             if options.delay > 0, mode == .area, !reselect {
               view.delayedFrame = { [weak self, weak panel] index in
                 guard let self, let panel, self.areaCompletion != nil else { throw CancellationError() }
+                self.readingDelayedFrame = true
                 for overlay in self.panels { overlay.orderOut(nil) }
+                defer {
+                  self.readingDelayedFrame = false
+                  if self.areaCompletion != nil {
+                    for overlay in self.panels { overlay.orderFrontRegardless() }
+                    panel.makeKeyAndOrderFront(nil)
+                    self.checkRegionPresentation()
+                  }
+                }
                 try await ShotCountdown.wait(seconds: options.delay, on: screen)
                 let frame = try await captureFrame(index)
                 try Task.checkCancellation()
                 guard self.areaCompletion != nil, display.current else { throw ShotError.changed }
-                for overlay in self.panels { overlay.orderFrontRegardless() }
-                panel.makeKeyAndOrderFront(nil)
                 return frame
               }
             } else if options.delay == 0 {
@@ -355,6 +393,7 @@ enum ShotTarget: Sendable {
         // editor that initiated reselection is on another display.
         focusedPanel = restoredPanel ?? panels.first { $0.frame.contains(NSEvent.mouseLocation) } ?? first
         thaw(focusedPanel ?? first, focusedPanel?.contentView as? RegionView, selection: self)
+        checkRegionPresentation()
       }
     } onCancel: {
       Task { @MainActor in self.cancel() }

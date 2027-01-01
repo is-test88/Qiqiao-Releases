@@ -2,7 +2,7 @@
 
 # 七巧｜一个就够了。
 
-**[下载七巧 1.1.1 DMG](https://qiqiao-azx.pages.dev/updates/358/Qiqiao-1.1.1-universal.dmg)** / [首次安装图解](#install-help) / [ZIP](https://qiqiao-azx.pages.dev/updates/358/Qiqiao-1.1.1-universal.zip) / [下载《别停》高清版 / 1080p / 60 帧](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.0-309/Qiqiao.mp4) / [轻量版 / 720p](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.0-309/Qiqiao-720p.mp4) / [动图速览](assets/overview.gif?v=pulse)
+**[下载七巧 1.1.2 DMG](https://qiqiao-azx.pages.dev/updates/359/Qiqiao-1.1.2-universal.dmg)** / [首次安装图解](#install-help) / [ZIP](https://qiqiao-azx.pages.dev/updates/359/Qiqiao-1.1.2-universal.zip) / [下载《别停》高清版 / 1080p / 60 帧](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.0-309/Qiqiao.mp4) / [轻量版 / 720p](https://gitee.com/fantasy0114/Qiqiao-Releases/releases/download/v1.0.0-309/Qiqiao-720p.mp4) / [动图速览](assets/overview.gif?v=pulse)
 
 滚动截长图，找回复制过的文字，按标题切换窗口。发邮件时，拖着文件晃一晃，把散在几个文件夹里的附件放上暂存架，最后一起拖进邮件。
 
@@ -154,7 +154,7 @@
 
 ## 开始使用
 
-[七巧官网](https://qiqiao-azx.pages.dev/)　[1.1.1（构建 358）发布说明](https://qiqiao-azx.pages.dev/updates/358/release.txt)　[GitHub 仓库](https://github.com/is-test88/Qiqiao-Releases)　[Gitee 仓库](https://gitee.com/fantasy0114/Qiqiao-Releases)
+[七巧官网](https://qiqiao-azx.pages.dev/)　[1.1.2（构建 359）发布说明](https://qiqiao-azx.pages.dev/updates/359/release.txt)　[GitHub 仓库](https://github.com/is-test88/Qiqiao-Releases)　[Gitee 仓库](https://gitee.com/fantasy0114/Qiqiao-Releases)
 
 下载较慢时，可在 [Gitee 发行页](https://gitee.com/fantasy0114/Qiqiao-Releases/releases)或 [GitHub 发行页](https://github.com/is-test88/Qiqiao-Releases/releases)选择同一版本的 DMG 或 ZIP。
 
@@ -162,7 +162,7 @@
 
 **藏在左上角的七巧板**　点一下七巧主窗口左上角的小鸟，按左右方向键翻看七种拼法。想把小船、游鱼或小猫放进自己的文稿？点复制按钮，就能带走一张透明贴纸。
 
-**检查更新**　构建 310 及更早版本仍使用旧站。如果没有检测到新版，请从[新官网](https://qiqiao-azx.pages.dev/#download)下载，退出七巧后再替换。从七巧菜单打开「软件更新」，点「检查更新」。构建 310 起，安装包按系统地区优先从 Gitee 或 GitHub 下载，失败时自动切换线路。自动检查只提醒，下载由你决定。若提示无法确认签名一致，请核对来源和 SHA-256。点「保存到下载」后，再退出七巧并手动替换。构建 298 请在退出前先将新版复制到「下载」。旧版若无法连接 GitHub，可先[直接下载 ZIP](https://qiqiao-azx.pages.dev/updates/358/Qiqiao-1.1.1-universal.zip)。
+**检查更新**　构建 310 及更早版本仍使用旧站。如果没有检测到新版，请从[新官网](https://qiqiao-azx.pages.dev/#download)下载，退出七巧后再替换。从七巧菜单打开「软件更新」，点「检查更新」。构建 310 起，安装包按系统地区优先从 Gitee 或 GitHub 下载，失败时自动切换线路。自动检查只提醒，下载由你决定。若提示无法确认签名一致，请核对来源和 SHA-256。点「保存到下载」后，再退出七巧并手动替换。构建 298 请在退出前先将新版复制到「下载」。旧版若无法连接 GitHub，可先[直接下载 ZIP](https://qiqiao-azx.pages.dev/updates/359/Qiqiao-1.1.2-universal.zip)。
 
 **签名与安装**　七巧未经 Apple Developer ID 签名或公证，macOS 可能阻止首次打开。当前版本使用固定自签名证书。从旧版切换时，可能需要在「隐私与安全性」中重新授权一次。你可以从下方源码自行构建。请保留系统安全设置。
 
@@ -283,15 +283,15 @@ python3 -B scripts/package-release.py --local dist/七巧.app
 如需生成带安装指引的 DMG，请在独立 Python 环境安装 `dmgbuild==2.0.0`，在仓库根目录执行以下命令。官方打包时省略 `-D local=1`。
 
 ```sh
-dmgbuild -D local=1 -s scripts/dmg-settings.py "七巧 1.1.1" dist/Qiqiao-1.1.1-universal.dmg
+dmgbuild -D local=1 -s scripts/dmg-settings.py "七巧 1.1.2" dist/Qiqiao-1.1.2-universal.dmg
 ```
 
 下载 DMG 或 ZIP 和对应的 `.sha256` 文件，放在同一目录下，可以用以下命令核对文件完整性。
 
 ```sh
-shasum -a 256 -c Qiqiao-1.1.1-universal.dmg.sha256
+shasum -a 256 -c Qiqiao-1.1.2-universal.dmg.sha256
 # 如果下载的是 ZIP，改用下面一行
-shasum -a 256 -c Qiqiao-1.1.1-universal.zip.sha256
+shasum -a 256 -c Qiqiao-1.1.2-universal.zip.sha256
 ```
 
 ## 许可、致谢与隐私
